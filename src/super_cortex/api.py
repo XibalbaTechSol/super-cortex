@@ -1948,6 +1948,58 @@ def create_app(
         res = verify_zkp_invariant_proof(proof, expected_commitment, expected_nonce)
         return JSONResponse(res)
 
+    async def api_crypto_suites(request: Request) -> JSONResponse:
+        """Expose registered modular cryptographic signature suites & post-quantum readiness."""
+        from .crypto_agility import crypto_agility_catalog
+
+        return JSONResponse(crypto_agility_catalog())
+
+    async def api_crypto_verify(request: Request) -> JSONResponse:
+        """Verify a multibase-encoded signature (`ed25519`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-65`) without downgrade risk."""
+        from .crypto_agility import compute_did_fingerprint, decode_multibase_pubkey, verify_multibase_signature
+
+        body = await request.json()
+        multibase_key = str(body.get("public_key_multibase") or "").strip()
+        message_str = body.get("message")
+        signature_hex = str(body.get("signature") or "").strip()
+        expected_did = body.get("did")
+        if not multibase_key or message_str is None or not signature_hex:
+            return JSONResponse(
+                {"error": "public_key_multibase, message, and signature are required"},
+                status_code=400,
+            )
+        try:
+            suite_info, raw_pk = decode_multibase_pubkey(multibase_key)
+        except ValueError as exc:
+            return JSONResponse({"valid": False, "error": str(exc)}, status_code=400)
+
+        derived_did = "did:integrity:" + compute_did_fingerprint(raw_pk, suite_info.suite_id)
+        if expected_did and str(expected_did).strip() != derived_did:
+            return JSONResponse(
+                {
+                    "valid": False,
+                    "suite_id": suite_info.suite_id,
+                    "derived_did": derived_did,
+                    "reason": "DID_KEY_MISMATCH",
+                },
+                status_code=401,
+            )
+        msg_bytes = (
+            message_str.encode("utf-8")
+            if isinstance(message_str, str)
+            else __import__("jcs").canonicalize(message_str)
+        )
+        ok = verify_multibase_signature(multibase_key, msg_bytes, signature_hex)
+        return JSONResponse(
+            {
+                "valid": ok,
+                "suite_id": suite_info.suite_id,
+                "quantum_resistant": suite_info.quantum_resistant,
+                "hybrid": suite_info.hybrid,
+                "derived_did": derived_did,
+            }
+        )
+
     # -------------------------------------------------------------------------
     # MULTI-TENANT WORKSPACE SHARING & RBAC ENDPOINTS
     # -------------------------------------------------------------------------
@@ -4615,9 +4667,11 @@ em {{ color: #94a3b8; }}
         # Hierarchical GraphRAG Community Clustering
         Route("/api/graphrag/communities", api_hierarchical_communities, methods=["GET"]),
         Route("/api/graphrag/query", api_hierarchical_graphrag_query, methods=["POST"]),
-        # Zero-Knowledge Invariant Proofs
+        # Zero-Knowledge Invariant Proofs & Modular Crypto-Agility
         Route("/api/zkp/proof", api_zkp_create_proof, methods=["POST"]),
         Route("/api/zkp/verify", api_zkp_verify_proof, methods=["POST"]),
+        Route("/api/crypto/suites", api_crypto_suites, methods=["GET"]),
+        Route("/api/crypto/verify", api_crypto_verify, methods=["POST"]),
         # Multi-Tenant Workspace Sharing & Granular RBAC
         Route("/api/workspace/members", api_workspace_members, methods=["GET"]),
         Route("/api/workspace/members/{account_id}", api_workspace_remove_member, methods=["DELETE"]),

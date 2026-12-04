@@ -95,13 +95,28 @@ def build_agent0_passport_card(
     x402_support: bool = False,
     active: bool = True,
     supported_trust: Optional[list[str]] = None,
+    public_key_multibase: Optional[str] = None,
+    crypto_suite: str = "ed25519",
 ) -> dict[str, Any]:
-    """Build a canonical ERC-8004 registration-v1 card with a two-way Integrity DID backlink."""
+    """Build a canonical ERC-8004 registration-v1 card with a two-way Integrity DID backlink
+    and modular cryptographic suite metadata (`ed25519`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-65`)."""
+    from .crypto_agility import compute_did_fingerprint, decode_multibase_pubkey, get_suite_info
+
     did = integrity_did.strip()
     if not did.startswith(_DID_PREFIX) or len(did) <= len(_DID_PREFIX):
         raise ValueError(f"integrity_did must start with {_DID_PREFIX!r}")
     if not name.strip() or not description.strip() or not image.strip():
         raise ValueError("name, description, and image are required")
+
+    if public_key_multibase is not None and public_key_multibase.strip():
+        suite_info, raw_pk = decode_multibase_pubkey(public_key_multibase.strip())
+        expected_did = _DID_PREFIX + compute_did_fingerprint(raw_pk, suite_info.suite_id)
+        if did != expected_did:
+            raise ValueError(
+                f"public_key_multibase ({suite_info.suite_id}) derives {expected_did}, which does not match {did}"
+            )
+    else:
+        suite_info = get_suite_info(crypto_suite)
 
     services: list[dict[str, Any]] = [{"name": "DID", "endpoint": did}]
     if mcp_endpoint and mcp_endpoint.strip():
@@ -140,7 +155,13 @@ def build_agent0_passport_card(
     sha256_hex = hashlib.sha256(raw).hexdigest()
     data_uri = f"data:application/json;base64,{base64.b64encode(raw).decode('ascii')}"
 
-    metadata: dict[str, str] = {"integrityDid": did}
+    metadata: dict[str, str] = {
+        "integrityDid": did,
+        "cryptoSuite": suite_info.suite_id,
+        "quantumResistant": "true" if suite_info.quantum_resistant else "false",
+    }
+    if public_key_multibase and public_key_multibase.strip():
+        metadata["publicKeyMultibase"] = public_key_multibase.strip()
     if sovereign_actor_wallet and sovereign_actor_wallet.strip():
         wallet_addr = sovereign_actor_wallet.strip()
         if not (wallet_addr.startswith("0x") and len(wallet_addr) == 42):
@@ -150,6 +171,8 @@ def build_agent0_passport_card(
 
     return {
         "integrity_did": did,
+        "crypto_suite": suite_info.suite_id,
+        "quantum_resistant": suite_info.quantum_resistant,
         "caip10_registry": caip10,
         "token_id": str(tok),
         "sovereign_actor_wallet": metadata.get("sovereignActor"),
