@@ -4,7 +4,7 @@ import logging
 from typing import Any
 
 from .classifier import classify_epistemic, classify_para, extract_triples
-from .client import SupermemoryClient
+from .client import LocalCortexClient, SupermemoryClient
 from .config import SuperCortexConfig
 from .redaction_and_otlp import redact_secrets
 from .models import (
@@ -31,13 +31,18 @@ class SuperCortex:
     def __init__(
         self,
         config: SuperCortexConfig | None = None,
-        client: SupermemoryClient | None = None,
+        client: Any | None = None,
         store: ProvenanceStore | None = None,
     ) -> None:
         self.config = config or SuperCortexConfig()
         self.config.ensure_directories()
-        self.client = client or SupermemoryClient(self.config)
         self.store = store or ProvenanceStore(self.config.db_path)
+        if client is not None:
+            self.client = client
+        elif self.config.engine_mode == "external_http" or bool(self.config.supermemory_url.strip()):
+            self.client = SupermemoryClient(self.config)
+        else:
+            self.client = LocalCortexClient(self.store, self.config)
 
     async def remember(
         self,
