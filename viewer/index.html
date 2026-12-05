@@ -1173,47 +1173,60 @@
     <!-- ======================================================================= -->
     <div id="view-graph" class="w-full h-full relative overflow-hidden">
 
-      <!-- 3D GRAPH INTENT & ACTION FILTER CONTROLLER BAR -->
-      <div id="graph-intent-action-filter-bar" class="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center bg-[#070b16]/95 border border-cyan-500/40 rounded-none p-1 text-[10px] font-mono shadow-2xl backdrop-blur-md gap-1">
-        <div class="flex items-center bg-slate-900 border border-outline-variant/30 rounded-none p-0.5 text-[9px] font-bold">
-          <button onclick="window.setGraphIntentFilter('all')" data-gfilter="all" class="gfilter-btn px-2 py-0.5 rounded-none bg-cyan-500 text-black font-extrabold cursor-pointer">ALL</button>
-          <button onclick="window.setGraphIntentFilter('intent')" data-gfilter="intent" class="gfilter-btn px-2 py-0.5 rounded-none text-slate-400 hover:text-amber-300 cursor-pointer flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-            <span>INTENTS</span>
+      <!-- 3D GRAPH ICON-ONLY ANALYTICAL LENS & FILTER BAR (Zero-Text Console) -->
+      <div id="graph-intent-action-filter-bar" class="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center bg-[#070b16]/95 border border-cyan-500/40 rounded-none p-1 shadow-2xl backdrop-blur-md gap-1.5">
+        <!-- 5-Paper Switchable Analytical Lenses -->
+        <div id="graph-lens-switcher" class="flex items-center bg-slate-900 border border-cyan-500/30 rounded-none p-0.5 gap-0.5" role="group" aria-label="Analytical Graph Lenses">
+          <button onclick="window.switchGraphLens('zep_sop')" data-lens="zep_sop" class="glens-btn w-7 h-7 rounded-none bg-cyan-500 text-black flex items-center justify-center cursor-pointer transition-colors" title="Lens: Zep Bitemporal SOP Entities (arXiv:2501.13956v1)">
+            <span class="material-symbols-outlined text-[16px]">hub</span>
           </button>
-          <button onclick="window.setGraphIntentFilter('action')" data-gfilter="action" class="gfilter-btn px-2 py-0.5 rounded-none text-slate-400 hover:text-emerald-300 cursor-pointer flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span>ACTIONS</span>
+          <button onclick="window.switchGraphLens('spectral_gsp')" data-lens="spectral_gsp" class="glens-btn w-7 h-7 rounded-none text-slate-400 hover:text-cyan-300 hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors" title="Lens: Spectral GSP Communities &amp; Band Energy (arXiv:2508.14923v1)">
+            <span class="material-symbols-outlined text-[16px]">waves</span>
           </button>
-          <button onclick="window.setGraphIntentFilter('thought')" data-gfilter="thought" class="gfilter-btn px-2 py-0.5 rounded-none text-slate-400 hover:text-purple-300 cursor-pointer flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
-            <span>THOUGHTS</span>
+          <button onclick="window.switchGraphLens('sae_mechanistic')" data-lens="sae_mechanistic" class="glens-btn w-7 h-7 rounded-none text-slate-400 hover:text-emerald-300 hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors" title="Lens: SAE Monosemantic Features &amp; Causal Circuits (arXiv:2503.05613v3 + 2611.08438v1)">
+            <span class="material-symbols-outlined text-[16px]">neurology</span>
           </button>
-          <button onclick="window.setGraphIntentFilter('decision')" data-gfilter="decision" class="gfilter-btn px-2 py-0.5 rounded-none text-slate-400 hover:text-cyan-300 cursor-pointer flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-            <span>DECISIONS</span>
+          <button onclick="window.switchGraphLens('path_governance')" data-lens="path_governance" class="glens-btn w-7 h-7 rounded-none text-slate-400 hover:text-amber-300 hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors" title="Lens: Policies-on-Paths Execution Trajectories (arXiv:2603.16586v1)">
+            <span class="material-symbols-outlined text-[16px]">policy</span>
           </button>
-          <button onclick="window.setGraphIntentFilter('fact')" data-gfilter="fact" class="gfilter-btn px-2 py-0.5 rounded-none text-slate-400 hover:text-blue-300 cursor-pointer flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
-            <span>FACTS</span>
+          <button onclick="window.switchGraphLens('union')" data-lens="union" class="glens-btn w-7 h-7 rounded-none text-slate-400 hover:text-purple-300 hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors" title="Lens: Full 5-Paper Union Overlay">
+            <span class="material-symbols-outlined text-[16px]">layers</span>
           </button>
         </div>
 
-        <select id="graph-filter-agent-select" onchange="window.filterGraphByAgent(this.value)" aria-label="Filter graph nodes by agent harness" class="bg-[#0e1526] border border-outline-variant/30 text-cyan-300 rounded-none px-1.5 py-0.5 text-[9px] font-bold outline-none cursor-pointer">
-          <option value="all">🤖 AGENT: ALL</option>
-          <option value="agy">AGY</option>
-          <option value="claude">CLAUDE</option>
-          <option value="hermes">HERMES</option>
-          <option value="xibalba">XIBALBA</option>
-          <option value="shield">SHIELD</option>
-          <option value="cortex">CORTEX</option>
-          <option value="cursor">CURSOR</option>
-        </select>
+        <div class="h-5 border-l border-slate-800"></div>
 
-        <button onclick="window.toggleCausalFlowHighlight()" id="btn-toggle-causal-flow" class="px-2 py-0.5 rounded-none text-purple-300 hover:text-white border border-purple-500/30 flex items-center gap-1 font-bold text-[9px] cursor-pointer" title="Highlight Causal Flow from Intent to Executed Actions">
-          <span class="material-symbols-outlined text-[11px] text-purple-400 animate-pulse">insights</span>
-          <span>CAUSAL FLOW</span>
+        <!-- Icon-Only Epistemic Facet Filters -->
+        <div class="flex items-center bg-slate-900 border border-outline-variant/30 rounded-none p-0.5 gap-0.5">
+          <button onclick="window.setGraphIntentFilter('all')" data-gfilter="all" class="gfilter-btn w-6 h-6 rounded-none bg-cyan-500/20 text-cyan-300 flex items-center justify-center cursor-pointer" title="All Categories">
+            <span class="material-symbols-outlined text-[15px]">all_inclusive</span>
+          </button>
+          <button onclick="window.setGraphIntentFilter('intent')" data-gfilter="intent" class="gfilter-btn w-6 h-6 rounded-none text-slate-400 hover:text-amber-300 flex items-center justify-center cursor-pointer" title="Intents">
+            <span class="material-symbols-outlined text-[15px]">bolt</span>
+          </button>
+          <button onclick="window.setGraphIntentFilter('action')" data-gfilter="action" class="gfilter-btn w-6 h-6 rounded-none text-slate-400 hover:text-emerald-300 flex items-center justify-center cursor-pointer" title="Actions">
+            <span class="material-symbols-outlined text-[15px]">play_arrow</span>
+          </button>
+          <button onclick="window.setGraphIntentFilter('thought')" data-gfilter="thought" class="gfilter-btn w-6 h-6 rounded-none text-slate-400 hover:text-purple-300 flex items-center justify-center cursor-pointer" title="Thoughts">
+            <span class="material-symbols-outlined text-[15px]">psychology</span>
+          </button>
+          <button onclick="window.setGraphIntentFilter('decision')" data-gfilter="decision" class="gfilter-btn w-6 h-6 rounded-none text-slate-400 hover:text-cyan-300 flex items-center justify-center cursor-pointer" title="Decisions">
+            <span class="material-symbols-outlined text-[15px]">gavel</span>
+          </button>
+          <button onclick="window.setGraphIntentFilter('fact')" data-gfilter="fact" class="gfilter-btn w-6 h-6 rounded-none text-slate-400 hover:text-blue-300 flex items-center justify-center cursor-pointer" title="Facts">
+            <span class="material-symbols-outlined text-[15px]">fact_check</span>
+          </button>
+        </div>
+
+        <button onclick="window.toggleCausalFlowHighlight()" id="btn-toggle-causal-flow" class="w-7 h-7 rounded-none text-purple-300 hover:text-white border border-purple-500/30 flex items-center justify-center cursor-pointer" title="Toggle Causal Flow Highlight">
+          <span class="material-symbols-outlined text-[15px] text-purple-400">insights</span>
         </button>
+
+        <!-- Hidden select preserved for JS filter compatibility -->
+        <select id="graph-filter-agent-select" onchange="window.filterGraphByAgent(this.value)" class="hidden" aria-hidden="true">
+          <option value="all" selected>all</option>
+          <option value="agy">agy</option>
+        </select>
       </div>
       <!-- THREE.JS WEBGL CANVAS CONTAINER -->
       <div id="threejs-container" class="absolute inset-0 w-full h-full cursor-grab"></div>
@@ -1266,75 +1279,62 @@
         </div>
       </div>
 
-      <!-- STREAMLINED DOCKED BOTTOM CANVAS BAR (Status & Quick Navigation) -->
-      <div id="graph-bottom-quickbar" class="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center justify-between gap-2.5 sm:gap-4 px-3 py-1 rounded-none bg-[#080d1a]/95 backdrop-blur-xl border border-slate-800/80 shadow-[0_8px_30px_rgba(0,0,0,0.85)] font-mono text-[10px] select-none pointer-events-auto max-w-[calc(100vw-120px)] w-auto whitespace-nowrap overflow-x-auto transition-all duration-300">
+      <!-- STREAMLINED DOCKED BOTTOM CANVAS BAR (Icon-Only Zero-Text Console) -->
+      <div id="graph-bottom-quickbar" class="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center justify-between gap-2 px-2 py-1 rounded-none bg-[#080d1a]/95 backdrop-blur-xl border border-slate-800/80 shadow-[0_8px_30px_rgba(0,0,0,0.85)] select-none pointer-events-auto max-w-[calc(100vw-120px)] w-auto whitespace-nowrap transition-all duration-300">
         <!-- Left: Minimap Toggle & Context Cart Trigger & Declutter Controls -->
-        <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <button onclick="window.toggleRadarMinimap()" id="btn-bottom-minimap" aria-label="Toggle 2D Radar Minimap" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 flex items-center gap-1 transition-colors cursor-pointer" title="Toggle 2D Radar Minimap">
-            <span class="material-symbols-outlined text-[13px]">radar</span>
-            <span>MINIMAP</span>
+        <div class="flex items-center gap-1 shrink-0">
+          <button onclick="window.toggleRadarMinimap()" id="btn-bottom-minimap" aria-label="Toggle 2D Radar Minimap" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 flex items-center justify-center transition-colors cursor-pointer" title="Toggle 2D Radar Minimap">
+            <span class="material-symbols-outlined text-[15px]">radar</span>
           </button>
-          <button id="cart-collapsed-pill" onclick="window.toggleContextCart(true)" aria-label="Context Staging Cart" class="flex items-center gap-1 px-2 py-0.5 rounded-none bg-cyan-500/10 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-300 hover:text-white cursor-pointer transition-all font-bold">
-            <span class="material-symbols-outlined text-[12px]">shopping_cart</span>
-            <span>CART</span>
-            <span id="cart-item-count-badge" class="px-1 py-0.2 rounded-none bg-cyan-500/20 border border-cyan-500/40 text-[8px] text-cyan-300">0</span>
+          <button id="cart-collapsed-pill" onclick="window.toggleContextCart(true)" aria-label="Context Staging Cart" class="relative w-7 h-7 flex items-center justify-center rounded-none bg-cyan-500/10 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-300 hover:text-white cursor-pointer transition-all" title="Context Staging Cart">
+            <span class="material-symbols-outlined text-[15px]">shopping_cart</span>
+            <span id="cart-item-count-badge" class="hidden">0</span>
           </button>
           <!-- Edge Visibility Toggle -->
-          <button onclick="window.toggleGraphEdges()" id="btn-bottom-edges" aria-label="Toggle 3D Edges Visibility" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 transition-colors cursor-pointer font-bold" title="Toggle 3D Edges Visibility On/Off (E)">
-            <span class="material-symbols-outlined text-[13px]">timeline</span>
-            <span><span class="hidden xl:inline">EDGES: </span><span id="bottom-edges-status" class="text-cyan-400">ON</span></span>
+          <button onclick="window.toggleGraphEdges()" id="btn-bottom-edges" aria-label="Toggle 3D Edges Visibility" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center justify-center transition-colors cursor-pointer" title="Toggle 3D Edges Visibility On/Off (E)">
+            <span class="material-symbols-outlined text-[15px]">timeline</span>
+            <span id="bottom-edges-status" class="hidden">ON</span>
           </button>
           <!-- Edge Geometry Style Toggle (Lines vs Cylinders) -->
-          <button onclick="window.cycleEdgeRenderStyle()" id="btn-bottom-edge-style" aria-label="Cycle Edge Render Style" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1 transition-colors cursor-pointer font-bold" title="Switch Edge Geometry: Lines vs Cylinders">
-            <span class="material-symbols-outlined text-[13px]">shape_line</span>
-            <span id="bottom-edge-style-label" class="hidden xl:inline">CYLINDERS</span>
-            <span class="xl:hidden">CYL</span>
+          <button onclick="window.cycleEdgeRenderStyle()" id="btn-bottom-edge-style" aria-label="Cycle Edge Render Style" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center justify-center transition-colors cursor-pointer" title="Switch Edge Geometry: Lines vs Cylinders">
+            <span class="material-symbols-outlined text-[15px]">shape_line</span>
+            <span id="bottom-edge-style-label" class="hidden">CYLINDERS</span>
           </button>
           <!-- Declutter Leaf / Isolated Nodes Toggle -->
-          <button onclick="window.toggleLeafNodePruning()" id="btn-bottom-prune-leaves" aria-label="Declutter Leaf and Isolated Nodes" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 border border-outline-variant/30 flex items-center gap-1 transition-colors cursor-pointer font-bold" title="Hide Leaf and Isolated Nodes (degree <= 1) to Unclutter Graph">
-            <span class="material-symbols-outlined text-[13px]">filter_list_off</span>
-            <span id="bottom-prune-leaves-label" class="hidden 2xl:inline">DECLUTTER</span>
-            <span class="2xl:hidden">PRUNE</span>
+          <button onclick="window.toggleLeafNodePruning()" id="btn-bottom-prune-leaves" aria-label="Declutter Leaf and Isolated Nodes" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 border border-outline-variant/30 flex items-center justify-center transition-colors cursor-pointer" title="Hide Leaf and Isolated Nodes (degree <= 1)">
+            <span class="material-symbols-outlined text-[15px]">filter_list_off</span>
+            <span id="bottom-prune-leaves-label" class="hidden">DECLUTTER</span>
           </button>
           <!-- Causal Chains Studio Button -->
-          <button onclick="window.toggleCausalDiscoveryStudio()" id="btn-bottom-causal" aria-label="Causal Chains Discovery" class="px-2 py-0.5 rounded-none bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/40 font-bold flex items-center gap-1 transition-all cursor-pointer shadow-[0_0_12px_rgba(168,85,247,0.3)]" title="Autonomous Causal Chain Discovery">
-            <span class="material-symbols-outlined text-[13px]">account_tree</span>
-            <span class="hidden xl:inline">CAUSAL CHAINS</span>
-            <span class="xl:hidden">CAUSAL</span>
+          <button onclick="window.toggleCausalDiscoveryStudio()" id="btn-bottom-causal" aria-label="Causal Chains Discovery" class="w-7 h-7 rounded-none bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/40 flex items-center justify-center transition-all cursor-pointer shadow-[0_0_12px_rgba(168,85,247,0.3)]" title="Autonomous Causal Chain Discovery">
+            <span class="material-symbols-outlined text-[15px]">account_tree</span>
           </button>
         </div>
 
-        <!-- Center: Live Graph Density & Active Scope Readout -->
-        <div class="hidden md:flex items-center gap-2 text-slate-400 text-[9px] px-2 border-x border-slate-800/80 shrink-0">
-          <span class="flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-            <strong id="bottom-active-scope" class="text-cyan-300 uppercase truncate max-w-[100px]">ALL SCOPES</strong>
-          </span>
-          <span>·</span>
-          <span id="footer-node-count-display" class="text-white font-bold">-- Nodes</span>
-          <span>·</span>
-          <span id="footer-edge-count" class="text-[#ffd166] font-bold">-- Edges</span>
-          <span>·</span>
-          <span id="footer-cam-zoom" class="text-neutral-400">Dist 480</span>
+        <!-- Hidden status anchors preserved for JS updates -->
+        <div class="hidden" aria-hidden="true">
+          <strong id="bottom-active-scope">ALL SCOPES</strong>
+          <span id="footer-node-count-display">--</span>
+          <span id="footer-edge-count">--</span>
+          <span id="footer-cam-zoom">480</span>
         </div>
+
+        <div class="h-5 border-l border-slate-800"></div>
 
         <!-- Right: 4 Canvas Quick Action Buttons -->
         <div class="flex items-center gap-1 shrink-0">
-          <button onclick="toggleProjectionMode()" id="btn-bottom-proj" aria-label="Toggle 2D Planar or 3D Orbit Mode" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-cyan-300 border border-outline-variant/30 font-bold transition-colors flex items-center gap-1 cursor-pointer" title="Toggle 2D Planar / 3D Orbit (P)">
-            <span class="material-symbols-outlined text-[13px]">view_in_ar</span>
-            <span id="bottom-proj-label">3D</span>
+          <button onclick="toggleProjectionMode()" id="btn-bottom-proj" aria-label="Toggle 2D Planar or 3D Orbit Mode" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-cyan-300 border border-outline-variant/30 transition-colors flex items-center justify-center cursor-pointer" title="Toggle 2D Planar / 3D Orbit (P)">
+            <span class="material-symbols-outlined text-[15px]">view_in_ar</span>
+            <span id="bottom-proj-label" class="hidden">3D</span>
           </button>
-          <button onclick="fitAllGraphNodes()" aria-label="Fit All Nodes" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border border-outline-variant/30 transition-colors flex items-center gap-1 cursor-pointer" title="Fit All Nodes (Frame Entire Lattice)">
-            <span class="material-symbols-outlined text-[13px]">fit_screen</span>
-            <span>FIT</span>
+          <button onclick="fitAllGraphNodes()" aria-label="Fit All Nodes" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border border-outline-variant/30 transition-colors flex items-center justify-center cursor-pointer" title="Fit All Nodes (Frame Entire Lattice)">
+            <span class="material-symbols-outlined text-[15px]">fit_screen</span>
           </button>
-          <button onclick="window.levelGraphHorizon()" aria-label="Level Horizon" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 transition-colors flex items-center gap-1 cursor-pointer" title="Level Horizon (Upright View)">
-            <span class="material-symbols-outlined text-[13px]">screen_rotation</span>
-            <span>LEVEL</span>
+          <button onclick="window.levelGraphHorizon()" aria-label="Level Horizon" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 transition-colors flex items-center justify-center cursor-pointer" title="Level Horizon (Upright View)">
+            <span class="material-symbols-outlined text-[15px]">screen_rotation</span>
           </button>
-          <button onclick="toggleAutoRotate()" id="btn-bottom-rotate" aria-label="Toggle Auto-Rotation" class="px-2 py-0.5 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 transition-colors flex items-center gap-1 cursor-pointer" title="Continuous Turntable Auto-Rotation (R)">
-            <span class="material-symbols-outlined text-[13px]">rotate_right</span>
-            <span>ROTATE</span>
+          <button onclick="toggleAutoRotate()" id="btn-bottom-rotate" aria-label="Toggle Auto-Rotation" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 transition-colors flex items-center justify-center cursor-pointer" title="Continuous Turntable Auto-Rotation (R)">
+            <span class="material-symbols-outlined text-[15px]">rotate_right</span>
           </button>
         </div>
       </div>
@@ -1343,10 +1343,6 @@
       <div id="graph-radar-minimap" class="fixed bottom-12 left-14 z-30 select-none font-mono transition-all duration-200">
         <div class="relative group">
           <canvas id="radar-canvas" width="130" height="130" class="rounded-none border border-cyan-500/40 bg-[#070b14]/90 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.85)] cursor-crosshair block" title="2D Top-Down Manifold Radar (Click to Pan Camera)"></canvas>
-          <div class="absolute top-1 left-2 flex items-center gap-1 text-[7px] text-cyan-400 font-bold uppercase tracking-wider pointer-events-none">
-            <span class="w-1 h-1 rounded-full bg-cyan-400 animate-pulse"></span>
-            <span>RADAR</span>
-          </div>
           <button onclick="window.toggleRadarMinimap('size')" class="absolute top-1 right-1 w-4 h-4 rounded-none bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-[9px] cursor-pointer" title="Toggle Radar Size">
             <span class="material-symbols-outlined text-[11px]" id="radar-expand-icon">fullscreen</span>
           </button>
@@ -29983,6 +29979,64 @@ memory_extraction_submit
           } catch (_) {}
         };
       } catch (_) {}
+    };
+
+    // Switchable 5-Paper Analytical Graph Lens Controller
+    window.__activeGraphLens = 'zep_sop';
+    window.renderLensProjection = function (data) {
+      if (typeof buildGraphMeshes !== 'function') return;
+      const rawNodes = data.nodes || [];
+      const rawEdges = data.edges || [];
+      const goldenAngle = 2.399963229728653;
+      const projectedNodes = rawNodes.map((n, i) => {
+        const r = 45 + 14 * Math.sqrt(i + 1);
+        const theta = i * goldenAngle;
+        const y = ((i % 7) - 3) * 22;
+        return {
+          id: n.id,
+          label: n.label || n.id,
+          title: n.label || n.id,
+          text: n.summary || n.preview || n.label || n.id,
+          type: n.category || 'fact',
+          epistemic_class: n.category || 'fact',
+          color: n.color || '#00f0ff',
+          x: r * Math.cos(theta),
+          y: y,
+          z: r * Math.sin(theta),
+          metadata: n,
+        };
+      });
+      const projectedLinks = rawEdges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        relation: e.predicate || 'related_to',
+        label: e.predicate || '',
+        type: e.layer || 'sop',
+      }));
+      buildGraphMeshes(projectedNodes, projectedLinks);
+    };
+
+    window.switchGraphLens = async function (lensId) {
+      window.__activeGraphLens = lensId;
+      document.querySelectorAll('.glens-btn').forEach((btn) => {
+        const active = btn.getAttribute('data-lens') === lensId;
+        btn.classList.toggle('bg-cyan-500', active);
+        btn.classList.toggle('text-black', active);
+        btn.classList.toggle('text-slate-400', !active);
+      });
+      try {
+        const res = await fetch(`/api/v3/graph/lens?lens=${encodeURIComponent(lensId)}&namespace=agent:agy`);
+        if (!res.ok) return;
+        const data = await res.json();
+        window.__activeLensData = data;
+        window.dispatchEvent(new CustomEvent('cortex:v3-lens', { detail: data }));
+        if (data.node_count > 0) {
+          window.renderLensProjection(data);
+        }
+      } catch (err) {
+        console.warn('Lens switch failed:', err);
+      }
     };
 
     // Initialize stream listeners on load
