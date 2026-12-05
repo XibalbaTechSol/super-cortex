@@ -4847,6 +4847,19 @@ em {{ color: #94a3b8; }}
         limit = int(request.query_params.get("limit") or 250)
         return JSONResponse(build_action_manifold(cfg.db_path, namespace=ns, limit=limit))
 
+    async def api_v3_timeline_oscilloscope(request: Request) -> JSONResponse:
+        from .timeline_oscilloscope import build_timeline_oscilloscope
+
+        ns = request.query_params.get("namespace") or "agent:agy"
+        limit = int(request.query_params.get("limit") or 120)
+        vt_raw = request.query_params.get("valid_time")
+        tt_raw = request.query_params.get("tx_time")
+        vt = int(vt_raw) if vt_raw and vt_raw.isdigit() else None
+        tt = int(tt_raw) if tt_raw and tt_raw.isdigit() else None
+        return JSONResponse(
+            build_timeline_oscilloscope(cfg.db_path, namespace=ns, valid_time=vt, tx_time=tt, limit=limit)
+        )
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -5077,6 +5090,7 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/governance/evaluate-path", api_v3_evaluate_path, methods=["POST"]),
         Route("/api/v3/graph/lens", api_v3_graph_lens, methods=["GET"]),
         Route("/api/v3/action-manifold", api_v3_action_manifold, methods=["GET"]),
+        Route("/api/v3/timeline/oscilloscope", api_v3_timeline_oscilloscope, methods=["GET"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
