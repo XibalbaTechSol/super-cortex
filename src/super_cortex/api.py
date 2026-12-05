@@ -16,8 +16,9 @@ from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
+from starlette.websockets import WebSocket, WebSocketDisconnect
 from sse_starlette.sse import EventSourceResponse
 
 from .agent0_bridge import (
@@ -4463,6 +4464,326 @@ em {{ color: #94a3b8; }}
         await broadcast_event("memory_created", res)
         return JSONResponse(res)
 
+    # ------------------------------------------------------------------
+    # Super-Cortex v2 Dual-Plane HTTP & WebSocket Delta Streaming Routes
+    # ------------------------------------------------------------------
+    v2_ws_clients: set[WebSocket] = set()
+
+    async def _broadcast_v2_delta(event_type: str, payload: dict[str, Any]) -> None:
+        if not v2_ws_clients:
+            return
+        msg = json.dumps({"type": event_type, "payload": payload, "ts_ms": int(time.time() * 1000)})
+        dead: list[WebSocket] = []
+        for ws in list(v2_ws_clients):
+            try:
+                await ws.send_text(msg)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            v2_ws_clients.discard(ws)
+
+    def _build_v2_strata_snapshot(namespace: str | None = None) -> dict[str, Any]:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        ledger = BitemporalLedger(cfg.db_path)
+        gov = CortexGovernanceEngine(ledger)
+        with ledger._get_conn() as conn:
+            if namespace:
+                ns_rows = conn.execute(
+                    "SELECT * FROM cortex_namespaces WHERE namespace = ?", (namespace,)
+                ).fetchall()
+                tier_rows = conn.execute(
+                    """SELECT t.tier, f.status, COUNT(*) AS cnt
+                       FROM cortex_facts f
+                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                       WHERE f.namespace = ?
+                       GROUP BY t.tier, f.status""",
+                    (namespace,),
+                ).fetchall()
+                bounds_row = conn.execute(
+                    "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
+                    "FROM cortex_facts WHERE namespace = ?",
+                    (namespace,),
+                ).fetchone()
+            else:
+                ns_rows = conn.execute("SELECT * FROM cortex_namespaces ORDER BY namespace ASC").fetchall()
+                tier_rows = conn.execute(
+                    """SELECT t.tier, f.status, COUNT(*) AS cnt
+                       FROM cortex_facts f
+                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                       GROUP BY t.tier, f.status"""
+                ).fetchall()
+                bounds_row = conn.execute(
+                    "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
+                    "FROM cortex_facts"
+                ).fetchone()
+
+        counts = {"STAGING": 0, "EPISODIC": 0, "SEMANTIC": 0, "SUPERSEDED": 0, "TOMBSTONED": 0}
+        for r in tier_rows:
+            st = str(r["status"])
+            tier = str(r["tier"])
+            cnt = int(r["cnt"])
+            if st == "TOMBSTONED":
+                counts["TOMBSTONED"] += cnt
+            elif st == "SUPERSEDED":
+                counts["SUPERSEDED"] += cnt
+            elif tier in counts:
+                counts[tier] += cnt
+
+        namespaces = [
+            {
+                "namespace": str(r["namespace"]),
+                "chain_seq": int(r["chain_seq"]),
+                "chain_head_hash": str(r["chain_head_hash"]),
+                "merkle_state_root": str(r["merkle_state_root"]),
+                "updated_at_tx": int(r["updated_at_tx"]),
+            }
+            for r in ns_rows
+        ]
+        active_holds = gov.list_legal_holds(namespace, active_only=True)
+        return {
+            "counts": counts,
+            "namespaces": namespaces,
+            "active_legal_holds_count": len(active_holds),
+            "bitemporal_bounds": {
+                "min_valid_time": bounds_row["min_v"] if bounds_row else None,
+                "max_valid_time": bounds_row["max_v"] if bounds_row else None,
+                "min_tx_time": bounds_row["min_tx"] if bounds_row else None,
+                "max_tx_time": bounds_row["max_tx"] if bounds_row else None,
+            },
+        }
+
+    async def api_v2_stage_thought(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .classifier import extract_triples
+        from .pii_redactor import DeterministicPiiPhiRedactor
+        from .staging_ring import BoundedStagingRing
+
+        body = await request.json()
+        namespace = str(body.get("namespace") or "shared")
+        trajectory_id = str(body.get("trajectory_id") or f"traj_{uuid.uuid4().hex[:8]}")
+        thought_text = str(body.get("thought_text") or "")
+        now_ms = int(time.time() * 1000)
+        valid_time = int(body.get("valid_time") or now_ms)
+        tx_time = int(body.get("tx_time") or now_ms)
+        proposed_triples = body.get("proposed_triples")
+
+        ledger = BitemporalLedger(cfg.db_path)
+        redactor = DeterministicPiiPhiRedactor(master_salt=str(cfg.db_path).encode("utf-8"))
+        ring = BoundedStagingRing(ledger)
+
+        redacted = redactor.scrub(thought_text, namespace=namespace)
+        triples = proposed_triples if proposed_triples is not None else extract_triples(redacted.scrubbed_text)
+        source_hash = hashlib.sha256(f"{trajectory_id}:{tx_time}:{redacted.redaction_digest}".encode("utf-8")).hexdigest()
+
+        inserted = ledger.insert_fact(
+            namespace=namespace,
+            subject_id=f"trajectory:{trajectory_id}",
+            predicate="thought:staged",
+            object_id=f"step:{tx_time}:{redacted.redaction_digest[:12]}",
+            claim_data={
+                "trajectory_id": trajectory_id,
+                "text": redacted.scrubbed_text,
+                "redaction_count": redacted.redaction_count,
+                "redaction_categories": redacted.categories,
+                "proposed_triples": triples,
+            },
+            valid_from=valid_time,
+            tx_from=tx_time,
+            extractor_version="api-v2",
+            source_doc_hash=source_hash,
+            tier="STAGING",
+            salience_score=float(body.get("salience_score", 0.40)),
+            actor_id=cfg.actor_did,
+            purpose_tag="api_v2_stage_thought",
+        )
+        eviction = ring.enforce_capacity(namespace)
+        resp = {
+            **inserted,
+            "redaction_count": redacted.redaction_count,
+            "evicted_count": eviction.evicted_count,
+            "active_staging_count": eviction.active_staging_count,
+        }
+        await _broadcast_v2_delta("FACT_STAGED", resp)
+        await _broadcast_v2_delta("SMT_ROOT_UPDATED", {
+            "namespace": namespace,
+            "merkle_state_root": inserted["merkle_state_root"],
+            "event_seq": inserted["event_seq"],
+        })
+        return JSONResponse(resp, status_code=201)
+
+    async def api_v2_query_truth(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .symbolic_retrieval import SymbolicMemoryEngine
+        from .tiered_vector import TieredVectorIndex
+
+        body = await request.json()
+        namespace = str(body.get("namespace") or "shared")
+        now_ms = int(time.time() * 1000)
+        valid_time = int(body.get("valid_time") if body.get("valid_time") is not None else now_ms)
+        tx_time = int(body.get("tx_time") if body.get("tx_time") is not None else now_ms)
+
+        engine = SymbolicMemoryEngine(BitemporalLedger(cfg.db_path), TieredVectorIndex(cfg.db_path))
+        res = engine.query_truth(
+            namespace,
+            valid_time=valid_time,
+            tx_time=tx_time,
+            query_vector=body.get("query_vector"),
+            query_text=body.get("query_text"),
+            heuristic=body.get("heuristic"),
+            heuristic_weight=body.get("heuristic_weight"),
+            top_k=int(body.get("top_k", 5)),
+            tiers=body.get("tiers"),
+        )
+        return JSONResponse(res)
+
+    async def api_v2_promote(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine, PromotionPolicyError
+
+        body = await request.json()
+        namespace = str(body.get("namespace") or "shared")
+        fact_id = str(body.get("fact_id") or "")
+        target_tier = str(body.get("target_tier") or "EPISODIC")
+        tx_time = int(body.get("tx_time") or int(time.time() * 1000))
+        human_signoff = bool(body.get("human_signoff", False))
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        try:
+            res = gov.promote_claim(
+                namespace,
+                fact_id,
+                target_tier=target_tier,
+                tx_time=tx_time,
+                human_signoff=human_signoff,
+                actor_id=cfg.actor_did,
+            )
+        except PromotionPolicyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except KeyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+
+        await _broadcast_v2_delta("FACT_PROMOTED", res)
+        await _broadcast_v2_delta("SMT_ROOT_UPDATED", {
+            "namespace": namespace,
+            "merkle_state_root": res["merkle_state_root"],
+            "event_seq": res["event_seq"],
+        })
+        return JSONResponse(res)
+
+    async def api_v2_tombstone(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine, LegalHoldViolationError
+
+        body = await request.json()
+        namespace = str(body.get("namespace") or "shared")
+        fact_id = str(body.get("fact_id") or "")
+        tx_time = int(body.get("tx_time") or int(time.time() * 1000))
+        redaction_reason = str(body.get("redaction_reason") or "erasure_request")
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        try:
+            res = gov.tombstone_claim(
+                namespace,
+                fact_id,
+                tx_time=tx_time,
+                redaction_reason=redaction_reason,
+                actor_id=cfg.actor_did,
+            )
+        except LegalHoldViolationError as exc:
+            return JSONResponse(
+                {
+                    "error": str(exc),
+                    "code": "LEGAL_HOLD_LOCKED",
+                    "hold_ids": exc.hold_ids,
+                    "fact_id": fact_id,
+                    "namespace": namespace,
+                },
+                status_code=423,
+            )
+        except KeyError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+
+        await _broadcast_v2_delta("FACT_TOMBSTONED", res)
+        await _broadcast_v2_delta("SMT_ROOT_UPDATED", {
+            "namespace": namespace,
+            "merkle_state_root": res["merkle_state_root"],
+            "event_seq": res["event_seq"],
+        })
+        return JSONResponse(res)
+
+    async def api_v2_verify_step(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        body = await request.json()
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        verdict = gov.verify_reasoning_step(
+            str(body.get("namespace") or "shared"),
+            trajectory_id=str(body.get("trajectory_id") or ""),
+            step_index=int(body.get("step_index", 0)),
+            event_seq=int(body.get("event_seq", 1)),
+        )
+        return JSONResponse(verdict)
+
+    async def api_v2_legal_holds(request: Request) -> JSONResponse:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        if request.method == "GET":
+            ns = request.query_params.get("namespace")
+            active_only = request.query_params.get("active_only", "false").lower() in ("1", "true", "yes")
+            holds = gov.list_legal_holds(ns, active_only=active_only)
+            return JSONResponse({"holds": holds, "count": len(holds)})
+
+        body = await request.json()
+        action = str(body.get("action") or "place").lower()
+        tx_time = int(body.get("tx_time") or int(time.time() * 1000))
+        if action == "release":
+            hold_id = str(body.get("hold_id") or "")
+            if not hold_id:
+                return JSONResponse({"error": "hold_id required"}, status_code=400)
+            try:
+                return JSONResponse(gov.release_legal_hold(hold_id, tx_time=tx_time))
+            except KeyError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=404)
+
+        namespace = str(body.get("namespace") or "shared")
+        reason = str(body.get("reason") or "Compliance legal hold")
+        res = gov.place_legal_hold(
+            namespace,
+            reason=reason,
+            tx_time=tx_time,
+            scope_fact_ids=body.get("scope_fact_ids"),
+            expires_at_tx=body.get("expires_at_tx"),
+            hold_id=body.get("hold_id"),
+        )
+        return JSONResponse(res, status_code=201)
+
+    async def api_v2_strata_snapshot(request: Request) -> JSONResponse:
+        ns = request.query_params.get("namespace")
+        return JSONResponse(_build_v2_strata_snapshot(ns))
+
+    async def ws_v2_deltas(websocket: WebSocket) -> None:
+        await websocket.accept()
+        v2_ws_clients.add(websocket)
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "STRATA_SNAPSHOT",
+                "payload": _build_v2_strata_snapshot(),
+                "ts_ms": int(time.time() * 1000),
+            }))
+            while True:
+                data = await websocket.receive_text()
+                if data.strip().lower() == "ping":
+                    await websocket.send_text(json.dumps({"type": "PONG", "ts_ms": int(time.time() * 1000)}))
+        except WebSocketDisconnect:
+            pass
+        finally:
+            v2_ws_clients.discard(websocket)
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -4678,6 +4999,15 @@ em {{ color: #94a3b8; }}
         Route("/api/workspace/remove", api_workspace_remove_member, methods=["POST"]),
         Route("/api/workspace/invite", api_workspace_invite, methods=["POST"]),
         Route("/api/workspace/accept-invite", api_workspace_accept_invite, methods=["POST"]),
+        # Super-Cortex v2 Dual-Plane Bitemporal, Governance & WebSocket Delta Routes
+        Route("/api/v2/stage-thought", api_v2_stage_thought, methods=["POST"]),
+        Route("/api/v2/query-truth", api_v2_query_truth, methods=["POST"]),
+        Route("/api/v2/promote", api_v2_promote, methods=["POST"]),
+        Route("/api/v2/tombstone", api_v2_tombstone, methods=["POST"]),
+        Route("/api/v2/verify-step", api_v2_verify_step, methods=["POST"]),
+        Route("/api/v2/legal-holds", api_v2_legal_holds, methods=["GET", "POST"]),
+        Route("/api/v2/strata-snapshot", api_v2_strata_snapshot, methods=["GET"]),
+        WebSocketRoute("/ws/v2/deltas", ws_v2_deltas),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)

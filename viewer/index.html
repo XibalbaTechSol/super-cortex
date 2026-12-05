@@ -4,9 +4,8 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
   <title>Super-Cortex // 3D Neural Graph Manifold & Temporal Timeline</title>
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=JetBrains+Mono:wght@100..900&family=Space+Grotesk:wght@100..900&display=swap" rel="stylesheet"/>
-  <script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+  <link href="/vendor/offline-fonts.css" rel="stylesheet"/>
+  <script src="/vendor/three.min.js"></script>
   <style>
     @layer base {
       html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0a0e15; }
@@ -539,7 +538,7 @@
       animation: causalFlowPulse 1.2s linear infinite;
     }
   </style>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/vendor/tailwindcss.min.js"></script>
   <script id="tailwind-config">
     tailwind.config = {
       darkMode: "class",
@@ -29955,9 +29954,41 @@ memory_extraction_submit
       }
     };
 
-    // Initialize stream listener on load
+    // Super-Cortex v2 Dual-Plane Strata & WebSocket Delta Stream Listener
+    window.__cortexV2Strata = null;
+    window.initV2DeltaStream = function () {
+      const fetchSnap = async () => {
+        try {
+          const res = await fetch('/api/v2/strata-snapshot');
+          if (res.ok) {
+            window.__cortexV2Strata = await res.json();
+            window.dispatchEvent(new CustomEvent('cortex:v2-strata', { detail: window.__cortexV2Strata }));
+          }
+        } catch (_) {}
+      };
+      fetchSnap();
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/v2/deltas`);
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg.type === 'STRATA_SNAPSHOT') {
+              window.__cortexV2Strata = msg.payload;
+              window.dispatchEvent(new CustomEvent('cortex:v2-strata', { detail: msg.payload }));
+            } else if (['FACT_STAGED', 'FACT_PROMOTED', 'FACT_TOMBSTONED', 'SMT_ROOT_UPDATED'].includes(msg.type)) {
+              window.dispatchEvent(new CustomEvent('cortex:v2-delta', { detail: msg }));
+              fetchSnap();
+            }
+          } catch (_) {}
+        };
+      } catch (_) {}
+    };
+
+    // Initialize stream listeners on load
     window.addEventListener('load', () => {
       window.initGraphStreamListener();
+      window.initV2DeltaStream();
     });
 
   </script>
