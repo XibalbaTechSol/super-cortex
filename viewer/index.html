@@ -11799,7 +11799,7 @@
                   <span class="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse"></span>
                   Internal Deliberation Stream (${(node.content || '').length} chars):
                 </span>
-                <button onclick="navigator.clipboard.writeText(unescape(\`${encodeURIComponent(node.content || '')}\`)); alert('Chain-of-thought copied to clipboard!');" class="text-[8px] px-1.5 py-0.5 rounded-none bg-purple-500/20 hover:bg-purple-500 hover:text-black border border-purple-500/40 text-purple-300">
+                <button onclick="navigator.clipboard.writeText(decodeURIComponent(\`${encodeURIComponent(node.content || '')}\`)); alert('Chain-of-thought copied to clipboard!');" class="text-[8px] px-1.5 py-0.5 rounded-none bg-purple-500/20 hover:bg-purple-500 hover:text-black border border-purple-500/40 text-purple-300">
                   Copy Thought
                 </button>
               </div>
@@ -12163,7 +12163,7 @@
                       <span class="material-symbols-outlined text-[13px] ${isTxtFile ? 'text-amber-400' : 'text-purple-400'}">${isTxtFile ? 'text_snippet' : 'code'}</span>
                       <span class="truncate max-w-[200px]">${escapeHtml(fileTitle)}</span>
                     </span>
-                    <button onclick="navigator.clipboard.writeText(unescape(\`${encodeURIComponent(textSnippet)}\`)); if(typeof window.showToast==='function') window.showToast('Copied text content to clipboard!');" class="px-2 py-0.5 rounded-none bg-cyan-500/20 hover:bg-cyan-500 hover:text-black border border-cyan-500/40 text-cyan-300 font-bold uppercase text-[8px] cursor-pointer transition-colors">
+                    <button onclick="navigator.clipboard.writeText(decodeURIComponent(\`${encodeURIComponent(textSnippet)}\`)); if(typeof window.showToast==='function') window.showToast('Copied text content to clipboard!');" class="px-2 py-0.5 rounded-none bg-cyan-500/20 hover:bg-cyan-500 hover:text-black border border-cyan-500/40 text-cyan-300 font-bold uppercase text-[8px] cursor-pointer transition-colors">
                       Copy Text
                     </button>
                   </div>
@@ -12241,7 +12241,7 @@
                 <span>Open Dedicated GitHub Browser ↗</span>
               </button>
               <div class="flex items-center gap-2">
-                <button onclick="window.openRepoModal('${escapeHtml(node.title)}', unescape(\`${encodeURIComponent(node.metadata?.readme || node.content || '')}\`))" class="flex-1 py-1 bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/40 rounded-none flex items-center justify-center gap-1 cursor-pointer">
+                <button onclick="window.openRepoModal('${escapeHtml(node.title)}', decodeURIComponent(\`${encodeURIComponent(node.metadata?.readme || node.content || '')}\`))" class="flex-1 py-1 bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/40 rounded-none flex items-center justify-center gap-1 cursor-pointer">
                   <span class="material-symbols-outlined text-[12px]">description</span>
                   <span>View Architecture Spec</span>
                 </button>
@@ -15180,7 +15180,7 @@
     window.toggleSpectralDockDrawer = function(force) {
       if (force === true) window.openRightDock('spectral');
       else if (force === false) {
-        if (window.activeDockPanel === 'spectral') window.closeRightDock();
+        if (window.activeDockPanel === 'spectral' || window.activeDockPanel === 'ops') window.closeRightDock();
       } else {
         window.toggleRightDock('spectral');
       }
@@ -17937,7 +17937,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
               <div class="space-y-1">
                 <div class="flex items-center justify-between text-[9px] text-purple-400 font-bold">
                   <span>CHAIN-OF-THOUGHT REASONING DELIBERATION (${step.char_count || (step.content || '').length} chars):</span>
-                  <button onclick="navigator.clipboard.writeText(unescape(\`${encodeURIComponent(step.content || '')}\`)); alert('Thought copied!');" class="hover:text-white text-[8px] px-1 py-0.2 bg-purple-500/20 rounded-none">Copy</button>
+                  <button onclick="navigator.clipboard.writeText(decodeURIComponent(\`${encodeURIComponent(step.content || '')}\`)); alert('Thought copied!');" class="hover:text-white text-[8px] px-1 py-0.2 bg-purple-500/20 rounded-none">Copy</button>
                 </div>
                 <div class="p-3 rounded-none bg-[#07050d] border border-purple-500/30 text-purple-200 text-[11px] leading-relaxed max-h-56 overflow-y-auto whitespace-pre-wrap select-all shadow-inner scrollbar-thin">
                   ${escapeHtml(step.content || '')}
@@ -17950,7 +17950,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
                 ${step.command_line ? `
                   <div class="p-2.5 rounded-none bg-black/60 border border-cyan-500/30 font-mono text-cyan-200 text-[11px] flex items-center justify-between">
                     <span class="break-all select-all font-bold">$ ${escapeHtml(step.command_line)}</span>
-                    <button onclick="navigator.clipboard.writeText(unescape(\`${encodeURIComponent(step.command_line)}\`)); alert('Command copied!');" class="text-cyan-400 hover:text-white ml-2 shrink-0" title="Copy command">
+                    <button onclick="navigator.clipboard.writeText(decodeURIComponent(\`${encodeURIComponent(step.command_line)}\`)); alert('Command copied!');" class="text-cyan-400 hover:text-white ml-2 shrink-0" title="Copy command">
                       <span class="material-symbols-outlined text-[13px]">content_copy</span>
                     </button>
                   </div>
@@ -20201,7 +20201,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
               <div class="mt-2 p-2.5 rounded-none bg-[#050811] border border-slate-800 text-[10px] font-mono">
                 <div class="flex items-center justify-between pb-1 mb-1 border-b border-slate-800/80 text-slate-400">
                   <span class="uppercase font-bold text-amber-400">A2A Data Payload</span>
-                  <button onclick="navigator.clipboard.writeText(unescape(\`${encodeURIComponent(JSON.stringify(part.data, null, 2))}\`)); window.showToast('Copied payload');" class="hover:text-white cursor-pointer">
+                  <button onclick="navigator.clipboard.writeText(decodeURIComponent(\`${encodeURIComponent(JSON.stringify(part.data, null, 2))}\`)); window.showToast('Copied payload');" class="hover:text-white cursor-pointer">
                     <span class="material-symbols-outlined text-xs">content_copy</span>
                   </button>
                 </div>
@@ -26555,6 +26555,10 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const pop = document.getElementById('canvas-studio-popover');
       if (pop && !pop.classList.contains('hidden') && !e.target.closest('#canvas-studio-popover') && !e.target.closest('#btn-bottom-canvas-studio')) {
         pop.classList.add('hidden');
+      }
+      const wfPop = document.getElementById('workflow-runner-popover');
+      if (wfPop && !wfPop.classList.contains('hidden') && !e.target.closest('#workflow-runner-popover') && !e.target.closest('#btn-bottom-workflows')) {
+        wfPop.classList.add('hidden');
       }
     });
 
