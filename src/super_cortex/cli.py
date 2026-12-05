@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Optional
 import typer
 from rich.console import Console
@@ -383,6 +384,105 @@ def migrate_legacy(
         f"{res['entities_migrated']} entities, and {res['relations_migrated']} relations "
         f"across {res['databases_scanned']} databases.[/bold green]"
     )
+
+
+@app.command("migrate-v2")
+def migrate_v2(
+    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+) -> None:
+    """Idempotently backfill v1 memories and relations into the v2 Dual-Plane Bitemporal Ledger & StateSMT."""
+    from pathlib import Path
+    from .migration_v2 import migrate_v1_to_v2
+    from .store import ProvenanceStore
+
+    store = ProvenanceStore(Path(db)) if db else SuperCortex().store
+    res = migrate_v1_to_v2(store)
+    console.print(json.dumps(res, indent=2))
+
+
+@app.command("verify-replay")
+def verify_replay(
+    namespace: str = typer.Option(..., "--namespace", "-n", help="Namespace to verify"),
+    trajectory: str = typer.Option(..., "--trajectory", "-t", help="Trajectory ID"),
+    step: int = typer.Option(0, "--step", help="Reasoning step index"),
+    seq: int = typer.Option(..., "--seq", help="Event sequence number in cortex_event_log"),
+    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+) -> None:
+    """Deterministically verify a v2 reasoning step against the event hash chain and 256-bit StateSMT."""
+    from pathlib import Path
+    from .bitemporal_store import BitemporalLedger
+    from .governance import CortexGovernanceEngine
+
+    db_path = Path(db) if db else SuperCortex().store.db_path
+    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    verdict = gov.verify_reasoning_step(namespace, trajectory_id=trajectory, step_index=step, event_seq=seq)
+    console.print(json.dumps(verdict, indent=2))
+    if not verdict.get("verified"):
+        raise typer.Exit(code=1)
+
+
+legal_hold_app = typer.Typer(help="Manage Super-Cortex v2 legal holds gating TOMBSTONE erasure.")
+app.add_typer(legal_hold_app, name="legal-hold")
+
+
+@legal_hold_app.command("place")
+def legal_hold_place(
+    namespace: str = typer.Option(..., "--namespace", "-n"),
+    reason: str = typer.Option(..., "--reason", "-r"),
+    tx_time: int = typer.Option(0, "--tx-time"),
+    fact_id: Optional[list[str]] = typer.Option(None, "--fact-id"),
+    db: Optional[str] = typer.Option(None, "--db"),
+) -> None:
+    """Place a namespace-wide or fact-scoped legal hold."""
+    import time as _time
+    from pathlib import Path
+    from .bitemporal_store import BitemporalLedger
+    from .governance import CortexGovernanceEngine
+
+    db_path = Path(db) if db else SuperCortex().store.db_path
+    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    res = gov.place_legal_hold(
+        namespace,
+        reason=reason,
+        tx_time=tx_time or int(_time.time() * 1000),
+        scope_fact_ids=list(fact_id) if fact_id else None,
+    )
+    console.print(json.dumps(res, indent=2))
+
+
+@legal_hold_app.command("release")
+def legal_hold_release(
+    hold_id: str = typer.Option(..., "--hold-id"),
+    tx_time: int = typer.Option(0, "--tx-time"),
+    db: Optional[str] = typer.Option(None, "--db"),
+) -> None:
+    """Release an active legal hold."""
+    import time as _time
+    from pathlib import Path
+    from .bitemporal_store import BitemporalLedger
+    from .governance import CortexGovernanceEngine
+
+    db_path = Path(db) if db else SuperCortex().store.db_path
+    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    res = gov.release_legal_hold(hold_id, tx_time=tx_time or int(_time.time() * 1000))
+    console.print(json.dumps(res, indent=2))
+
+
+@legal_hold_app.command("list")
+def legal_hold_list(
+    namespace: Optional[str] = typer.Option(None, "--namespace", "-n"),
+    active_only: bool = typer.Option(False, "--active-only"),
+    db: Optional[str] = typer.Option(None, "--db"),
+) -> None:
+    """List legal holds."""
+    from pathlib import Path
+    from .bitemporal_store import BitemporalLedger
+    from .governance import CortexGovernanceEngine
+
+    db_path = Path(db) if db else SuperCortex().store.db_path
+    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    holds = gov.list_legal_holds(namespace, active_only=active_only)
+    console.print(json.dumps(holds, indent=2))
 
 
 def main() -> None:
