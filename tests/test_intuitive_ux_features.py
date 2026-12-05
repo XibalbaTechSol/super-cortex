@@ -37,6 +37,15 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.clearGoalSpotlight",
             "window.runDiagnosticQuestion",
             "window.submitHitlFeedback",
+            'id="onboarding-tour-overlay"',
+            'id="onboarding-spotlight-ring"',
+            'id="onboarding-tooltip-card"',
+            'id="btn-onboarding-ff"',
+            'id="btn-header-tour-help"',
+            "window.startOnboardingTour",
+            "window.toggleOnboardingFastForward",
+            "window.onboardingNext",
+            "window.finishOnboardingTour",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"
