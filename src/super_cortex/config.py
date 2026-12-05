@@ -4,15 +4,16 @@ import os
 from pathlib import Path
 from pydantic import BaseModel, Field
 
-DEFAULT_SUPERMEMORY_URL = "http://127.0.0.1:6767"
+DEFAULT_ENGINE_MODE = "native_local"
+DEFAULT_SUPERMEMORY_URL = "http://127.0.0.1:6767"  # Legacy optional HTTP backend (unused in native_local mode)
 DEFAULT_DB_PATH = Path.home() / ".super-cortex" / "provenance.db"
 DEFAULT_SUPERMEMORY_KEY_FILE = Path.home() / ".supermemory" / "api-key"
 DEFAULT_ACTOR_DID = "did:integrity:68fed1331613937555a59398223e8e87520a87dd0305aac4fd7ecdc32a14a861"
 
 
 def resolve_api_key() -> str:
-    """Resolve the Supermemory API key from environment variable or key file."""
-    if env_key := os.getenv("SUPERMEMORY_API_KEY"):
+    """Resolve optional API key from environment variable or key file."""
+    if env_key := os.getenv("SUPER_CORTEX_API_KEY") or os.getenv("SUPERMEMORY_API_KEY"):
         return env_key.strip()
 
     if DEFAULT_SUPERMEMORY_KEY_FILE.exists():
@@ -25,8 +26,11 @@ def resolve_api_key() -> str:
 
 
 class SuperCortexConfig(BaseModel):
+    engine_mode: str = Field(
+        default_factory=lambda: os.getenv("SUPER_CORTEX_ENGINE_MODE", DEFAULT_ENGINE_MODE)
+    )
     supermemory_url: str = Field(
-        default_factory=lambda: os.getenv("SUPERMEMORY_URL", DEFAULT_SUPERMEMORY_URL)
+        default_factory=lambda: os.getenv("SUPERMEMORY_URL", "")
     )
     supermemory_api_key: str = Field(default_factory=resolve_api_key)
     db_path: Path = Field(

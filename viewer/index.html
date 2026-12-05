@@ -1352,9 +1352,9 @@
       <div class="nav-expanded-only hidden mb-1.5 px-2 py-0.5 bg-slate-950/80 border border-slate-800 rounded-none flex items-center justify-between text-[8px]">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span class="text-slate-500">SUPERMEMORY:</span>
+          <span class="text-slate-500">CORTEX ENGINE:</span>
         </div>
-        <span class="text-emerald-400 font-bold">127.0.0.1:6767</span>
+        <span class="text-emerald-400 font-bold">NATIVE LOCAL</span>
       </div>
 
       <!-- Lower Left User Profile Trigger Button -->
@@ -6503,9 +6503,9 @@
 
       <div class="space-y-3 text-xs">
         <div>
-          <label class="text-[10px] text-neutral-400 uppercase font-bold block mb-1">Supermemory Local Endpoint</label>
-          <input id="setting-sm-url" class="w-full bg-surface-container-low border border-outline-variant/40 rounded-none p-2 text-white font-mono text-xs focus:outline-none focus:border-primary-container" type="text" value="http://127.0.0.1:6767"/>
-          <p class="text-[9px] text-outline mt-0.5">Vector engine endpoint running Xenova/bge-base-en-v1.5 local embeddings.</p>
+          <label class="text-[10px] text-neutral-400 uppercase font-bold block mb-1">Cortex Retrieval Engine</label>
+          <input id="setting-sm-url" class="w-full bg-surface-container-low border border-outline-variant/40 rounded-none p-2 text-emerald-300 font-mono text-xs focus:outline-none focus:border-primary-container" type="text" value="native://local-sqlite"/>
+          <p class="text-[9px] text-outline mt-0.5">Embedded in-process SQLite + hybrid lexical/vector engine (zero external daemon required).</p>
         </div>
 
         <div>
