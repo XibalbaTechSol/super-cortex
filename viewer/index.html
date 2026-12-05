@@ -1858,6 +1858,79 @@
           <button onclick="toggleAutoRotate()" id="btn-bottom-rotate" aria-label="Toggle Auto-Rotation" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 transition-colors flex items-center justify-center cursor-pointer" title="Continuous Turntable Auto-Rotation (R)">
             <span class="material-symbols-outlined text-[15px]">rotate_right</span>
           </button>
+          <button onclick="window.toggleCanvasStudioPopover(event)" id="btn-bottom-canvas-studio" aria-label="Customize Canvas, Theme, Lighting &amp; Shapes" class="h-7 px-2 rounded-none bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/45 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold" title="Customize Canvas Background, Theme, Node Scale, Lighting &amp; Shapes">
+            <span class="material-symbols-outlined text-[14px]">palette</span>
+            <span>CANVAS</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- FLOATING CANVAS & APPEARANCE STUDIO POPOVER (Works even with side panels hidden) -->
+      <div id="canvas-studio-popover" class="hidden absolute bottom-14 left-1/2 -translate-x-1/2 z-[65] w-[360px] bg-[#080d18]/97 backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
+        <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+          <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[14px]">palette</span>
+            <span>CANVAS &amp; APPEARANCE STUDIO</span>
+          </span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="window.resetCanvasStudio()" class="text-[8.5px] text-slate-400 hover:text-cyan-300 underline cursor-pointer">RESET</button>
+            <button type="button" onclick="window.toggleCanvasStudioPopover(null, false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+          </div>
+        </div>
+
+        <!-- 6 Executive Canvas Theme Presets -->
+        <div class="space-y-1">
+          <div class="text-[8.5px] text-slate-400 font-bold uppercase">CANVAS THEME PRESETS</div>
+          <div id="canvas-studio-presets" class="grid grid-cols-3 gap-1 text-[8.5px] font-bold">
+            <button type="button" onclick="window.applyCanvasQuickTheme('void')" data-ctheme="void" class="py-1 px-1.5 bg-[#070a11] border border-cyan-400/60 text-cyan-200 cursor-pointer">VOID</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('slate')" data-ctheme="slate" class="py-1 px-1.5 bg-[#0f172a] border border-slate-700 hover:border-cyan-400 text-slate-200 cursor-pointer">SLATE</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('emerald')" data-ctheme="emerald" class="py-1 px-1.5 bg-[#051410] border border-emerald-700/60 hover:border-emerald-400 text-emerald-200 cursor-pointer">EMERALD</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('blueprint')" data-ctheme="blueprint" class="py-1 px-1.5 bg-[#081529] border border-sky-700/60 hover:border-sky-400 text-sky-200 cursor-pointer">BLUEPRINT</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('light')" data-ctheme="light" class="py-1 px-1.5 bg-[#e2e8f0] border border-slate-400 text-slate-900 cursor-pointer">DAYLIGHT</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('obsidian')" data-ctheme="obsidian" class="py-1 px-1.5 bg-[#020408] border border-slate-800 hover:border-white text-slate-300 cursor-pointer">OBSIDIAN</button>
+          </div>
+        </div>
+
+        <!-- Custom Background Color + Optional Reference Grid -->
+        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/80">
+          <label class="flex items-center justify-between bg-[#0b101d] border border-slate-800 px-2 py-1 text-[9px] cursor-pointer">
+            <span class="text-slate-300">Background</span>
+            <input type="color" id="cs-bg-color" value="#0a0e15" oninput="window.updateCanvasStudioSetting('bgColor', this.value)" class="w-6 h-4 bg-transparent border-0 cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between bg-[#0b101d] border border-slate-800 px-2 py-1 text-[9px] cursor-pointer">
+            <span class="text-slate-300">Reference Grid</span>
+            <input type="checkbox" id="cs-grid-toggle" onchange="window.updateCanvasStudioSetting('gridVisible', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+          </label>
+        </div>
+
+        <!-- Sliders: Node Scale, Fog Depth, Brightness -->
+        <div class="space-y-1.5 pt-1 border-t border-slate-800/80 text-[9px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-400 w-24">Node Scale</span>
+            <input type="range" id="cs-node-scale" min="0.5" max="1.8" step="0.05" value="1.0" oninput="window.updateCanvasStudioSetting('nodeScale', parseFloat(this.value))" class="flex-1 accent-[#00f0ff] cursor-pointer" />
+            <span id="cs-node-scale-val" class="text-cyan-300 w-8 text-right">1.0x</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-400 w-24">Fog Depth</span>
+            <input type="range" id="cs-fog-density" min="0" max="0.005" step="0.0002" value="0.0022" oninput="window.updateCanvasStudioSetting('fogDensity', parseFloat(this.value))" class="flex-1 accent-[#00f0ff] cursor-pointer" />
+            <span id="cs-fog-density-val" class="text-cyan-300 w-8 text-right">2.2</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-400 w-24">Lighting</span>
+            <input type="range" id="cs-brightness" min="0.4" max="3.0" step="0.1" value="1.8" oninput="window.updateCanvasStudioSetting('brightness', parseFloat(this.value))" class="flex-1 accent-[#00ffa3] cursor-pointer" />
+            <span id="cs-brightness-val" class="text-[#00ffa3] w-8 text-right">1.8</span>
+          </div>
+        </div>
+
+        <!-- Node Geometry & Edge Style -->
+        <div class="space-y-1 pt-1 border-t border-slate-800/80">
+          <div class="text-[8.5px] text-slate-400 font-bold uppercase">NODE SHAPE &amp; EDGE STYLE</div>
+          <div class="grid grid-cols-4 gap-1 text-[8px] font-bold">
+            <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'by_scope')" data-cshape="by_scope" class="py-1 bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 cursor-pointer">BY ROLE</button>
+            <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'cube')" data-cshape="cube" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">CUBES</button>
+            <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'sphere')" data-cshape="sphere" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">SPHERES</button>
+            <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'octahedron')" data-cshape="octahedron" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">DIAMOND</button>
+          </div>
         </div>
       </div>
 
@@ -24630,6 +24703,132 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     // If user loads directly into #console on first visit, auto-start tour
     setTimeout(() => window.maybeAutoStartOnboardingTour(), 900);
+
+    // =========================================================================
+    // FLOATING CANVAS & APPEARANCE STUDIO CONTROLLER
+    // =========================================================================
+    const CANVAS_STUDIO_STORAGE_KEY = 'super_cortex_canvas_studio_v2';
+    window.CANVAS_QUICK_THEMES = {
+      void: { bgColor: '#0a0e15', fogDensity: 0.0022, brightness: 1.8, gridVisible: false },
+      slate: { bgColor: '#0f172a', fogDensity: 0.0016, brightness: 2.0, gridVisible: false },
+      emerald: { bgColor: '#051410', fogDensity: 0.0018, brightness: 1.9, gridVisible: false },
+      blueprint: { bgColor: '#081529', fogDensity: 0.0014, brightness: 2.1, gridVisible: true },
+      light: { bgColor: '#e2e8f0', fogDensity: 0.0004, brightness: 2.4, gridVisible: false },
+      obsidian: { bgColor: '#020408', fogDensity: 0.0028, brightness: 1.6, gridVisible: false }
+    };
+    const DEFAULT_CANVAS_STUDIO = {
+      theme: 'void',
+      bgColor: '#0a0e15',
+      gridVisible: false,
+      nodeScale: 1.0,
+      fogDensity: 0.0022,
+      brightness: 1.8,
+      nodeShape: 'by_scope'
+    };
+
+    window.getCanvasStudioState = function() {
+      try {
+        const raw = localStorage.getItem(CANVAS_STUDIO_STORAGE_KEY);
+        if (raw) return { ...DEFAULT_CANVAS_STUDIO, ...JSON.parse(raw) };
+      } catch (_) {}
+      return { ...DEFAULT_CANVAS_STUDIO };
+    };
+
+    window.applyCanvasStudioState = function(state) {
+      const cfg = state || window.getCanvasStudioState();
+      if (typeof renderer !== 'undefined' && renderer) {
+        renderer.setClearColor(cfg.bgColor || '#0a0e15', 1);
+      }
+      const viewGraph = document.getElementById('view-graph');
+      if (viewGraph) viewGraph.style.backgroundColor = cfg.bgColor || '#0a0e15';
+
+      if (typeof scene !== 'undefined' && scene && scene.fog) {
+        scene.fog.color.set(cfg.bgColor || '#0a0e15');
+        scene.fog.density = typeof cfg.fogDensity === 'number' ? cfg.fogDensity : 0.0022;
+      }
+
+      if (typeof cartesianGridGroup !== 'undefined' && cartesianGridGroup) {
+        cartesianGridGroup.visible = Boolean(cfg.gridVisible);
+        if (typeof gridSnapEnabled !== 'undefined') gridSnapEnabled = Boolean(cfg.gridVisible);
+      }
+
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
+        const sc = typeof cfg.nodeScale === 'number' ? cfg.nodeScale : 1.0;
+        cubeMeshes.forEach(m => m.scale.setScalar(sc));
+      }
+
+      const br = typeof cfg.brightness === 'number' ? cfg.brightness : 1.8;
+      if (typeof ambientLight !== 'undefined' && ambientLight) ambientLight.intensity = Math.max(0.35, br * 0.45);
+      if (typeof dirLight1 !== 'undefined' && dirLight1) dirLight1.intensity = br;
+      if (typeof dirLight2 !== 'undefined' && dirLight2) dirLight2.intensity = br * 0.72;
+      if (typeof dirLight3 !== 'undefined' && dirLight3) dirLight3.intensity = br * 0.64;
+
+      // Sync UI controls
+      const el = (id) => document.getElementById(id);
+      if (el('cs-bg-color')) el('cs-bg-color').value = cfg.bgColor || '#0a0e15';
+      if (el('cs-grid-toggle')) el('cs-grid-toggle').checked = Boolean(cfg.gridVisible);
+      if (el('cs-node-scale')) el('cs-node-scale').value = cfg.nodeScale ?? 1.0;
+      if (el('cs-node-scale-val')) el('cs-node-scale-val').innerText = `${Number(cfg.nodeScale ?? 1.0).toFixed(1)}x`;
+      if (el('cs-fog-density')) el('cs-fog-density').value = cfg.fogDensity ?? 0.0022;
+      if (el('cs-fog-density-val')) el('cs-fog-density-val').innerText = `${((cfg.fogDensity ?? 0.0022) * 1000).toFixed(1)}`;
+      if (el('cs-brightness')) el('cs-brightness').value = br;
+      if (el('cs-brightness-val')) el('cs-brightness-val').innerText = br.toFixed(1);
+
+      document.querySelectorAll('#canvas-studio-presets button').forEach(btn => {
+        btn.style.outline = btn.dataset.ctheme === cfg.theme ? '1.5px solid #00ffa3' : 'none';
+      });
+      document.querySelectorAll('#canvas-studio-popover [data-cshape]').forEach(btn => {
+        const active = btn.dataset.cshape === (cfg.nodeShape || 'by_scope');
+        btn.className = active
+          ? 'py-1 bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 cursor-pointer'
+          : 'py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer';
+      });
+      return cfg;
+    };
+
+    window.applyCanvasQuickTheme = function(themeKey) {
+      const preset = window.CANVAS_QUICK_THEMES[themeKey];
+      if (!preset) return;
+      const next = { ...window.getCanvasStudioState(), ...preset, theme: themeKey };
+      try { localStorage.setItem(CANVAS_STUDIO_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+      return window.applyCanvasStudioState(next);
+    };
+
+    window.updateCanvasStudioSetting = function(key, value) {
+      const next = { ...window.getCanvasStudioState(), [key]: value };
+      if (key === 'bgColor') next.theme = 'custom';
+      try { localStorage.setItem(CANVAS_STUDIO_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+      if (key === 'nodeShape' && typeof window.setNodeShape === 'function') {
+        window.setNodeShape(value);
+      }
+      return window.applyCanvasStudioState(next);
+    };
+
+    window.resetCanvasStudio = function() {
+      try { localStorage.removeItem(CANVAS_STUDIO_STORAGE_KEY); } catch (_) {}
+      if (typeof window.setNodeShape === 'function') window.setNodeShape('by_scope');
+      return window.applyCanvasStudioState({ ...DEFAULT_CANVAS_STUDIO });
+    };
+
+    window.toggleCanvasStudioPopover = function(e, forceOpen) {
+      if (e) e.stopPropagation();
+      const pop = document.getElementById('canvas-studio-popover');
+      if (!pop) return false;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !shouldOpen);
+      if (shouldOpen) window.applyCanvasStudioState();
+      return shouldOpen;
+    };
+
+    document.addEventListener('click', (e) => {
+      const pop = document.getElementById('canvas-studio-popover');
+      if (pop && !pop.classList.contains('hidden') && !e.target.closest('#canvas-studio-popover') && !e.target.closest('#btn-bottom-canvas-studio')) {
+        pop.classList.add('hidden');
+      }
+    });
+
+    // Apply persisted canvas appearance on load
+    window.applyCanvasStudioState();
 
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
