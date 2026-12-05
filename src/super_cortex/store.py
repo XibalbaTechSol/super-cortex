@@ -260,6 +260,10 @@ class ProvenanceStore:
             except Exception:
                 pass
 
+            # Provision Super-Cortex v2 Dual-Plane Bitemporal + StateSMT tables alongside v1
+            from .bitemporal_store import init_v2_schema
+            init_v2_schema(conn)
+
             # Seed default scopes if none exist
             cursor = conn.execute("SELECT COUNT(*) as count FROM scopes")
             if cursor.fetchone()["count"] == 0:
