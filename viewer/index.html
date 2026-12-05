@@ -500,6 +500,46 @@
       }
     }
 
+    /* ===================================================================== */
+    /* WORKSPACE PANEL VISIBILITY MODES (LEFT / RIGHT / TOP / BOTTOM)        */
+    /* ===================================================================== */
+    body.panel-hide-left #left-navbar {
+      display: none !important;
+    }
+    body.panel-hide-left #main-viewport {
+      margin-left: 0 !important;
+    }
+    body.panel-hide-left #graph-radar-minimap {
+      left: 12px !important;
+    }
+
+    body.panel-hide-right #graph-right-rail,
+    body.panel-hide-right #graph-right-dock {
+      display: none !important;
+    }
+    body.panel-hide-right #main-viewport {
+      margin-right: 0 !important;
+    }
+
+    body.panel-hide-top #app-top-header {
+      display: none !important;
+    }
+    body.panel-hide-top #main-viewport {
+      margin-top: 0 !important;
+      height: 100vh !important;
+    }
+    body.panel-hide-top #left-navbar,
+    body.panel-hide-top #graph-right-rail,
+    body.panel-hide-top #graph-right-dock {
+      top: 0 !important;
+    }
+
+    body.panel-hide-bottom #graph-bottom-quickbar,
+    body.panel-hide-bottom #graph-radar-minimap,
+    body.panel-hide-bottom #view-timeline > footer {
+      display: none !important;
+    }
+
     /* Dialogue Isometric 3D Cube Nodes & Command Cards (Compact High-Density Mode) */
     .dialogue-cube-node {
       position: absolute;
@@ -1015,96 +1055,50 @@
       </div>
     </div>
 
-    <!-- Right Section: Sleek Dockable Actions & Telemetry -->
-    <div class="flex items-center gap-1 sm:gap-1.5 shrink-0 overflow-hidden">
-      <!-- CLUSTER 1: Studio & Canvas Controls -->
-      <div class="flex items-center gap-1 shrink-0">
-        <!-- Canvas & Grid Customizer Studio Trigger -->
-        <button onclick="window.toggleCanvasCustomizer()" id="btn-header-canvas-customizer" aria-label="Customize 3D Canvas, Grid & Lighting" class="w-7 h-7 rounded-none flex items-center justify-center bg-gradient-to-r from-cyan-500/15 to-emerald-500/15 hover:from-cyan-500/30 hover:to-emerald-500/30 border border-cyan-400/40 text-cyan-300 transition-all cursor-pointer shadow-[0_0_10px_rgba(0,240,255,0.15)]" title="Customize 3D Canvas, Spatial Grid & Lighting [C]">
-          <span class="material-symbols-outlined text-[15px] text-cyan-400">palette</span>
-        </button>
+    <!-- Right Section: Streamlined Executive Controls (Decluttered) -->
+    <div class="flex items-center gap-1.5 shrink-0 overflow-hidden">
+      <!-- Quick Omnibar Search Trigger -->
+      <button onclick="window.openOmnibar && window.openOmnibar()" id="btn-header-omnibar" aria-label="Quick Search" class="h-7 px-2 rounded-none bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-slate-300 hover:text-white flex items-center gap-1.5 text-[9px] font-mono cursor-pointer transition-colors" title="Quick Search Nodes, Thoughts &amp; Goals [Cmd+K or /]">
+        <span class="material-symbols-outlined text-[14px] text-cyan-400">search</span>
+        <span class="hidden md:inline text-slate-400">SEARCH</span>
+        <kbd class="hidden lg:inline px-1 py-0.2 bg-slate-800 text-[8px] text-slate-400">⌘K</kbd>
+      </button>
 
-        <!-- Canvas Studio Active Profile Indicator -->
-        <button onclick="window.toggleCanvasCustomizer()" id="header-canvas-profile-badge" aria-label="Active Canvas Profile" class="h-7 px-1.5 rounded-none hidden 2xl:flex items-center gap-1 bg-slate-900/90 hover:bg-slate-800 border border-outline-variant/40 hover:border-cyan-400/50 text-cyan-300 font-mono text-[8px] transition-all cursor-pointer" title="Active Canvas Studio Profile (Click to open studio)">
-          <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-          <span id="header-active-profile-name" class="font-bold tracking-wider truncate max-w-[80px]">DEEP VOID</span>
-        </button>
-
-        <!-- Spectral Math Drawer Toggle -->
-        <button onclick="window.toggleSpectralDockDrawer()" id="btn-header-spectral" aria-label="Toggle Spectral Math & Eigenmap Drawer" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-cyan-500/30 hover:border-cyan-400 text-cyan-300 transition-all cursor-pointer relative" title="Toggle Spectral Math & Eigenmap Drawer (S)">
-          <span class="material-symbols-outlined text-[15px]">scatter_plot</span>
-          <span id="header-spectral-dot" class="hidden absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_#00f0ff]"></span>
-        </button>
-
-        <!-- 2D vs 3D Dimensionality Controller -->
-        <div id="dimension-segmented-controller" class="hidden sm:flex items-center bg-[#070b16] border border-cyan-500/40 rounded-none p-0.5 text-[10px] font-mono font-bold shadow-lg">
-          <button id="btn-dim-3d" type="button" onclick="window.setGraphDimensionMode('3D')" aria-label="3D Volumetric Mode" class="px-2 py-0.5 rounded-none bg-cyan-500 text-black font-extrabold cursor-pointer transition-all shadow-[0_0_10px_rgba(0,240,255,0.4)]" title="3D Volumetric Neural Manifold (HotKey 3)">3D</button>
-          <button id="btn-dim-2d" type="button" onclick="window.setGraphDimensionMode('2D')" aria-label="2D Planar Mode" class="px-2 py-0.5 rounded-none text-slate-400 hover:text-white cursor-pointer transition-all" title="2D Planar Orthographic Topology Canvas (HotKey 2)">2D</button>
-        </div>
-
-        <!-- Directed Edges Toggle Icon -->
-        <button onclick="toggleGraphEdges()" id="btn-header-edges" aria-label="Toggle Directed Edges" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400 text-cyan-400 hover:text-white transition-all relative cursor-pointer" title="Toggle 3D Directed Edges On/Off (E)">
-          <span class="material-symbols-outlined text-[14px]">timeline</span>
-          <span id="header-edges-indicator" class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]"></span>
-        </button>
+      <!-- 2D vs 3D Dimensionality Controller -->
+      <div id="dimension-segmented-controller" class="hidden sm:flex items-center bg-[#070b16] border border-cyan-500/40 rounded-none p-0.5 text-[10px] font-mono font-bold">
+        <button id="btn-dim-3d" type="button" onclick="window.setGraphDimensionMode('3D')" aria-label="3D Volumetric Mode" class="px-2 py-0.5 rounded-none bg-cyan-500 text-black font-extrabold cursor-pointer transition-all" title="3D Volumetric Neural Manifold">3D</button>
+        <button id="btn-dim-2d" type="button" onclick="window.setGraphDimensionMode('2D')" aria-label="2D Planar Mode" class="px-2 py-0.5 rounded-none text-slate-400 hover:text-white cursor-pointer transition-all" title="2D Planar Orthographic Topology Canvas">2D</button>
       </div>
 
-      <!-- CLUSTER 2: Advanced Intelligence Tools (Responsive) -->
-      <div class="hidden xl:flex items-center gap-1 shrink-0">
-        <!-- Real-Time Thought Tracker Studio Trigger -->
-        <button onclick="window.openThoughtTracker()" id="btn-header-thought-tracker" aria-label="Agent Telemetry & Thought Tracker" class="h-7 px-2 rounded-none flex items-center gap-1.5 bg-gradient-to-r from-purple-500/20 to-cyan-500/20 hover:from-purple-500/30 hover:to-cyan-500/30 border border-purple-500/40 hover:border-cyan-400 text-purple-200 hover:text-white transition-all cursor-pointer font-mono text-[10px] font-bold" title="Agent Telemetry & Real-Time Thought Tracker (T)">
-          <span class="material-symbols-outlined text-[14px] text-purple-400 animate-pulse">neurology</span>
-          <span id="thought-tracker-badge" class="px-1 py-0.2 rounded-none bg-purple-950/80 text-purple-300 text-[8px] font-mono border border-purple-500/40">LIVE</span>
-        </button>
+      <!-- Live Agent Sync -->
+      <button onclick="window.syncLiveAgentSessions()" id="btn-header-sync" aria-label="Sync Live Agent Sessions" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-cyan-300 transition-colors cursor-pointer" title="Sync Live Agent Sessions &amp; Turns">
+        <span id="header-sync-icon" class="material-symbols-outlined text-[15px]">sync</span>
+      </button>
 
-        <!-- Dedicated GitHub Browser Trigger -->
-        <button onclick="window.openGitHubBrowser()" id="btn-header-github-browser" aria-label="GitHub Repository Browser" class="w-7 h-7 rounded-none flex items-center justify-center bg-purple-500/10 hover:bg-purple-500/25 border border-purple-500/30 hover:border-purple-400 text-purple-300 transition-all cursor-pointer relative" title="Dedicated GitHub Repository Browser (G)">
-          <span class="material-symbols-outlined text-[15px]">terminal</span>
-        </button>
+      <!-- Contradiction Dialectic Scanner -->
+      <button onclick="window.runContradictionScan()" id="btn-header-contradictions" aria-label="Scan Contradictions" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-rose-400/60 text-rose-300 transition-colors relative cursor-pointer" title="Scan Dialectic Contradictions">
+        <span class="material-symbols-outlined text-[15px]">crisis_alert</span>
+        <span id="header-contra-badge" class="hidden absolute -top-1 -right-1 px-1 bg-rose-500 text-white font-bold text-[7px]">0</span>
+      </button>
 
-        <!-- Data Science Export & Python Bridge Trigger -->
-        <button onclick="window.openDataScienceModal()" id="btn-header-data-science" aria-label="Data Science Export" class="hidden 2xl:flex h-7 px-1.5 rounded-none items-center gap-1 bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 border border-emerald-500/40 hover:border-cyan-400 text-emerald-200 hover:text-white transition-all cursor-pointer font-mono text-[9px] font-bold" title="Data Science & Quantitative Research Interoperability">
-          <span class="material-symbols-outlined text-[14px] text-emerald-400">query_stats</span>
-          <span class="px-1 py-0.2 rounded-none bg-emerald-950/80 text-emerald-300 text-[8px] border border-emerald-500/40">API</span>
-        </button>
+      <!-- Engine & Workspace Settings -->
+      <button onclick="window.openSettingsModal()" id="btn-header-settings" aria-label="Engine &amp; Panel Settings" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer" title="Engine &amp; Workspace Settings">
+        <span class="material-symbols-outlined text-[15px]">settings</span>
+      </button>
 
-        <!-- AI Graph Ops Trigger -->
-        <button onclick="window.openAiOpsModal()" id="btn-header-aiops" aria-label="AI Graph Operations" class="w-7 h-7 rounded-none flex items-center justify-center bg-purple-500/10 hover:bg-purple-500/25 border border-purple-500/30 hover:border-purple-400 text-[#ddb7ff] transition-all cursor-pointer relative" title="AI Graph Operations & Community Clustering">
-          <span class="material-symbols-outlined text-[15px]">psychology</span>
-        </button>
-      </div>
-
-      <!-- CLUSTER 3: Live Sync, Contradictions & Inspector -->
-      <div class="flex items-center gap-1 shrink-0">
-        <!-- Live Agent Sync Trigger Icon -->
-        <button onclick="window.syncLiveAgentSessions()" id="btn-header-sync" aria-label="Sync Live Agent Sessions" class="w-7 h-7 rounded-none flex items-center justify-center bg-cyan-500/10 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 transition-all cursor-pointer" title="Sync Live Agent Sessions & Turns">
-          <span id="header-sync-icon" class="material-symbols-outlined text-[15px] text-cyan-400">sync</span>
-        </button>
-
-        <!-- Contradiction Dialectic Scanner Icon -->
-        <button onclick="window.runContradictionScan()" id="btn-header-contradictions" aria-label="Scan Contradictions" class="w-7 h-7 rounded-none flex items-center justify-center bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 hover:border-rose-400 text-rose-300 transition-all relative cursor-pointer" title="Scan Contradictions & Dialectic Conflicts">
-          <span class="material-symbols-outlined text-[15px] text-rose-400">crisis_alert</span>
-          <span id="header-contra-badge" class="hidden absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 text-white font-bold text-[7px] flex items-center justify-center shadow">!</span>
-        </button>
-
-        <!-- Docked Inspector Drawer Toggle -->
-        <button onclick="toggleInspector()" id="btn-header-inspector" aria-label="Toggle Docked Inspector" class="w-7 h-7 rounded-none flex items-center justify-center bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-300 transition-all cursor-pointer" title="Toggle Docked Inspector Drawer (I)">
-          <span class="material-symbols-outlined text-[15px]">view_sidebar</span>
-        </button>
-      </div>
-
-      <div class="h-4 w-[1px] bg-slate-800 mx-0.5 hidden lg:block"></div>
-
-      <!-- Compact Telemetry Pill -->
-      <div class="hidden 2xl:flex items-center gap-1.5 px-2 py-1 rounded-none bg-slate-950/80 border border-slate-800 text-[9px] font-mono shadow-inner shrink-0">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#00ffa3] animate-pulse"></span>
-        <span id="header-nodes-count" class="text-emerald-400 font-bold">-- Nodes</span>
-        <span class="text-slate-600">·</span>
-        <span id="header-merkle-root" class="text-cyan-300 font-mono">0x7f2a...</span>
-      </div>
-
-      <!-- Retained hidden elements for script reference safety -->
-      <div class="hidden">
+      <!-- Retained hidden compatibility elements for legacy script safety -->
+      <div class="hidden" aria-hidden="true">
+        <button id="btn-header-canvas-customizer" onclick="window.toggleCanvasCustomizer()"></button>
+        <button id="header-canvas-profile-badge"><span id="header-active-profile-name">DEEP VOID</span></button>
+        <button id="btn-header-spectral" onclick="window.toggleSpectralDockDrawer()"><span id="header-spectral-dot"></span></button>
+        <button id="btn-header-edges" onclick="toggleGraphEdges()"><span id="header-edges-indicator"></span></button>
+        <button id="btn-header-thought-tracker" onclick="window.openThoughtTracker()"><span id="thought-tracker-badge">LIVE</span></button>
+        <button id="btn-header-github-browser" onclick="window.openGitHubBrowser()"></button>
+        <button id="btn-header-data-science" onclick="window.openDataScienceModal()"></button>
+        <button id="btn-header-aiops" onclick="window.openAiOpsModal()"></button>
+        <button id="btn-header-inspector" onclick="toggleInspector()"></button>
+        <span id="header-nodes-count">-- Nodes</span>
+        <span id="header-merkle-root">0x7f2a...</span>
         <button id="btn-edge-mode-lines" onclick="window.setEdgeRenderStyle('lines')"></button>
         <button id="btn-edge-mode-tubes" onclick="window.setEdgeRenderStyle('tubes')"></button>
         <span id="header-scopes-count"></span>
@@ -1116,21 +1110,15 @@
         <button id="btn-toggle-legend" onclick="toggleGraphLegend()"></button>
         <span id="header-active-provider-dot"></span>
         <span id="header-tenant-count-dot"></span>
+        <button id="btn-header-landing" onclick="window.openLandingOverlay()"></button>
+        <button id="btn-header-pair-agent" onclick="window.openDevicePairModal()"></button>
+        <button id="btn-header-billing" onclick="window.openBillingStudio()"><span id="header-plan-tier-badge">FREE</span></button>
       </div>
 
-      <!-- CLUSTER 4: Landing, Agent Auth & Billing -->
-      <div class="flex items-center gap-1 shrink-0">
-        <button id="btn-header-landing" onclick="window.openLandingOverlay()" aria-label="Open Landing Page" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/50 text-slate-300 hover:text-cyan-300 transition-all cursor-pointer" title="Open Public Product Landing Page">
-          <span class="material-symbols-outlined text-[14px] text-cyan-400">rocket_launch</span>
-        </button>
-        <button id="btn-header-pair-agent" onclick="window.openDevicePairModal()" aria-label="Zero-Trust Agent Auth" class="w-7 h-7 rounded-none flex items-center justify-center bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-[#ddb7ff] transition-all cursor-pointer" title="Zero-Trust Agent Device Pairing & MCP Auth">
-          <span class="material-symbols-outlined text-[14px] text-purple-400">qr_code_2</span>
-        </button>
-        <button id="btn-header-billing" onclick="window.openBillingStudio()" aria-label="Stripe Billing & Quotas" class="h-7 px-1.5 rounded-none flex items-center gap-1 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold uppercase transition-all cursor-pointer" title="Stripe Subscription & Resource Quotas">
-          <span class="material-symbols-outlined text-[13px] text-emerald-400">credit_card</span>
-          <span id="header-plan-tier-badge" class="hidden 2xl:inline">FREE</span>
-        </button>
-      </div>
+      <!-- Panel Visibility Quick Settings Button -->
+      <button id="btn-header-panel-settings" onclick="window.togglePanelSettingsPopover(event)" aria-label="Panel Visibility Settings" class="w-7 h-7 rounded-none bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 flex items-center justify-center shrink-0 text-slate-300 hover:text-cyan-300 transition-all cursor-pointer" title="Panel Visibility (Hide Left / Right / Top / Bottom)">
+        <span class="material-symbols-outlined text-[15px]">view_quilt</span>
+      </button>
 
       <!-- Operator Profile Dropdown Button -->
       <button id="user-profile-button" onclick="window.toggleProfileMenu(event)" aria-label="Operator Profile Menu" class="w-7 h-7 rounded-none bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center shrink-0 text-cyan-300 hover:scale-105 transition-all cursor-pointer ml-0.5" title="Xibalba Solutions Operator Profile">
@@ -1138,6 +1126,46 @@
       </button>
     </div>
   </header>
+
+  <!-- FLOATING RESTORE PILL (Visible when Top Panel is Hidden) -->
+  <button id="panel-restore-fab" onclick="window.togglePanelSettingsPopover(event)" type="button" class="hidden fixed top-2 right-2 z-[60] h-7 px-2 bg-[#0a0f18]/95 hover:bg-slate-800 border border-cyan-400/50 text-cyan-300 font-mono text-[9px] font-bold flex items-center gap-1 shadow-xl cursor-pointer" title="Panel Visibility Settings">
+    <span class="material-symbols-outlined text-[13px]">view_quilt</span>
+    <span>PANELS</span>
+  </button>
+
+  <!-- QUICK PANEL VISIBILITY POPOVER -->
+  <div id="panel-visibility-popover" class="hidden fixed top-11 right-3 z-[65] w-64 bg-[#090d18]/98 backdrop-blur-2xl border border-cyan-500/45 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
+    <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+      <span class="font-bold text-white tracking-wide flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[14px] text-cyan-400">view_quilt</span>
+        <span>PANEL VISIBILITY</span>
+      </span>
+      <button type="button" onclick="window.togglePanelSettingsPopover(null, false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+    </div>
+    <div class="space-y-1.5">
+      <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
+        <span class="text-slate-200">Hide Left Panel</span>
+        <input type="checkbox" id="pop-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+      </label>
+      <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
+        <span class="text-slate-200">Hide Right Panel</span>
+        <input type="checkbox" id="pop-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+      </label>
+      <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
+        <span class="text-slate-200">Hide Top (Up) Panel</span>
+        <input type="checkbox" id="pop-panel-hide-top" onchange="window.setPanelVisibilitySetting('hideTop', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+      </label>
+      <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
+        <span class="text-slate-200">Hide Bottom (Down) Panel</span>
+        <input type="checkbox" id="pop-panel-hide-bottom" onchange="window.setPanelVisibilitySetting('hideBottom', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+      </label>
+    </div>
+    <div class="pt-1.5 border-t border-slate-800 grid grid-cols-3 gap-1 text-[8.5px] font-bold">
+      <button type="button" onclick="window.applyPanelPreset('default')" class="py-1 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 cursor-pointer">DEFAULT (L/R)</button>
+      <button type="button" onclick="window.applyPanelPreset('show_all')" class="py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer">SHOW ALL</button>
+      <button type="button" onclick="window.applyPanelPreset('zen')" class="py-1 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-200 cursor-pointer">HIDE ALL 4</button>
+    </div>
+  </div>
 
   <!-- ========================================================================= -->
   <!-- 2. COLLAPSIBLE LEFT NAV BAR (w-11 Collapsed Micro-Rail <-> w-56 Expanded)  -->
@@ -1475,6 +1503,16 @@
           <span class="material-symbols-outlined text-[15px] text-purple-400">insights</span>
         </button>
 
+        <button onclick="window.toggleActionSpaceVectors()" id="btn-toggle-action-vectors" class="h-7 px-2 rounded-none bg-emerald-500/20 text-[#00ffa3] border border-emerald-400/50 hover:bg-emerald-500/30 flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold transition-colors" title="Toggle 3D Action Space Goal-Directed Vectors">
+          <span class="material-symbols-outlined text-[14px]">north_east</span>
+          <span id="action-space-hud-badge">ACTION VECTORS</span>
+        </button>
+
+        <button onclick="window.seedDemoDatasetAndReload()" id="btn-seed-demo-dataset" class="h-7 px-2 rounded-none bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 hover:bg-cyan-500/30 flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold transition-colors" title="Load Multi-Agent Cognitive & Action-Space Demo Dataset">
+          <span class="material-symbols-outlined text-[13px]">science</span>
+          <span>DEMO DATA</span>
+        </button>
+
         <!-- Hidden select preserved for JS filter compatibility -->
         <select id="graph-filter-agent-select" onchange="window.filterGraphByAgent(this.value)" class="hidden" aria-hidden="true">
           <option value="all" selected>all</option>
@@ -1483,6 +1521,60 @@
       </div>
       <!-- THREE.JS WEBGL CANVAS CONTAINER -->
       <div id="threejs-container" class="absolute inset-0 w-full h-full cursor-grab"></div>
+
+      <!-- ACTION SPACE, AGENT GOALS & DATA CATEGORIZATION HUD (Top-Left) -->
+      <div id="graph-action-space-hud" class="absolute top-3 left-3 z-30 w-64 bg-[#070b14]/92 backdrop-blur-xl border border-cyan-500/35 font-mono text-[9.5px] select-none shadow-2xl">
+        <div class="px-2.5 py-1.5 bg-[#0a101d] border-b border-slate-800 flex items-center justify-between">
+          <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[13px] text-[#00ffa3]">north_east</span>
+            <span>ACTION SPACE &amp; TAXONOMY</span>
+          </span>
+          <button type="button" onclick="window.toggleActionSpaceHudBody()" id="btn-toggle-ashud" class="text-slate-400 hover:text-white cursor-pointer text-[10px]" title="Collapse / Expand Action Space HUD">▾</button>
+        </div>
+        <div id="graph-action-space-hud-body" class="p-2.5 space-y-2.5 max-h-[68vh] overflow-y-auto scrollbar-thin">
+          <!-- Goal Beacons & Vector Convergence -->
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+              <span>AGENT GOAL BEACONS</span>
+              <span id="ashud-vector-ratio" class="text-[#00ffa3]">0 VEC → 0 GOALS</span>
+            </div>
+            <div id="ashud-goals-list" class="space-y-1">
+              <div class="text-slate-500 text-[8.5px] italic">Click DEMO DATA or ingest goals...</div>
+            </div>
+          </div>
+
+          <!-- PARA Categorization Filter Chips -->
+          <div class="space-y-1 pt-1.5 border-t border-slate-800/80">
+            <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+              <span>PARA CATEGORIZATION</span>
+              <button type="button" onclick="window.filterGraphByCategory('all')" class="text-cyan-400 hover:underline cursor-pointer text-[8px]">ALL</button>
+            </div>
+            <div id="ashud-para-chips" class="grid grid-cols-2 gap-1 text-[8.5px] font-bold">
+              <button type="button" onclick="window.filterGraphByCategory('para:project')" data-catfilter="para:project" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-cyan-400 text-slate-200 flex justify-between cursor-pointer"><span>PROJECT</span><span id="ashud-para-project" class="text-cyan-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:area')" data-catfilter="para:area" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-emerald-400 text-slate-200 flex justify-between cursor-pointer"><span>AREA</span><span id="ashud-para-area" class="text-emerald-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:resource')" data-catfilter="para:resource" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-amber-400 text-slate-200 flex justify-between cursor-pointer"><span>RESOURCE</span><span id="ashud-para-resource" class="text-amber-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:archive')" data-catfilter="para:archive" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-slate-500 text-slate-200 flex justify-between cursor-pointer"><span>ARCHIVE</span><span id="ashud-para-archive" class="text-slate-400">0</span></button>
+            </div>
+          </div>
+
+          <!-- Redaction & Privacy Governance -->
+          <div class="space-y-1 pt-1.5 border-t border-slate-800/80">
+            <div class="text-[8.5px] text-slate-400 font-bold uppercase">REDACTION &amp; GOVERNANCE</div>
+            <div class="grid grid-cols-2 gap-1 text-[8.5px] font-bold">
+              <button type="button" onclick="window.filterGraphByCategory('redaction:clean')" data-catfilter="redaction:clean" class="px-1.5 py-1 bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 flex justify-between cursor-pointer"><span>CLEAN</span><span id="ashud-red-clean">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('redaction:redacted')" data-catfilter="redaction:redacted" class="px-1.5 py-1 bg-rose-500/15 border border-rose-500/45 text-rose-300 flex justify-between cursor-pointer"><span>REDACTED</span><span id="ashud-red-redacted">0</span></button>
+            </div>
+          </div>
+
+          <!-- Visual Key -->
+          <div class="pt-1.5 border-t border-slate-800/80 grid grid-cols-2 gap-x-2 gap-y-1 text-[8px] text-slate-400">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span>CoT Thought</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span>Tool Action</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 border border-[#f43f5e]"></span>Goal Beacon</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#00ffa3]"></span>Goal Vector</span>
+          </div>
+        </div>
+      </div>
 
       <!-- Hidden HUD state anchors for script reference safety -->
       <span id="hud-camera-coords" class="hidden"></span>
@@ -1592,8 +1684,8 @@
         </div>
       </div>
 
-      <!-- 2D PIP RADAR MINIMAP HUD (Bottom-Left Corner) -->
-      <div id="graph-radar-minimap" class="fixed bottom-12 left-14 z-30 select-none font-mono transition-all duration-200">
+      <!-- 2D PIP RADAR MINIMAP HUD (Bottom-Right Corner, Clear of Action Space HUD) -->
+      <div id="graph-radar-minimap" class="fixed bottom-4 right-4 z-30 select-none font-mono transition-all duration-200">
         <div class="relative group">
           <canvas id="radar-canvas" width="130" height="130" class="rounded-none border border-cyan-500/40 bg-[#070b14]/90 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.85)] cursor-crosshair block" title="2D Top-Down Manifold Radar (Click to Pan Camera)"></canvas>
           <button onclick="window.toggleRadarMinimap('size')" class="absolute top-1 right-1 w-4 h-4 rounded-none bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-[9px] cursor-pointer" title="Toggle Radar Size">
@@ -6279,6 +6371,32 @@
           </div>
         </div>
 
+        <!-- Workspace Panel Visibility Settings -->
+        <div class="p-3 bg-surface-container-low border border-outline-variant/40 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] text-cyan-300 uppercase font-bold tracking-wider">Workspace Panel Visibility</span>
+            <button type="button" onclick="window.applyPanelPreset('default')" class="text-[9px] text-slate-400 hover:text-cyan-300 underline cursor-pointer">Reset Default (Hide L/R)</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[10px]">
+            <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
+              <span class="text-slate-200">Hide Left Panel</span>
+              <input type="checkbox" id="setting-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+            </label>
+            <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
+              <span class="text-slate-200">Hide Right Panel</span>
+              <input type="checkbox" id="setting-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+            </label>
+            <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
+              <span class="text-slate-200">Hide Top (Up) Panel</span>
+              <input type="checkbox" id="setting-panel-hide-top" onchange="window.setPanelVisibilitySetting('hideTop', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+            </label>
+            <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
+              <span class="text-slate-200">Hide Bottom (Down) Panel</span>
+              <input type="checkbox" id="setting-panel-hide-bottom" onchange="window.setPanelVisibilitySetting('hideBottom', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+            </label>
+          </div>
+        </div>
+
         <div id="settings-status-msg" class="hidden text-[10px] p-2 rounded-none bg-surface-container-low border border-outline-variant/30"></div>
       </div>
 
@@ -9108,11 +9226,11 @@
       const hudContraBadge = document.getElementById('hud-contra-badge');
       if (hContraBadge) {
         if (contraLinks.length > 0) {
-          hContraBadge.innerText = `${contraLinks.length} CONFLICTS`;
-          hContraBadge.className = 'px-1.5 py-0.2 rounded-none text-[8px] font-bold bg-rose-500 text-white shadow animate-pulse';
+          hContraBadge.innerText = `${contraLinks.length}`;
+          hContraBadge.className = 'absolute -top-1 -right-1 px-1 bg-rose-500 text-white font-bold text-[7px]';
         } else {
-          hContraBadge.innerText = '0 CONFLICTS';
-          hContraBadge.className = 'px-1 py-0.2 rounded-none text-[8px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
+          hContraBadge.innerText = '0';
+          hContraBadge.className = 'hidden absolute -top-1 -right-1 px-1 bg-rose-500 text-white font-bold text-[7px]';
         }
       }
       if (hudContraBadge) {
@@ -15188,8 +15306,14 @@
         const resp = await fetch(`/api/graph?scope=${encodeURIComponent(scope)}`);
         if (resp.ok) {
           const data = await resp.json();
+          window.graphData = data;
           window.graphClusters = data.clusters || [];
+          window.graphActionSpace = data.action_space || { goals: [], vectors: [], vector_count: 0, goal_count: 0 };
+          window.graphCategorySummary = data.category_summary || {};
           buildGraphMeshes(data.nodes || [], data.links || []);
+          if (typeof window.renderActionSpaceVectors === 'function') {
+            window.renderActionSpaceVectors(window.graphActionSpace);
+          }
           if (typeof buildSupermemory2DCircles === 'function') {
             buildSupermemory2DCircles(window.graphClusters);
           }
@@ -22881,6 +23005,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           const buildSubRow = (marks) => {
             const row = document.createElement('div');
             row.className = 'xc-subtrack-row';
+            let lastRightPct = -99;
             marks.forEach(m => {
               const pill = document.createElement('button');
               pill.type = 'button';
@@ -22888,7 +23013,11 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
               pill.dataset.cls = m.cls;
               pill.dataset.markId = m.id;
               if (activeTimelineSelectedMarkId === m.id) pill.dataset.selected = 'true';
-              pill.style.left = `${Math.min(92, Math.max(0, pct(m.time)))}%`;
+              const rawLeft = Math.min(84, Math.max(0, pct(m.time)));
+              const placedLeft = rawLeft < lastRightPct ? Math.min(84, lastRightPct + 1.2) : rawLeft;
+              const estWidthPct = Math.min(18, Math.max(7, ((m.shortLabel || m.cls).length * 0.72) + 2.5));
+              lastRightPct = placedLeft + estWidthPct;
+              pill.style.left = `${placedLeft}%`;
               pill.innerText = m.shortLabel || m.cls.toUpperCase();
               pill.onclick = (e) => {
                 e.stopPropagation();
@@ -23424,6 +23553,326 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         window.toggleTimelineLaneExpand(activeTimelineSelectedSessionId);
       }
     });
+
+    // =========================================================================
+    // WORKSPACE PANEL VISIBILITY SETTINGS (LEFT / RIGHT / TOP / BOTTOM)
+    // Default: hide left & right panels only; top & bottom remain visible.
+    // =========================================================================
+    const PANEL_VISIBILITY_STORAGE_KEY = 'super_cortex_panel_visibility_v1';
+    const DEFAULT_PANEL_VISIBILITY = {
+      hideLeft: true,
+      hideRight: true,
+      hideTop: false,
+      hideBottom: false
+    };
+
+    window.getPanelVisibilitySettings = function() {
+      try {
+        const raw = localStorage.getItem(PANEL_VISIBILITY_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            hideLeft: typeof parsed.hideLeft === 'boolean' ? parsed.hideLeft : DEFAULT_PANEL_VISIBILITY.hideLeft,
+            hideRight: typeof parsed.hideRight === 'boolean' ? parsed.hideRight : DEFAULT_PANEL_VISIBILITY.hideRight,
+            hideTop: typeof parsed.hideTop === 'boolean' ? parsed.hideTop : DEFAULT_PANEL_VISIBILITY.hideTop,
+            hideBottom: typeof parsed.hideBottom === 'boolean' ? parsed.hideBottom : DEFAULT_PANEL_VISIBILITY.hideBottom
+          };
+        }
+      } catch (_) {}
+      return { ...DEFAULT_PANEL_VISIBILITY };
+    };
+
+    window.applyPanelVisibilitySettings = function(settings) {
+      const cfg = settings || window.getPanelVisibilitySettings();
+      document.body.classList.toggle('panel-hide-left', !!cfg.hideLeft);
+      document.body.classList.toggle('panel-hide-right', !!cfg.hideRight);
+      document.body.classList.toggle('panel-hide-top', !!cfg.hideTop);
+      document.body.classList.toggle('panel-hide-bottom', !!cfg.hideBottom);
+
+      const fab = document.getElementById('panel-restore-fab');
+      if (fab) fab.classList.toggle('hidden', !cfg.hideTop);
+
+      const syncIds = [
+        ['pop-panel-hide-left', 'setting-panel-hide-left', cfg.hideLeft],
+        ['pop-panel-hide-right', 'setting-panel-hide-right', cfg.hideRight],
+        ['pop-panel-hide-top', 'setting-panel-hide-top', cfg.hideTop],
+        ['pop-panel-hide-bottom', 'setting-panel-hide-bottom', cfg.hideBottom]
+      ];
+      syncIds.forEach(([popId, setId, val]) => {
+        const a = document.getElementById(popId);
+        const b = document.getElementById(setId);
+        if (a) a.checked = !!val;
+        if (b) b.checked = !!val;
+      });
+
+      // Notify WebGL canvas & timeline grid to reclaim viewport width/height
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      return cfg;
+    };
+
+    window.setPanelVisibilitySetting = function(key, value) {
+      const cfg = window.getPanelVisibilitySettings();
+      if (!(key in DEFAULT_PANEL_VISIBILITY)) return cfg;
+      cfg[key] = Boolean(value);
+      try {
+        localStorage.setItem(PANEL_VISIBILITY_STORAGE_KEY, JSON.stringify(cfg));
+      } catch (_) {}
+      return window.applyPanelVisibilitySettings(cfg);
+    };
+
+    window.applyPanelPreset = function(preset) {
+      let next;
+      if (preset === 'show_all') {
+        next = { hideLeft: false, hideRight: false, hideTop: false, hideBottom: false };
+      } else if (preset === 'zen') {
+        next = { hideLeft: true, hideRight: true, hideTop: true, hideBottom: true };
+      } else {
+        next = { ...DEFAULT_PANEL_VISIBILITY };
+      }
+      try {
+        localStorage.setItem(PANEL_VISIBILITY_STORAGE_KEY, JSON.stringify(next));
+      } catch (_) {}
+      return window.applyPanelVisibilitySettings(next);
+    };
+
+    window.togglePanelSettingsPopover = function(e, forceOpen) {
+      if (e) e.stopPropagation();
+      const pop = document.getElementById('panel-visibility-popover');
+      if (!pop) return;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !shouldOpen);
+      if (shouldOpen) window.applyPanelVisibilitySettings();
+    };
+
+    document.addEventListener('click', (e) => {
+      const pop = document.getElementById('panel-visibility-popover');
+      if (pop && !pop.classList.contains('hidden') && !e.target.closest('#panel-visibility-popover') && !e.target.closest('#btn-header-panel-settings') && !e.target.closest('#panel-restore-fab')) {
+        pop.classList.add('hidden');
+      }
+    });
+
+    // Apply default panel visibility immediately (hide left/right only by default)
+    window.applyPanelVisibilitySettings();
+
+    // =========================================================================
+    // 3D ACTION SPACE & GOAL-DIRECTED VECTOR FIELD RENDERER
+    // Renders directional 3D vectors (THREE.ArrowHelper) from every action &
+    // thought node pointing in the direction of its parent agent's goal beacon.
+    // =========================================================================
+    window.actionSpaceVectorsVisible = true;
+    window.actionSpaceVectorGroup = null;
+
+    window.renderActionSpaceVectors = function(actionSpace) {
+      if (typeof scene === 'undefined' || !scene || typeof THREE === 'undefined') return;
+      if (window.actionSpaceVectorGroup) {
+        scene.remove(window.actionSpaceVectorGroup);
+        window.actionSpaceVectorGroup = null;
+      }
+
+      const data = actionSpace || window.graphActionSpace || { goals: [], vectors: [] };
+      const vectors = Array.isArray(data.vectors) ? data.vectors : [];
+      const goals = Array.isArray(data.goals) ? data.goals : [];
+
+      const badge = document.getElementById('action-space-hud-badge');
+      if (badge) {
+        badge.innerText = vectors.length > 0
+          ? `${vectors.length} VECTORS → ${goals.length} GOALS`
+          : 'ACTION VECTORS';
+      }
+
+      const grp = new THREE.Group();
+      grp.name = 'action_space_vector_field';
+      grp.visible = Boolean(window.actionSpaceVectorsVisible);
+
+      // 1. Render glowing Goal Beacon Rings around each explicit Agent Goal
+      goals.forEach((g) => {
+        const pos = g.pos3D || [0, 0, 0];
+        const ringGeo = new THREE.RingGeometry(24, 28, 32);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xf43f5e,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.75
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.set(pos[0], pos[1], pos[2]);
+        ring.rotation.x = Math.PI / 2;
+        ring.userData = { goalId: g.id, isGoalBeacon: true };
+        grp.add(ring);
+
+        const outerGeo = new THREE.RingGeometry(33, 35, 32);
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: 0x00ffa3,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.4
+        });
+        const outer = new THREE.Mesh(outerGeo, outerMat);
+        outer.position.set(pos[0], pos[1], pos[2]);
+        grp.add(outer);
+      });
+
+      // 2. Render directional 3D Goal Vectors (ArrowHelper) from Actions & Thoughts -> Goals
+      vectors.forEach((v) => {
+        if (!v.origin || !v.direction) return;
+        const origin = new THREE.Vector3(v.origin[0], v.origin[1], v.origin[2]);
+        const dir = new THREE.Vector3(v.direction[0], v.direction[1], v.direction[2]).normalize();
+        const length = Math.max(22, v.vector_length || 60);
+        const hexColor = v.source_type === 'tool_call' ? 0x00ffa3 : 0xf43f5e;
+        const headLength = Math.min(14, length * 0.28);
+        const headWidth = Math.min(7, headLength * 0.55);
+
+        const arrow = new THREE.ArrowHelper(dir, origin, length, hexColor, headLength, headWidth);
+        arrow.userData = {
+          isActionVector: true,
+          sourceId: v.source_id,
+          goalId: v.goal_id,
+          agentId: v.agent_id,
+          alignment: v.alignment_score
+        };
+        grp.add(arrow);
+      });
+
+      window.actionSpaceVectorGroup = grp;
+      scene.add(grp);
+      if (typeof window.updateActionSpaceHud === 'function') {
+        window.updateActionSpaceHud(data, window.graphCategorySummary);
+      }
+    };
+
+    window.activeGraphCategoryFilter = 'all';
+
+    window.toggleActionSpaceHudBody = function() {
+      const body = document.getElementById('graph-action-space-hud-body');
+      const btn = document.getElementById('btn-toggle-ashud');
+      if (!body) return;
+      const collapsed = body.classList.toggle('hidden');
+      if (btn) btn.innerText = collapsed ? '▸' : '▾';
+    };
+
+    window.updateActionSpaceHud = function(actionSpace, categorySummary) {
+      const asData = actionSpace || window.graphActionSpace || { goals: [], vectors: [] };
+      const cat = categorySummary || window.graphCategorySummary || {};
+      const goals = asData.goals || [];
+      const vectors = asData.vectors || [];
+
+      const ratioEl = document.getElementById('ashud-vector-ratio');
+      if (ratioEl) ratioEl.innerText = `${vectors.length} VEC → ${goals.length} GOALS`;
+
+      const goalsList = document.getElementById('ashud-goals-list');
+      if (goalsList) {
+        if (goals.length === 0) {
+          goalsList.innerHTML = `<div class="text-slate-500 text-[8.5px] italic">No explicit goals yet — click DEMO DATA</div>`;
+        } else {
+          goalsList.innerHTML = goals.map((g) => {
+            const incoming = vectors.filter(v => v.goal_id === g.id).length;
+            const ag = (g.agent_id || 'agent').toUpperCase();
+            return `
+              <button type="button" onclick="window.focusAgentGoal('${escapeHtml(g.id)}')" class="w-full text-left px-1.5 py-1 bg-[#0b101d] hover:bg-[#131d33] border border-rose-500/30 hover:border-[#00ffa3] transition-colors cursor-pointer space-y-0.5">
+                <div class="flex items-center justify-between text-[8px]">
+                  <span class="text-rose-300 font-bold">${escapeHtml(ag)}</span>
+                  <span class="text-[#00ffa3] font-bold">${incoming} vec →</span>
+                </div>
+                <div class="text-[8.5px] text-slate-200 truncate" title="${escapeHtml(g.title || '')}">${escapeHtml(g.title || g.id)}</div>
+              </button>
+            `;
+          }).join('');
+        }
+      }
+
+      const para = cat.para || {};
+      const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = String(val ?? 0); };
+      setTxt('ashud-para-project', para.project || 0);
+      setTxt('ashud-para-area', para.area || 0);
+      setTxt('ashud-para-resource', para.resource || 0);
+      setTxt('ashud-para-archive', para.archive || 0);
+      const red = cat.redaction || {};
+      setTxt('ashud-red-clean', red.clean || 0);
+      setTxt('ashud-red-redacted', red.redacted || 0);
+    };
+
+    window.focusAgentGoal = function(goalId) {
+      if (!goalId) return;
+      if (typeof flyToNodeById === 'function') {
+        flyToNodeById(goalId);
+      }
+      if (window.actionSpaceVectorGroup) {
+        window.actionSpaceVectorGroup.children.forEach((child) => {
+          if (child.userData && child.userData.isActionVector) {
+            child.visible = (child.userData.goalId === goalId);
+          }
+        });
+      }
+      if (typeof window.showToast === 'function') {
+        const g = (window.graphActionSpace?.goals || []).find(x => x.id === goalId);
+        window.showToast(`Focused Agent Goal: ${g ? g.title : goalId}`);
+      }
+    };
+
+    window.filterGraphByCategory = function(catTag) {
+      window.activeGraphCategoryFilter = catTag || 'all';
+      document.querySelectorAll('#graph-action-space-hud [data-catfilter]').forEach((btn) => {
+        const active = btn.dataset.catfilter === window.activeGraphCategoryFilter;
+        btn.style.outline = active ? '1.5px solid #00f0ff' : 'none';
+      });
+      const visibleIds = new Set();
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
+        cubeMeshes.forEach((mesh) => {
+          const ud = (mesh.userData && mesh.userData.data) ? mesh.userData.data : (mesh.userData || {});
+          if (window.activeGraphCategoryFilter === 'all') {
+            mesh.visible = true;
+            if (ud.id) visibleIds.add(ud.id);
+            return;
+          }
+          const tags = Array.isArray(ud.data_categories) ? ud.data_categories : [];
+          const isHub = ud.type === 'hub' || ud.type === 'agent_hub' || ud.type === 'scope_hub';
+          const show = isHub || tags.includes(window.activeGraphCategoryFilter);
+          mesh.visible = show;
+          if (show && ud.id) visibleIds.add(ud.id);
+        });
+      }
+      if (window.actionSpaceVectorGroup) {
+        window.actionSpaceVectorGroup.children.forEach((child) => {
+          if (child.userData && child.userData.isActionVector) {
+            child.visible = (window.activeGraphCategoryFilter === 'all') || visibleIds.has(child.userData.sourceId);
+          } else {
+            child.visible = true;
+          }
+        });
+      }
+      if (typeof updateEdges === 'function') updateEdges();
+    };
+
+    window.toggleActionSpaceVectors = function(forceState) {
+      window.actionSpaceVectorsVisible = typeof forceState === 'boolean'
+        ? forceState
+        : !window.actionSpaceVectorsVisible;
+      if (window.actionSpaceVectorGroup) {
+        window.actionSpaceVectorGroup.visible = window.actionSpaceVectorsVisible;
+      }
+      const btn = document.getElementById('btn-toggle-action-vectors');
+      if (btn) {
+        btn.className = window.actionSpaceVectorsVisible
+          ? 'h-7 px-2 rounded-none bg-emerald-500/20 text-[#00ffa3] border border-emerald-400/50 hover:bg-emerald-500/30 flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold transition-colors'
+          : 'h-7 px-2 rounded-none bg-slate-900/90 text-slate-400 border border-slate-700 hover:text-white flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold transition-colors';
+      }
+    };
+
+    window.seedDemoDatasetAndReload = async function() {
+      try {
+        const resp = await fetch('/api/demo/seed', { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const res = await resp.json();
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Loaded Demo Graph: ${res.agents} agents, ${res.turns_seeded} turns, ${res.memories_seeded} categorized memories`);
+        }
+        if (typeof fetchLiveGraphData === 'function') await fetchLiveGraphData();
+        else if (typeof loadLiveGraph === 'function') await loadLiveGraph();
+        if (typeof window.loadCortexTimelineData === 'function') await window.loadCortexTimelineData();
+      } catch (err) {
+        console.warn('Demo seed failed:', err);
+      }
+    };
 
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {

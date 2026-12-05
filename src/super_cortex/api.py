@@ -635,6 +635,10 @@ def create_app(
             })
 
         # Memory & Custom Voxel Nodes (Organized by Harmonic Epistemic Sectors on Equatorial Disk, R = 240..380)
+        from .classifier import classify_para
+        from .pii_redactor import DeterministicPiiPhiRedactor
+        redactor = DeterministicPiiPhiRedactor()
+
         sector_counts: dict[str, int] = {}
         sector_classes = ["rule", "fact", "decision", "inference", "goal", "belief", "concept", "custom", "tool_call", "thought_trace"]
         num_sectors = len(sector_classes)
@@ -701,10 +705,20 @@ def create_app(
             else:
                 color = 0xf43f5e if is_img else epistemic_colors.get(ep_class, 0x38bdf8)
 
-            node_size = meta.get("size") or (18 if is_img else 15)
-            node_title = meta.get("title") or (row["text"][:45] + ("..." if len(row["text"]) > 45 else ""))
+            node_size = meta.get("size") or (24 if ep_class == "goal" else (18 if is_img else 15))
+            scrubbed_mem = redactor.scrub(row["text"] or "", namespace=mem_scope)
+            para_classified = classify_para(scrubbed_mem.scrubbed_text)
+            resolved_para = (
+                meta.get("para_category")
+                or (para.get("category") if isinstance(para, dict) else None)
+                or (para_cat if para_cat in ("project", "area", "resource", "archive") else None)
+                or para_classified.get("category", "area")
+            )
+            mem_redaction_cats = sorted(scrubbed_mem.categories.keys())
+            redaction_status = "redacted" if scrubbed_mem.redaction_count > 0 else "clean"
+            node_title = meta.get("title") or (scrubbed_mem.scrubbed_text[:45] + ("..." if len(scrubbed_mem.scrubbed_text) > 45 else ""))
             custom_props = meta.get("properties") or meta
-            node_cat = "image" if is_img else para_cat
+            node_cat = "image" if is_img else resolved_para
             node_sub_type = meta.get("node_type") or ("image_media" if is_img else n_type)
 
             nodes.append({
@@ -712,12 +726,21 @@ def create_app(
                 "title": node_title,
                 "labelTag": f"{'IMAGE' if is_img else ep_class.upper()} // {node_cat.upper()}",
                 "category": node_cat,
+                "para_category": resolved_para,
+                "redaction_status": redaction_status,
+                "redaction_count": scrubbed_mem.redaction_count,
+                "redaction_categories": mem_redaction_cats,
+                "data_categories": [
+                    f"para:{resolved_para}",
+                    f"epistemic:{'fact' if is_img else ep_class}",
+                    f"redaction:{redaction_status}",
+                ],
                 "type": meta.get("type") or ("image" if is_img else "memory"),
                 "node_type": node_sub_type,
                 "scope_node_type": f"{mem_scope}:{node_sub_type}",
                 "status": meta.get("status") or row["lifecycle_status"],
                 "epistemic_class": "fact" if is_img else ep_class,
-                "para": para,
+                "para": para if isinstance(para, dict) and para else para_classified,
                 "triples": triples,
                 "color": color,
                 "size": node_size,
@@ -726,7 +749,7 @@ def create_app(
                 "confidence": meta.get("confidence") or 0.95,
                 "hash": row["content_hash"][:16],
                 "full_hash": row["content_hash"],
-                "content": row["text"],
+                "content": scrubbed_mem.scrubbed_text,
                 "scope": mem_scope,
                 "agent_id": mem_agent_id,
                 "created_at": row["created_at"],
@@ -781,7 +804,7 @@ def create_app(
                 ORDER BY rowid DESC LIMIT 1200
                 """
             )
-            thought_rows = thought_cursor.fetchall()
+            thought_rows = list(reversed(thought_cursor.fetchall()))
 
         thought_count = 0
         agent_thought_counts: dict[str, int] = {}
@@ -789,8 +812,8 @@ def create_app(
 
         for trow in thought_rows:
             th_raw_think = (trow["thinking_text"] or "").strip()
-            th_text = th_raw_think or (trow["prompt_text"] or "").strip()
-            if not th_text:
+            th_text_raw = th_raw_think or (trow["prompt_text"] or "").strip()
+            if not th_text_raw:
                 continue
             th_aid = trow["agent_id"] or "agent"
             th_scope = trow["scope_id"] or f"agent:{th_aid}"
@@ -799,6 +822,16 @@ def create_app(
             # Filter if a specific scope is requested
             if selected_scope and selected_scope != "all" and th_scope != selected_scope and selected_scope != f"agent:{th_aid}":
                 continue
+
+            scrubbed_th = redactor.scrub(th_text_raw, namespace=th_scope)
+            scrubbed_prompt = redactor.scrub(trow["prompt_text"] or "", namespace=th_scope)
+            scrubbed_resp = redactor.scrub(trow["response_text"] or "", namespace=th_scope)
+            th_text = scrubbed_th.scrubbed_text
+            th_para = classify_para(f"{th_text} {scrubbed_prompt.scrubbed_text}")
+            th_para_cat = th_para.get("category", "project")
+            th_redaction_count = scrubbed_th.redaction_count + scrubbed_prompt.redaction_count + scrubbed_resp.redaction_count
+            th_redaction_cats = sorted(set(list(scrubbed_th.categories.keys()) + list(scrubbed_prompt.categories.keys()) + list(scrubbed_resp.categories.keys())))
+            th_redaction_status = "redacted" if th_redaction_count > 0 else "clean"
 
             th_id = f"thought_{trow['exchange_id']}"
             t_idx = agent_thought_counts.get(th_aid, 0)
@@ -819,16 +852,26 @@ def create_app(
             ty = center[1] + dy
             tz = center[2] + dz
 
-            th_title = th_text[:40] + ("..." if len(th_text) > 40 else "")
+            th_title = th_text[:44] + ("..." if len(th_text) > 44 else "")
             nodes.append({
                 "id": th_id,
                 "title": f"Thought: {th_title}",
-                "labelTag": "REASONING // COT",
+                "labelTag": f"COT // {th_para_cat.upper()}" + (" · REDACTED" if th_redaction_count > 0 else ""),
                 "category": "thought",
+                "para_category": th_para_cat,
+                "para": th_para,
+                "redaction_status": th_redaction_status,
+                "redaction_count": th_redaction_count,
+                "redaction_categories": th_redaction_cats,
+                "data_categories": [
+                    f"para:{th_para_cat}",
+                    "epistemic:thought",
+                    f"redaction:{th_redaction_status}",
+                ],
                 "type": "thought_trace",
                 "node_type": "thought_trace",
                 "scope_node_type": f"{th_scope}:thought_trace",
-                "status": "audited",
+                "status": "redacted" if th_redaction_count > 0 else "audited",
                 "epistemic_class": "thought",
                 "color": 0xa855f7,  # Vibrant Amethyst Purple for Chain-of-Thought Reasoning
                 "size": 17,
@@ -843,8 +886,8 @@ def create_app(
                 "session_id": trow["session_id"],
                 "exchange_id": trow["exchange_id"],
                 "created_at": trow["created_at"],
-                "prompt_text": trow["prompt_text"],
-                "response_text": trow["response_text"],
+                "prompt_text": scrubbed_prompt.scrubbed_text,
+                "response_text": scrubbed_resp.scrubbed_text,
             })
             thought_count += 1
 
@@ -857,7 +900,7 @@ def create_app(
                 "label": "deliberates (COT)",
             })
 
-            # Connect consecutive thoughts in same session (Causal CoT pipeline)
+            # Connect consecutive thoughts in same session (Forward Chronological Causal CoT pipeline)
             if sess_id in last_thought_by_session:
                 prev_th_id = last_thought_by_session[sess_id]
                 links.append({
@@ -868,7 +911,7 @@ def create_app(
                 })
             last_thought_by_session[sess_id] = th_id
 
-            # Parse tool calls into Action Nodes orbiting this thought
+            # Parse ALL tool calls in full detail into Action Nodes orbiting this thought
             raw_tools = trow["tool_calls_json"]
             if raw_tools:
                 try:
@@ -876,30 +919,62 @@ def create_app(
                     if isinstance(tc_list, dict):
                         tc_list = [tc_list]
                     if isinstance(tc_list, list):
-                        for a_idx, tc in enumerate(tc_list[:3]):
+                        prev_act_id = None
+                        for a_idx, tc in enumerate(tc_list):
+                            if not isinstance(tc, dict):
+                                continue
                             tname = tc.get("name") or tc.get("tool_name") or "tool"
                             targs = tc.get("args") or tc.get("arguments") or {}
+                            toutput = tc.get("output") or tc.get("result") or ""
+                            tstatus = tc.get("status") or "executed"
+                            tlatency = tc.get("latency_ms")
                             act_id = f"act_{trow['exchange_id']}_{a_idx}"
+
+                            # Scrub arguments & output deterministically for PII/secrets
+                            args_raw_str = json.dumps(targs, indent=2) if not isinstance(targs, str) else targs
+                            scrubbed_args = redactor.scrub(args_raw_str, namespace=th_scope)
+                            scrubbed_out = redactor.scrub(str(toutput), namespace=th_scope)
+                            act_redaction_count = scrubbed_args.redaction_count + scrubbed_out.redaction_count
+                            act_redaction_cats = sorted(set(list(scrubbed_args.categories.keys()) + list(scrubbed_out.categories.keys())))
+                            act_redaction_status = "redacted" if (act_redaction_count > 0 or tstatus == "redacted") else "clean"
+                            act_para = classify_para(f"{tname} {scrubbed_args.scrubbed_text} {scrubbed_out.scrubbed_text}")
+                            act_para_cat = act_para.get("category", "project")
 
                             # Position action node in a close orbital ring around parent thought
                             act_angle = (2.0 * math.pi / max(len(tc_list), 1)) * a_idx
-                            adx = 18.0 * math.cos(act_angle)
+                            adx = (20.0 + a_idx * 3.0) * math.cos(act_angle)
                             ady = 10.0 * math.sin(a_idx * 1.5)
-                            adz = 18.0 * math.sin(act_angle)
+                            adz = (20.0 + a_idx * 3.0) * math.sin(act_angle)
 
-                            act_content = f"Tool Execution: {tname}\nArguments: {json.dumps(targs, indent=2)[:300]}"
+                            act_content = (
+                                f"Tool Execution: {tname}\n"
+                                f"Status: {tstatus}" + (f" ({tlatency}ms)" if tlatency is not None else "") + "\n"
+                                f"Arguments: {scrubbed_args.scrubbed_text[:600]}"
+                                + (f"\nOutput: {scrubbed_out.scrubbed_text[:400]}" if scrubbed_out.scrubbed_text else "")
+                            )
                             nodes.append({
                                 "id": act_id,
                                 "title": f"Action: {tname}",
-                                "labelTag": f"TOOL // {tname.upper()}",
+                                "labelTag": f"TOOL // {tname.upper()}" + (" · REDACTED" if act_redaction_status == "redacted" else ""),
                                 "category": "action",
+                                "para_category": act_para_cat,
+                                "para": act_para,
+                                "redaction_status": act_redaction_status,
+                                "redaction_count": act_redaction_count,
+                                "redaction_categories": act_redaction_cats,
+                                "data_categories": [
+                                    f"para:{act_para_cat}",
+                                    "epistemic:action",
+                                    f"redaction:{act_redaction_status}",
+                                    f"tool:{tname}",
+                                ],
                                 "type": "tool_call",
                                 "node_type": "tool_call",
                                 "scope_node_type": f"{th_scope}:tool_call",
-                                "status": "executed",
+                                "status": tstatus,
                                 "epistemic_class": "action",
-                                "color": 0xf59e0b,  # Amber Orange
-                                "size": 13,
+                                "color": 0xf43f5e if act_redaction_status == "redacted" else 0xf59e0b,
+                                "size": 14,
                                 "pos3D": [round(tx + adx, 1), round(ty + ady, 1), round(tz + adz, 1)],
                                 "pos2D": [round(tx + adx, 1), round(tz + adz, 1), 0],
                                 "confidence": 1.0,
@@ -907,8 +982,11 @@ def create_app(
                                 "content": act_content,
                                 "scope": th_scope,
                                 "agent_id": th_aid,
+                                "session_id": sess_id,
                                 "tool_name": tname,
-                                "tool_args": targs,
+                                "tool_args": targs if act_redaction_count == 0 else scrubbed_args.scrubbed_text,
+                                "tool_output": scrubbed_out.scrubbed_text,
+                                "latency_ms": tlatency,
                                 "created_at": trow["created_at"],
                             })
 
@@ -919,6 +997,15 @@ def create_app(
                                 "type": "executes",
                                 "label": f"executes {tname}",
                             })
+                            # Link sequential actions within the same turn
+                            if prev_act_id:
+                                links.append({
+                                    "source": prev_act_id,
+                                    "target": act_id,
+                                    "type": "action_sequence",
+                                    "label": "next_tool",
+                                })
+                            prev_act_id = act_id
                 except Exception:
                     pass
 
@@ -1059,10 +1146,107 @@ def create_app(
         # 4. Supermemory-style 2D Circular Cluster Layout & Non-overlapping Boundaries
         clusters = assign_supermemory_2d_clusters(nodes)
 
+        # 5. 3D Action Space & Goal-Directed Vector Field
+        # Map every agent's explicit goal nodes and project directional vectors from
+        # every action (tool_call) and thought_trace in the direction of its agent goal.
+        goal_nodes = [n for n in nodes if n.get("epistemic_class") == "goal"]
+        goals_by_agent: dict[str, dict[str, Any]] = {}
+        for gn in goal_nodes:
+            ga = (gn.get("agent_id") or "").lower()
+            if not ga and str(gn.get("scope") or "").startswith("agent:"):
+                ga = str(gn["scope"]).split("agent:", 1)[1].lower()
+            if ga and ga not in goals_by_agent:
+                goals_by_agent[ga] = gn
+
+        fallback_goal = goal_nodes[0] if goal_nodes else node_map.get("hub_shared")
+        action_vectors: list[dict[str, Any]] = []
+        for n in nodes:
+            if n.get("type") not in ("tool_call", "thought_trace"):
+                continue
+            na = (n.get("agent_id") or "").lower()
+            target_goal = goals_by_agent.get(na) or fallback_goal
+            if not target_goal or target_goal["id"] == n["id"]:
+                continue
+            ox, oy, oz = n.get("pos3D") or [0.0, 0.0, 0.0]
+            gx, gy, gz = target_goal.get("pos3D") or [0.0, 0.0, 0.0]
+            vx, vy, vz = gx - ox, gy - oy, gz - oz
+            dist = math.sqrt(vx * vx + vy * vy + vz * vz)
+            if dist < 1e-3:
+                continue
+            ux, uy, uz = vx / dist, vy / dist, vz / dist
+            is_action = n.get("type") == "tool_call"
+            vec_len = round(min(dist * 0.72, 95.0 if is_action else 68.0), 1)
+            alignment = round(max(0.45, min(0.99, 1.0 - (dist / 800.0) * 0.35)), 3)
+            action_vectors.append({
+                "source_id": n["id"],
+                "source_type": n.get("type"),
+                "source_title": n.get("title"),
+                "agent_id": na or "shared",
+                "goal_id": target_goal["id"],
+                "goal_title": target_goal.get("title"),
+                "origin": [round(ox, 1), round(oy, 1), round(oz, 1)],
+                "goal_pos": [round(gx, 1), round(gy, 1), round(gz, 1)],
+                "direction": [round(ux, 4), round(uy, 4), round(uz, 4)],
+                "distance": round(dist, 1),
+                "vector_length": vec_len,
+                "alignment_score": alignment,
+                "color": "#00ffa3" if is_action else "#f43f5e",
+            })
+            if is_action:
+                links.append({
+                    "source": n["id"],
+                    "target": target_goal["id"],
+                    "type": "goal_vector",
+                    "label": f"advances_goal ({alignment:.2f})",
+                    "color": 0x00ffa3,
+                })
+
+        # 6. Full Categorization Summary (PARA, Epistemic, Redaction)
+        para_counts: dict[str, int] = {"project": 0, "area": 0, "resource": 0, "archive": 0}
+        epistemic_counts: dict[str, int] = {}
+        redaction_counts: dict[str, int] = {"clean": 0, "redacted": 0}
+        redaction_cat_counts: dict[str, int] = {}
+        for n in nodes:
+            pc = n.get("para_category")
+            if pc in para_counts:
+                para_counts[pc] += 1
+            ec = n.get("epistemic_class") or "unknown"
+            epistemic_counts[ec] = epistemic_counts.get(ec, 0) + 1
+            rs = n.get("redaction_status")
+            if rs in redaction_counts:
+                redaction_counts[rs] += 1
+            for rc in (n.get("redaction_categories") or []):
+                redaction_cat_counts[rc] = redaction_cat_counts.get(rc, 0) + 1
+
+        action_space = {
+            "goals": [
+                {
+                    "id": g["id"],
+                    "title": g.get("title"),
+                    "agent_id": g.get("agent_id"),
+                    "scope": g.get("scope"),
+                    "pos3D": g.get("pos3D"),
+                }
+                for g in goal_nodes
+            ],
+            "vectors": action_vectors,
+            "vector_count": len(action_vectors),
+            "goal_count": len(goal_nodes),
+        }
+
         return JSONResponse({
             "nodes": nodes,
             "links": links,
             "clusters": clusters,
+            "action_space": action_space,
+            "category_summary": {
+                "para": para_counts,
+                "epistemic": epistemic_counts,
+                "redaction": {
+                    **redaction_counts,
+                    "categories": redaction_cat_counts,
+                },
+            },
             "stats": {
                 "total_nodes": len(nodes),
                 "total_links": len(links),
@@ -1073,11 +1257,20 @@ def create_app(
                 "entities_count": len(entity_names),
                 "relations_count": len(rel_rows),
                 "thoughts_count": thought_count,
+                "actions_count": sum(1 for n in nodes if n.get("type") == "tool_call"),
+                "goals_count": len(goal_nodes),
+                "action_vectors_count": len(action_vectors),
+                "redacted_nodes_count": redaction_counts["redacted"],
                 "contradictions_count": len(contradictions),
                 "keystone_invariants_count": sum(1 for n in nodes if n.get("isKeystone")),
                 "cycles_count": len(cycles),
             }
         })
+
+    async def api_demo_seed(request: Request) -> JSONResponse:
+        from .demo_dataset import seed_demo_dataset
+        result = await seed_demo_dataset(cortex)
+        return JSONResponse(result)
 
     async def api_sessions(request: Request) -> JSONResponse:
         sessions = cortex.get_session_distribution()
@@ -5077,6 +5270,7 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/governance/evaluate-path", api_v3_evaluate_path, methods=["POST"]),
         Route("/api/v3/graph/lens", api_v3_graph_lens, methods=["GET"]),
         Route("/api/v3/action-manifold", api_v3_action_manifold, methods=["GET"]),
+        Route("/api/demo/seed", api_demo_seed, methods=["POST"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
