@@ -75,6 +75,12 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.ablateNodeFeature",
             "window.applyWorkflowCircuitOverlay",
             "window.renderCounterfactualGhost",
+            'id="wf-builder-panel"',
+            'id="btn-wf-tab-builder"',
+            'id="btn-wfb-save"',
+            "window.switchWorkflowPopoverTab",
+            "window.addBuilderStage",
+            "window.saveCustomWorkflow",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"

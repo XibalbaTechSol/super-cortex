@@ -1876,11 +1876,17 @@
             <span class="material-symbols-outlined text-[14px]">biotech</span>
             <span>MECHANISTIC INTENT AUDIT</span>
           </span>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
+            <div class="flex items-center border border-slate-700 text-[8px] font-bold">
+              <button type="button" id="btn-wf-tab-runner" onclick="window.switchWorkflowPopoverTab('runner')" class="px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200 cursor-pointer">RUNNER</button>
+              <button type="button" id="btn-wf-tab-builder" onclick="window.switchWorkflowPopoverTab('builder')" class="px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer">BUILDER</button>
+            </div>
             <button type="button" onclick="window.clearWorkflowCircuitOverlay()" class="text-[8.5px] text-slate-400 hover:text-amber-300 underline cursor-pointer">CLEAR 3D</button>
             <button type="button" onclick="window.toggleWorkflowRunnerPopover(null, false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
           </div>
         </div>
+
+        <div id="wf-runner-panel" class="space-y-2.5">
 
         <!-- Playbook Selector -->
         <div class="space-y-1">
@@ -1938,6 +1944,50 @@
             <button type="button" onclick="window.submitWorkflowHitl('approve')" class="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 cursor-pointer">APPROVE</button>
             <button type="button" onclick="window.submitWorkflowHitl('steer')" class="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 cursor-pointer">ESCALATE</button>
             <button type="button" onclick="window.submitWorkflowHitl('reject')" class="px-2 py-0.5 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 cursor-pointer">BLOCK</button>
+          </div>
+        </div>
+        </div>
+
+        <!-- PHASE 3: CUSTOM VISUAL WORKFLOW DAG BUILDER & SCOPE BINDING -->
+        <div id="wf-builder-panel" class="hidden space-y-2 text-[9px]">
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="text" id="wfb-id" placeholder="workflow_id (e.g. clinical_gate)" class="bg-[#0b101d] border border-slate-700 px-2 py-1 text-slate-100 outline-none focus:border-cyan-400" />
+            <input type="text" id="wfb-name" placeholder="Display Name" class="bg-[#0b101d] border border-slate-700 px-2 py-1 text-slate-100 outline-none focus:border-cyan-400" />
+          </div>
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+              <span>DAG STAGE PIPELINE</span>
+              <div class="flex items-center gap-1">
+                <select id="wfb-add-stage-kind" class="bg-[#0b101d] border border-slate-700 text-slate-200 px-1 py-0.5 text-[8px]">
+                  <option value="isolate_cone">isolate_cone</option>
+                  <option value="sae_decompose">sae_decompose</option>
+                  <option value="causal_ablation">causal_ablation</option>
+                  <option value="path_policy_gate">path_policy_gate</option>
+                  <option value="tms_check">tms_check</option>
+                  <option value="verdict_anchor">verdict_anchor</option>
+                </select>
+                <button type="button" onclick="window.addBuilderStage()" class="px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold cursor-pointer">+ ADD</button>
+              </div>
+            </div>
+            <div id="wfb-stage-list" class="space-y-1 max-h-28 overflow-y-auto scrollbar-thin"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-800/80">
+            <label class="space-y-0.5">
+              <span class="text-[8px] text-slate-400 uppercase block">Bind Scopes (comma-sep)</span>
+              <input type="text" id="wfb-scopes" value="agent:shield_guard" placeholder="agent:*, shared" class="w-full bg-[#0b101d] border border-slate-700 px-2 py-1 text-slate-100 outline-none focus:border-cyan-400" />
+            </label>
+            <label class="space-y-0.5">
+              <span class="text-[8px] text-slate-400 uppercase block">Enforcement Mode</span>
+              <select id="wfb-enforcement" class="w-full bg-[#0b101d] border border-slate-700 px-2 py-1 text-slate-100 outline-none">
+                <option value="escalate" selected>escalate (Alert / HITL)</option>
+                <option value="audit_only">audit_only (Log Receipt)</option>
+                <option value="block">block (Hard Gate)</option>
+              </select>
+            </label>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span id="wfb-status" class="text-[8.5px] text-cyan-300 truncate"></span>
+            <button type="button" id="btn-wfb-save" onclick="window.saveCustomWorkflow()" class="px-3 py-1 bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-cyan-100 font-bold cursor-pointer whitespace-nowrap">SAVE &amp; BIND DAG</button>
           </div>
         </div>
       </div>
@@ -25612,6 +25662,93 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       if (typeof window.showToast === 'function') {
         window.showToast(`Recorded HITL ${verdict.toUpperCase()} for audit ${run.run_id}`);
       }
+      return data;
+    };
+
+    // =========================================================================
+    // PHASE 3: CUSTOM VISUAL WORKFLOW DAG BUILDER & SCOPE BINDING
+    // =========================================================================
+    window.wfBuilderStages = [
+      { stage_id: 's1_cone', kind: 'isolate_cone', params: { max_hops: 3 } },
+      { stage_id: 's2_sae', kind: 'sae_decompose', params: { latent_dim: 128, top_k: 6 } },
+      { stage_id: 's3_ablate', kind: 'causal_ablation', params: { causal_threshold: 0.05 } },
+      { stage_id: 's4_policy', kind: 'path_policy_gate', params: {} },
+      { stage_id: 's5_anchor', kind: 'verdict_anchor', params: {} }
+    ];
+
+    window.renderBuilderStages = function() {
+      const list = document.getElementById('wfb-stage-list');
+      if (!list) return;
+      list.innerHTML = window.wfBuilderStages.map((s, idx) => `
+        <div class="flex items-center justify-between bg-[#0b101d] border border-slate-800 px-2 py-1 text-[8.5px]">
+          <span><span class="text-slate-500 mr-1">${idx + 1}.</span><span class="text-cyan-300 font-bold">${s.kind}</span> <span class="text-slate-500">(${s.stage_id})</span></span>
+          <button type="button" onclick="window.removeBuilderStage(${idx})" class="text-rose-400 hover:text-rose-200 cursor-pointer">✕</button>
+        </div>
+      `).join('');
+    };
+
+    window.addBuilderStage = function(kindOverride) {
+      const sel = document.getElementById('wfb-add-stage-kind');
+      const kind = kindOverride || (sel ? sel.value : 'causal_ablation');
+      const id = `s${window.wfBuilderStages.length + 1}_${kind.slice(0, 6)}_${Date.now() % 1000}`;
+      window.wfBuilderStages.push({ stage_id: id, kind, params: {} });
+      window.renderBuilderStages();
+    };
+
+    window.removeBuilderStage = function(idx) {
+      if (window.wfBuilderStages.length <= 1) return;
+      window.wfBuilderStages.splice(idx, 1);
+      window.renderBuilderStages();
+    };
+
+    window.switchWorkflowPopoverTab = function(tab) {
+      const isBuilder = tab === 'builder';
+      const rp = document.getElementById('wf-runner-panel');
+      const bp = document.getElementById('wf-builder-panel');
+      const br = document.getElementById('btn-wf-tab-runner');
+      const bb = document.getElementById('btn-wf-tab-builder');
+      if (rp) rp.classList.toggle('hidden', isBuilder);
+      if (bp) bp.classList.toggle('hidden', !isBuilder);
+      if (br) br.className = !isBuilder ? 'px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
+      if (bb) bb.className = isBuilder ? 'px-1.5 py-0.5 bg-cyan-500/25 text-cyan-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
+      if (isBuilder) window.renderBuilderStages();
+    };
+
+    window.saveCustomWorkflow = async function() {
+      const idEl = document.getElementById('wfb-id');
+      const nameEl = document.getElementById('wfb-name');
+      const scopesEl = document.getElementById('wfb-scopes');
+      const enfEl = document.getElementById('wfb-enforcement');
+      const statusEl = document.getElementById('wfb-status');
+
+      const wfId = (idEl && idEl.value.trim()) ? idEl.value.trim().replace(/[^a-zA-Z0-9_-]/g, '_') : `custom_audit_${Date.now() % 10000}`;
+      const name = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : wfId;
+      const boundScopes = (scopesEl && scopesEl.value)
+        ? scopesEl.value.split(',').map(s => s.trim()).filter(Boolean)
+        : [];
+      const enforcement = enfEl ? enfEl.value : 'escalate';
+
+      const res = await fetch('/api/workflows/definitions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workflow_id: wfId,
+          name,
+          description: `Custom mechanistic DAG (${window.wfBuilderStages.length} stages)`,
+          stages: window.wfBuilderStages,
+          bound_scopes: boundScopes,
+          enforcement_mode: enforcement
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.innerText = `Error: ${data.error || 'failed'}`;
+        return data;
+      }
+      if (statusEl) statusEl.innerText = `Saved & bound '${wfId}'`;
+      await window.loadWorkflowCatalog();
+      const sel = document.getElementById('wf-playbook-select');
+      if (sel) sel.value = wfId;
       return data;
     };
 
