@@ -1862,6 +1862,83 @@
             <span class="material-symbols-outlined text-[14px]">palette</span>
             <span>CANVAS</span>
           </button>
+          <button onclick="window.toggleWorkflowRunnerPopover(event)" id="btn-bottom-workflows" aria-label="Mechanistic Intent Validation Workflows" class="h-7 px-2 rounded-none bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/50 transition-colors flex items-center gap-1 cursor-pointer font-mono text-[9px] font-bold" title="Run Mechanistic Interpretability Intent Validation Workflows &amp; SAE Feature Ablation">
+            <span class="material-symbols-outlined text-[14px]">biotech</span>
+            <span>AUDIT</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- MECHANISTIC INTERPRETABILITY INTENT VALIDATION WORKFLOW RUNNER POPOVER -->
+      <div id="workflow-runner-popover" style="background:rgba(8,13,24,0.97);max-height:calc(100vh - 140px)" class="hidden absolute bottom-14 left-1/2 -translate-x-1/2 z-[66] w-[420px] max-w-[94vw] overflow-y-auto scrollbar-thin backdrop-blur-2xl border border-emerald-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
+        <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+          <span class="font-bold text-emerald-300 flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[14px]">biotech</span>
+            <span>MECHANISTIC INTENT AUDIT</span>
+          </span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="window.clearWorkflowCircuitOverlay()" class="text-[8.5px] text-slate-400 hover:text-amber-300 underline cursor-pointer">CLEAR 3D</button>
+            <button type="button" onclick="window.toggleWorkflowRunnerPopover(null, false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+          </div>
+        </div>
+
+        <!-- Playbook Selector -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+            <span>VALIDATION PLAYBOOK</span>
+            <span id="wf-target-badge" class="text-cyan-300 truncate max-w-[200px]">Target: Auto (Goal Cone)</span>
+          </div>
+          <select id="wf-playbook-select" class="w-full bg-[#0b101d] border border-slate-700 text-slate-100 px-2 py-1.5 text-[9.5px] focus:border-emerald-400 outline-none">
+            <option value="faithfulness_audit">Faithfulness Audit (CIE Ablation)</option>
+            <option value="shortcut_probe">Shortcut &amp; Off-Goal Drift Probe</option>
+            <option value="pre_exec_gate">Pre-Execution Intent &amp; Policy Gate</option>
+          </select>
+        </div>
+
+        <!-- CIE Threshold + Execute Controls -->
+        <div class="flex items-center gap-2 pt-0.5">
+          <span class="text-[8.5px] text-slate-400 whitespace-nowrap">CIE τ:</span>
+          <input type="range" id="wf-cie-threshold" min="0.01" max="0.30" step="0.01" value="0.05" oninput="document.getElementById('wf-cie-val').innerText=Number(this.value).toFixed(2)" class="flex-1 accent-[#00ffa3] cursor-pointer" />
+          <span id="wf-cie-val" class="text-emerald-300 w-8 text-right text-[9px]">0.05</span>
+          <button type="button" id="btn-wf-run" onclick="window.runMechanisticWorkflow()" class="px-2.5 py-1 bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/60 text-emerald-200 font-bold text-[9px] cursor-pointer whitespace-nowrap">RUN AUDIT</button>
+        </div>
+
+        <!-- Verdict Banner -->
+        <div id="wf-verdict-banner" class="hidden p-2 border border-slate-700 bg-[#0b101d] space-y-1">
+          <div class="flex items-center justify-between">
+            <span id="wf-verdict-label" class="font-bold text-[10px] text-emerald-300">VERIFIED_INTENT</span>
+            <span id="wf-gov-badge" class="px-1.5 py-0.5 text-[8px] font-bold border border-emerald-400/50 text-emerald-200">ALLOW</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1 text-[8.5px] text-slate-300">
+            <div>CIE: <span id="wf-metric-cie" class="text-cyan-300 font-bold">0.000</span></div>
+            <div>Faithful: <span id="wf-metric-faithful" class="text-emerald-300 font-bold">0%</span></div>
+            <div class="truncate">Receipt: <span id="wf-metric-receipt" class="text-slate-400">—</span></div>
+          </div>
+        </div>
+
+        <!-- 5-Stage Execution Stepper -->
+        <div id="wf-stage-stepper" class="hidden space-y-1 pt-1 border-t border-slate-800/80">
+          <div class="text-[8.5px] text-slate-400 font-bold uppercase">PIPELINE STAGES</div>
+          <div id="wf-stage-list" class="space-y-1 text-[8.5px]"></div>
+        </div>
+
+        <!-- Interactive SAE Feature Ablation & Steering Strip -->
+        <div id="wf-sae-section" class="hidden space-y-1.5 pt-1 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <span class="text-[8.5px] text-cyan-300 font-bold uppercase">SAE MONOSEMANTIC FEATURES (INTERACTIVE ABLATION)</span>
+            <span id="wf-counterfactual-readout" class="text-[8px] text-amber-300"></span>
+          </div>
+          <div id="wf-sae-feature-strip" class="space-y-1"></div>
+        </div>
+
+        <!-- HITL Cryptographic Verdict Steering -->
+        <div id="wf-hitl-bar" class="hidden flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-800/80 text-[8.5px] font-bold">
+          <span class="text-slate-400">HITL VERDICT:</span>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="window.submitWorkflowHitl('approve')" class="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 cursor-pointer">APPROVE</button>
+            <button type="button" onclick="window.submitWorkflowHitl('steer')" class="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 cursor-pointer">ESCALATE</button>
+            <button type="button" onclick="window.submitWorkflowHitl('reject')" class="px-2 py-0.5 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 cursor-pointer">BLOCK</button>
+          </div>
         </div>
       </div>
 
@@ -25194,8 +25271,348 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       if (!pop) return false;
       const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
       pop.classList.toggle('hidden', !shouldOpen);
-      if (shouldOpen) window.applyCanvasStudioState();
+      if (shouldOpen) {
+        const wfPop = document.getElementById('workflow-runner-popover');
+        if (wfPop) wfPop.classList.add('hidden');
+        window.applyCanvasStudioState();
+      }
       return shouldOpen;
+    };
+
+    // =========================================================================
+    // PHASE 2: MECHANISTIC INTERPRETABILITY WORKFLOW RUNNER & 3D CIRCUIT OVERLAY
+    // =========================================================================
+    window.lastWorkflowRunResult = null;
+    window.workflowCircuitGroup = null;
+    window.counterfactualGhostGroup = null;
+
+    function _ensureWorkflow3DGroups() {
+      if (typeof graphGroup === 'undefined' || !graphGroup || typeof THREE === 'undefined') return false;
+      if (!window.workflowCircuitGroup) {
+        window.workflowCircuitGroup = new THREE.Group();
+        window.workflowCircuitGroup.name = 'workflowCircuitGroup';
+        graphGroup.add(window.workflowCircuitGroup);
+      }
+      if (!window.counterfactualGhostGroup) {
+        window.counterfactualGhostGroup = new THREE.Group();
+        window.counterfactualGhostGroup.name = 'counterfactualGhostGroup';
+        graphGroup.add(window.counterfactualGhostGroup);
+      }
+      return true;
+    }
+
+    function _clearThreeGroup(grp) {
+      if (!grp) return;
+      while (grp.children.length > 0) {
+        const ch = grp.children[0];
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) {
+          if (Array.isArray(ch.material)) ch.material.forEach(m => m.dispose());
+          else ch.material.dispose();
+        }
+        grp.remove(ch);
+      }
+    }
+
+    window.clearWorkflowCircuitOverlay = function() {
+      _clearThreeGroup(window.workflowCircuitGroup);
+      _clearThreeGroup(window.counterfactualGhostGroup);
+      const cfEl = document.getElementById('wf-counterfactual-readout');
+      if (cfEl) cfEl.innerText = '';
+      if (typeof window.showToast === 'function') window.showToast('Cleared 3D mechanistic circuit overlay');
+    };
+
+    function _findMeshByNodeIdOrLabel(idOrLabel) {
+      if (!idOrLabel || typeof cubeMeshes === 'undefined' || !Array.isArray(cubeMeshes)) return null;
+      const needle = String(idOrLabel).toLowerCase();
+      return cubeMeshes.find(m => {
+        const d = (m.userData && m.userData.data) || {};
+        return String(d.id || '').toLowerCase() === needle
+          || String(d.label || '').toLowerCase() === needle
+          || String(d.text || '').toLowerCase().startsWith(needle.slice(0, 32));
+      }) || null;
+    }
+
+    window.applyWorkflowCircuitOverlay = function(runResult) {
+      if (!runResult || !_ensureWorkflow3DGroups()) return { causalEdges: 0, epiphenomenalEdges: 0, halos: 0 };
+      _clearThreeGroup(window.workflowCircuitGroup);
+      _clearThreeGroup(window.counterfactualGhostGroup);
+
+      const grp = window.workflowCircuitGroup;
+      const isLight = typeof window.getCanvasStudioState === 'function' && window.getCanvasStudioState().theme === 'solidworks';
+      let causalEdges = 0, epiphenomenalEdges = 0, halos = 0;
+
+      // 1. Causal vs Epiphenomenal Edges
+      const edges = Array.isArray(runResult.edge_causal_weights) ? runResult.edge_causal_weights : [];
+      edges.forEach(ew => {
+        const mA = _findMeshByNodeIdOrLabel(ew.source);
+        const mB = _findMeshByNodeIdOrLabel(ew.target);
+        if (!mA || !mB) return;
+        const pA = mA.position.clone();
+        const pB = mB.position.clone();
+        const geo = new THREE.BufferGeometry().setFromPoints([pA, pB]);
+
+        if (ew.causally_necessary) {
+          causalEdges++;
+          const mat = new THREE.LineBasicMaterial({
+            color: isLight ? 0x059669 : 0x00ffa3,
+            transparent: true,
+            opacity: 0.95
+          });
+          grp.add(new THREE.Line(geo, mat));
+        } else {
+          epiphenomenalEdges++;
+          const mat = new THREE.LineDashedMaterial({
+            color: isLight ? 0xd97706 : 0xf59e0b,
+            dashSize: 6,
+            gapSize: 4,
+            transparent: true,
+            opacity: 0.72
+          });
+          const line = new THREE.Line(geo, mat);
+          line.computeLineDistances();
+          grp.add(line);
+        }
+      });
+
+      // 2. CAD Wireframe Attribution Brackets around causally necessary nodes
+      const attrs = runResult.node_attributions || {};
+      Object.values(attrs).forEach(attr => {
+        if (!attr || !attr.causally_necessary) return;
+        const m = _findMeshByNodeIdOrLabel(attr.node_id) || _findMeshByNodeIdOrLabel(attr.label);
+        if (!m) return;
+        halos++;
+        const boxGeo = new THREE.BoxGeometry(19, 19, 19);
+        const wireGeo = new THREE.EdgesGeometry(boxGeo);
+        boxGeo.dispose();
+        const wireMat = new THREE.LineBasicMaterial({
+          color: isLight ? 0x0284c7 : 0x00f0ff,
+          transparent: true,
+          opacity: 0.9
+        });
+        const bracket = new THREE.LineSegments(wireGeo, wireMat);
+        bracket.position.copy(m.position);
+        grp.add(bracket);
+      });
+
+      return { causalEdges, epiphenomenalEdges, halos };
+    };
+
+    window.renderCounterfactualGhost = function(ablationRes) {
+      if (!ablationRes || !_ensureWorkflow3DGroups()) return false;
+      _clearThreeGroup(window.counterfactualGhostGroup);
+
+      const grp = window.counterfactualGhostGroup;
+      const anchorMesh = _findMeshByNodeIdOrLabel(ablationRes.target_id)
+        || (typeof cubeMeshes !== 'undefined' && cubeMeshes.length ? cubeMeshes[0] : null);
+      if (!anchorMesh) return false;
+
+      const shift = Array.isArray(ablationRes.shifted_vector) ? ablationRes.shifted_vector : [18, -10, 12];
+      const p0 = anchorMesh.position.clone();
+      const p1 = p0.clone().add(new THREE.Vector3(shift[0] || 14, shift[1] || -8, shift[2] || 10));
+
+      // Side-by-side dashed counterfactual ghost trajectory
+      const lineGeo = new THREE.BufferGeometry().setFromPoints([p0, p1]);
+      const lineMat = new THREE.LineDashedMaterial({
+        color: 0xe11d48,
+        dashSize: 5,
+        gapSize: 3,
+        transparent: true,
+        opacity: 0.92
+      });
+      const ghostLine = new THREE.Line(lineGeo, lineMat);
+      ghostLine.computeLineDistances();
+      grp.add(ghostLine);
+
+      // Ghost counterfactual node wireframe at shifted destination
+      const ghostBox = new THREE.BoxGeometry(14, 14, 14);
+      const ghostEdges = new THREE.EdgesGeometry(ghostBox);
+      ghostBox.dispose();
+      const ghostMesh = new THREE.LineSegments(ghostEdges, new THREE.LineBasicMaterial({
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.88
+      }));
+      ghostMesh.position.copy(p1);
+      grp.add(ghostMesh);
+      return true;
+    };
+
+    window.loadWorkflowCatalog = async function() {
+      try {
+        const res = await fetch('/api/workflows/catalog');
+        if (!res.ok) return [];
+        const data = await res.json();
+        const sel = document.getElementById('wf-playbook-select');
+        if (sel && Array.isArray(data.workflows) && data.workflows.length) {
+          const prev = sel.value;
+          sel.innerHTML = data.workflows.map(w =>
+            `<option value="${String(w.workflow_id).replace(/"/g, '&quot;')}">${w.name}${w.builtin ? '' : ' [CUSTOM]'}</option>`
+          ).join('');
+          if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+        }
+        return data.workflows || [];
+      } catch (_) {
+        return [];
+      }
+    };
+
+    window.toggleWorkflowRunnerPopover = function(e, forceOpen) {
+      if (e) e.stopPropagation();
+      const pop = document.getElementById('workflow-runner-popover');
+      if (!pop) return false;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !shouldOpen);
+      if (shouldOpen) {
+        const csPop = document.getElementById('canvas-studio-popover');
+        if (csPop) csPop.classList.add('hidden');
+        window.loadWorkflowCatalog();
+      }
+      return shouldOpen;
+    };
+
+    window.runMechanisticWorkflow = async function(workflowId, targetNodeId) {
+      const sel = document.getElementById('wf-playbook-select');
+      const wfId = workflowId || (sel ? sel.value : 'faithfulness_audit');
+      const thrEl = document.getElementById('wf-cie-threshold');
+      const thr = thrEl ? parseFloat(thrEl.value) : 0.05;
+      const scopeSel = document.getElementById('header-scope-select');
+      const scope = (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+
+      const btn = document.getElementById('btn-wf-run');
+      if (btn) { btn.disabled = true; btn.innerText = 'RUNNING...'; }
+
+      try {
+        const res = await fetch('/api/workflows/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workflow_id: wfId,
+            target_node_id: targetNodeId || null,
+            scope,
+            params: { causal_threshold: thr }
+          })
+        });
+        const data = await res.json();
+        window.lastWorkflowRunResult = data;
+
+        // Render verdict banner
+        const vb = document.getElementById('wf-verdict-banner');
+        if (vb) vb.classList.remove('hidden');
+        const vl = document.getElementById('wf-verdict-label');
+        const gb = document.getElementById('wf-gov-badge');
+        if (vl) {
+          vl.innerText = data.verdict || 'UNKNOWN';
+          vl.className = data.verdict === 'VERIFIED_INTENT'
+            ? 'font-bold text-[10px] text-emerald-300'
+            : (data.verdict === 'UNFAITHFUL_RATIONALE' ? 'font-bold text-[10px] text-amber-300' : 'font-bold text-[10px] text-rose-400');
+        }
+        if (gb) {
+          gb.innerText = data.governance_decision || 'ALLOW';
+          gb.className = data.governance_decision === 'ALLOW'
+            ? 'px-1.5 py-0.5 text-[8px] font-bold border border-emerald-400/50 text-emerald-200'
+            : (data.governance_decision === 'ESCALATE'
+              ? 'px-1.5 py-0.5 text-[8px] font-bold border border-amber-400/50 text-amber-200'
+              : 'px-1.5 py-0.5 text-[8px] font-bold border border-rose-500/60 text-rose-300');
+        }
+        const tb = document.getElementById('wf-target-badge');
+        if (tb && data.target_id) tb.innerText = `Target: ${String(data.target_id).slice(0, 26)}`;
+        const mc = document.getElementById('wf-metric-cie');
+        if (mc) mc.innerText = Number(data.cie_score || 0).toFixed(4);
+        const mf = document.getElementById('wf-metric-faithful');
+        if (mf) mf.innerText = `${Math.round(Number(data.faithfulness_ratio || 0) * 100)}%`;
+        const mr = document.getElementById('wf-metric-receipt');
+        if (mr) mr.innerText = String(data.receipt_hash || '').slice(0, 12);
+
+        // Render 5-stage stepper
+        const stWrap = document.getElementById('wf-stage-stepper');
+        const stList = document.getElementById('wf-stage-list');
+        if (stWrap && stList && Array.isArray(data.stages)) {
+          stWrap.classList.remove('hidden');
+          stList.innerHTML = data.stages.map(s => {
+            const dot = s.status === 'ok' ? 'text-emerald-400' : (s.status === 'warn' ? 'text-amber-400' : 'text-rose-400');
+            return `<div class="flex items-start justify-between gap-2 bg-[#0b101d] border border-slate-800/80 px-2 py-1">
+              <div class="truncate"><span class="${dot} font-bold">●</span> <span class="text-slate-200 font-bold">${s.kind}</span> <span class="text-slate-400">${s.summary || ''}</span></div>
+              <span class="text-slate-500 whitespace-nowrap">${Number(s.duration_ms || 0).toFixed(1)}ms</span>
+            </div>`;
+          }).join('');
+        }
+
+        // Render interactive SAE feature ablation strip
+        const saeWrap = document.getElementById('wf-sae-section');
+        const saeStrip = document.getElementById('wf-sae-feature-strip');
+        if (saeWrap && saeStrip && Array.isArray(data.sae_features) && data.sae_features.length) {
+          saeWrap.classList.remove('hidden');
+          saeStrip.innerHTML = data.sae_features.slice(0, 5).map(f => {
+            const fid = Number(f.feature_id);
+            const cie = Number(f.causal_indirect_effect || 0).toFixed(3);
+            const barW = Math.min(100, Math.max(12, Math.round(Number(f.total_activation || 0.2) * 35)));
+            return `<div class="flex items-center justify-between gap-1.5 bg-[#0b101d] border border-slate-800 px-2 py-1 text-[8.5px]">
+              <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                <span class="text-cyan-300 font-bold w-8">f${fid}</span>
+                <div class="flex-1 h-1.5 bg-slate-800 overflow-hidden"><div style="width:${barW}%" class="h-full bg-emerald-400"></div></div>
+                <span class="text-slate-400 w-14 text-right">CIE ${cie}</span>
+              </div>
+              <div class="flex items-center gap-0.5 font-bold text-[7.5px]">
+                <button type="button" onclick="window.ablateNodeFeature(${fid}, 0.0)" class="px-1.5 py-0.5 bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 cursor-pointer" title="Zero-ablate latent feature f${fid}">0x</button>
+                <button type="button" onclick="window.ablateNodeFeature(${fid}, 1.0)" class="px-1 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 cursor-pointer" title="Baseline">1x</button>
+                <button type="button" onclick="window.ablateNodeFeature(${fid}, 2.0)" class="px-1.5 py-0.5 bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-200 cursor-pointer" title="Amplify latent feature f${fid} 2x">2x</button>
+              </div>
+            </div>`;
+          }).join('');
+        }
+
+        const hitl = document.getElementById('wf-hitl-bar');
+        if (hitl) hitl.classList.remove('hidden');
+
+        window.applyWorkflowCircuitOverlay(data);
+        return data;
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'RUN AUDIT'; }
+      }
+    };
+
+    window.ablateNodeFeature = async function(featureId, multiplier) {
+      const targetId = window.lastWorkflowRunResult ? window.lastWorkflowRunResult.target_id : null;
+      const scopeSel = document.getElementById('header-scope-select');
+      const scope = (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+      const res = await fetch('/api/workflows/ablate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope,
+          target_node_id: targetId,
+          feature_overrides: { [String(featureId)]: Number(multiplier) }
+        })
+      });
+      const data = await res.json();
+      const cfEl = document.getElementById('wf-counterfactual-readout');
+      if (cfEl) {
+        cfEl.innerText = `f${featureId}×${multiplier}: ΔCIE=${Number(data.cie_score || 0).toFixed(4)} (${data.verdict})`;
+      }
+      window.renderCounterfactualGhost(data);
+      return data;
+    };
+
+    window.submitWorkflowHitl = async function(verdict) {
+      const run = window.lastWorkflowRunResult;
+      if (!run) return null;
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_id: run.target_id || run.run_id,
+          session_id: run.run_id,
+          agent_id: run.scope || 'shared',
+          verdict,
+          note: `Mechanistic audit ${run.workflow_id} receipt=${run.receipt_hash} cie=${run.cie_score}`
+        })
+      });
+      const data = await res.json();
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Recorded HITL ${verdict.toUpperCase()} for audit ${run.run_id}`);
+      }
+      return data;
     };
 
     document.addEventListener('click', (e) => {
