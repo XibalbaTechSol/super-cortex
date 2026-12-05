@@ -540,6 +540,46 @@
       display: none !important;
     }
 
+    /* ===================================================================== */
+    /* VISUAL POLISH & GUIDED ONBOARDING TOOLTIP TOUR                        */
+    /* ===================================================================== */
+    .scrollbar-thin::-webkit-scrollbar { width: 5px; height: 5px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: #060910; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.35); }
+    .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: rgba(0, 240, 255, 0.55); }
+
+    #graph-action-space-hud,
+    #decision-story-drawer,
+    #graph-intent-action-filter-bar,
+    #graph-bottom-quickbar {
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .xc-lane-label:nth-of-type(4n + 1),
+    .xc-lane-track:nth-of-type(4n + 2) {
+      background: #090d16;
+    }
+
+    #onboarding-spotlight-ring {
+      position: fixed;
+      z-index: 82;
+      pointer-events: none;
+      border: 2px solid #00f0ff;
+      box-shadow: 0 0 0 9999px rgba(4, 7, 14, 0.62), 0 0 18px rgba(0, 240, 255, 0.55);
+      transition: top 0.24s cubic-bezier(0.22, 1, 0.36, 1), left 0.24s cubic-bezier(0.22, 1, 0.36, 1), width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #onboarding-tooltip-card {
+      position: fixed;
+      z-index: 85;
+      width: 340px;
+      background: rgba(8, 13, 24, 0.98);
+      border: 1px solid rgba(0, 240, 255, 0.55);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(0, 255, 163, 0.22);
+      backdrop-filter: blur(16px);
+      transition: top 0.24s cubic-bezier(0.22, 1, 0.36, 1), left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     /* Dialogue Isometric 3D Cube Nodes & Command Cards (Compact High-Density Mode) */
     .dialogue-cube-node {
       position: absolute;
@@ -1091,6 +1131,11 @@
         <span id="header-contra-badge" class="hidden absolute -top-1 -right-1 px-1 bg-rose-500 text-white font-bold text-[7px]">0</span>
       </button>
 
+      <!-- Guided Walkthrough Tour Replay Button -->
+      <button onclick="window.startOnboardingTour(true)" id="btn-header-tour-help" aria-label="Replay Guided Tooltip Walkthrough" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-[#00ffa3]/60 text-slate-300 hover:text-[#00ffa3] transition-colors cursor-pointer" title="Interactive Tooltip Walkthrough (Fast-Forward Tour)">
+        <span class="material-symbols-outlined text-[15px]">help</span>
+      </button>
+
       <!-- Engine & Workspace Settings -->
       <button onclick="window.openSettingsModal()" id="btn-header-settings" aria-label="Engine &amp; Panel Settings" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer" title="Engine &amp; Workspace Settings">
         <span class="material-symbols-outlined text-[15px]">settings</span>
@@ -1136,6 +1181,40 @@
       </button>
     </div>
   </header>
+
+  <!-- INTERACTIVE FIRST-RUN GUIDED TOOLTIP TOUR (FAST-FORWARD WALKTHROUGH) -->
+  <div id="onboarding-tour-overlay" class="hidden fixed inset-0 z-[80] pointer-events-none font-mono select-none">
+    <div id="onboarding-spotlight-ring"></div>
+    <div id="onboarding-tooltip-card" class="pointer-events-auto p-3.5 space-y-2.5 text-[10px]">
+      <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
+        <span id="onboarding-step-badge" class="px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 text-[8.5px] font-bold tracking-wider">STEP 1 / 6</span>
+        <div id="onboarding-dots" class="flex items-center gap-1"></div>
+        <button type="button" onclick="window.finishOnboardingTour()" class="text-[9px] text-slate-400 hover:text-white cursor-pointer" title="Skip Tour [Esc]">SKIP ✕</button>
+      </div>
+      <div class="space-y-1">
+        <div id="onboarding-title" class="text-[11.5px] font-bold text-white tracking-wide">Welcome to Super-Cortex</div>
+        <p id="onboarding-desc" class="text-[10px] text-slate-300 leading-relaxed"></p>
+      </div>
+      <!-- Fast-Forward Progress Bar -->
+      <div class="w-full h-1 bg-slate-900 overflow-hidden">
+        <div id="onboarding-progress-bar" class="h-full bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] transition-all duration-300" style="width: 16%"></div>
+      </div>
+      <div class="flex items-center justify-between gap-1.5 pt-0.5">
+        <button type="button" id="btn-onboarding-prev" onclick="window.onboardingPrev()" class="px-2 py-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[9px] font-bold cursor-pointer disabled:opacity-35">◀ BACK</button>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btn-onboarding-ff" onclick="window.toggleOnboardingFastForward()" class="px-2 py-1 bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/50 text-[#00ffa3] text-[9px] font-bold flex items-center gap-1 cursor-pointer" title="Auto-advance quickly through all tooltips [F]">
+            <span id="onboarding-ff-icon" class="material-symbols-outlined text-[12px]">fast_forward</span>
+            <span id="onboarding-ff-label">FAST-FORWARD</span>
+          </button>
+          <button type="button" id="btn-onboarding-next" onclick="window.onboardingNext()" class="px-2.5 py-1 bg-primary-container hover:opacity-90 text-on-primary-container text-[9px] font-bold cursor-pointer">NEXT ▶</button>
+        </div>
+      </div>
+      <div class="text-[8px] text-slate-500 flex items-center justify-between pt-0.5">
+        <span>← / → Step · F Fast-Forward</span>
+        <span>Esc Dismiss</span>
+      </div>
+    </div>
+  </div>
 
   <!-- FLOATING RESTORE PILL (Visible when Top Panel is Hidden) -->
   <button id="panel-restore-fab" onclick="window.togglePanelSettingsPopover(event)" type="button" class="hidden fixed top-2 right-2 z-[60] h-7 px-2 bg-[#0a0f18]/95 hover:bg-slate-800 border border-cyan-400/50 text-cyan-300 font-mono text-[9px] font-bold flex items-center gap-1 shadow-xl cursor-pointer" title="Panel Visibility Settings">
@@ -24355,6 +24434,226 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     // Apply initial Plain/Domain vocabulary immediately
     window.applyUxVocabulary();
 
+    // =========================================================================
+    // INTERACTIVE FIRST-RUN GUIDED TOOLTIP TOUR (FAST-FORWARD WALKTHROUGH)
+    // =========================================================================
+    const ONBOARDING_STORAGE_KEY = 'super_cortex_onboarding_seen_v1';
+    window.ONBOARDING_TOUR_STEPS = [
+      {
+        selector: '#ux-mode-switch',
+        title: 'Plain Language vs. Technical Mode',
+        desc: 'Toggle between Plain-Language domain labels (Medical, Software, Quant) and exact Math/Audit terminology anytime. Click the Domain badge next to it to switch vocabularies.'
+      },
+      {
+        selector: '#graph-action-space-hud',
+        title: 'Agent Goals & Action Space',
+        desc: 'Track every agent objective and see directional 3D vectors pointing toward goals. Hover any objective to spotlight its reasoning chain, or click STORY for a 4-stage summary.'
+      },
+      {
+        selector: '#ashud-diagnostic-pills',
+        title: 'Why Did It Do That? Diagnostics',
+        desc: 'Use 1-click diagnostic pills to instantly isolate conflicts, places where the agent revised its hypothesis, scrubbed PHI/secrets, or off-goal exploratory steps.'
+      },
+      {
+        selector: '#graph-intent-action-filter-bar',
+        title: 'Analytical Lenses & Demo Data',
+        desc: 'Switch between 6 mathematical graph lenses, toggle 3D goal vectors, or click DEMO DATA to load a rich 5-agent reasoning & action-space dataset.'
+      },
+      {
+        selector: '#header-btn-timeline',
+        title: 'Temporal Session Timeline',
+        desc: 'Switch to TIMELINE [2] to scrub multi-agent sessions on an interactive minimap, expand inline tool waterfalls, and verify cryptographic Merkle proofs.'
+      },
+      {
+        selector: '#btn-header-panel-settings',
+        title: 'Workspace Panel Visibility',
+        desc: 'Hide or show Left, Right, Top, or Bottom panels. Side panels start hidden for maximum canvas focus—click here anytime to adjust or enter Zen Mode.'
+      }
+    ];
+
+    window.__onboardingIdx = 0;
+    window.__onboardingActive = false;
+    window.__onboardingFastForwardTimer = null;
+
+    window.renderOnboardingStep = function() {
+      const overlay = document.getElementById('onboarding-tour-overlay');
+      const ring = document.getElementById('onboarding-spotlight-ring');
+      const card = document.getElementById('onboarding-tooltip-card');
+      if (!overlay || !ring || !card) return;
+
+      const steps = window.ONBOARDING_TOUR_STEPS;
+      const idx = Math.max(0, Math.min(steps.length - 1, window.__onboardingIdx));
+      window.__onboardingIdx = idx;
+      const step = steps[idx];
+
+      // Update text & progress
+      const badge = document.getElementById('onboarding-step-badge');
+      const title = document.getElementById('onboarding-title');
+      const desc = document.getElementById('onboarding-desc');
+      const prog = document.getElementById('onboarding-progress-bar');
+      const prevBtn = document.getElementById('btn-onboarding-prev');
+      const nextBtn = document.getElementById('btn-onboarding-next');
+      const dots = document.getElementById('onboarding-dots');
+
+      if (badge) badge.innerText = `STEP ${idx + 1} / ${steps.length}`;
+      if (title) title.innerText = step.title;
+      if (desc) desc.innerText = step.desc;
+      if (prog) prog.style.width = `${Math.round(((idx + 1) / steps.length) * 100)}%`;
+      if (prevBtn) prevBtn.disabled = idx === 0;
+      if (nextBtn) nextBtn.innerText = idx === steps.length - 1 ? 'FINISH ✓' : 'NEXT ▶';
+
+      if (dots) {
+        dots.innerHTML = steps.map((_, i) => `
+          <button type="button" onclick="window.onboardingGoTo(${i})" class="w-2 h-2 cursor-pointer transition-all ${i === idx ? 'bg-[#00ffa3] scale-125' : (i < idx ? 'bg-cyan-400/70' : 'bg-slate-700 hover:bg-slate-500')}" title="Go to step ${i + 1}"></button>
+        `).join('');
+      }
+
+      // Position spotlight ring & anchored tooltip card
+      const target = document.querySelector(step.selector);
+      const pad = 6;
+      const cardW = 340;
+      const cardH = card.offsetHeight || 195;
+
+      if (target && target.getBoundingClientRect().width > 0) {
+        const r = target.getBoundingClientRect();
+        ring.style.display = 'block';
+        ring.style.top = `${Math.max(2, r.top - pad)}px`;
+        ring.style.left = `${Math.max(2, r.left - pad)}px`;
+        ring.style.width = `${r.width + pad * 2}px`;
+        ring.style.height = `${r.height + pad * 2}px`;
+
+        // Prefer placing tooltip to the right, else below, else left, clamped to viewport
+        let tx = r.right + 16;
+        let ty = r.top;
+        if (tx + cardW > window.innerWidth - 14) {
+          tx = r.left;
+          ty = r.bottom + 14;
+        }
+        if (ty + cardH > window.innerHeight - 14) {
+          ty = Math.max(14, r.top - cardH - 14);
+        }
+        tx = Math.max(14, Math.min(window.innerWidth - cardW - 14, tx));
+        ty = Math.max(14, Math.min(window.innerHeight - cardH - 14, ty));
+        card.style.left = `${Math.round(tx)}px`;
+        card.style.top = `${Math.round(ty)}px`;
+      } else {
+        ring.style.display = 'none';
+        card.style.left = `${Math.round((window.innerWidth - cardW) / 2)}px`;
+        card.style.top = `${Math.round((window.innerHeight - cardH) / 2)}px`;
+      }
+    };
+
+    window.stopOnboardingFastForward = function() {
+      if (window.__onboardingFastForwardTimer) {
+        clearInterval(window.__onboardingFastForwardTimer);
+        window.__onboardingFastForwardTimer = null;
+      }
+      const lbl = document.getElementById('onboarding-ff-label');
+      const icon = document.getElementById('onboarding-ff-icon');
+      if (lbl) lbl.innerText = 'FAST-FORWARD';
+      if (icon) icon.innerText = 'fast_forward';
+    };
+
+    window.toggleOnboardingFastForward = function() {
+      if (window.__onboardingFastForwardTimer) {
+        window.stopOnboardingFastForward();
+        return false;
+      }
+      const lbl = document.getElementById('onboarding-ff-label');
+      const icon = document.getElementById('onboarding-ff-icon');
+      if (lbl) lbl.innerText = 'PAUSE FF';
+      if (icon) icon.innerText = 'pause';
+      window.__onboardingFastForwardTimer = setInterval(() => {
+        if (!window.__onboardingActive) {
+          window.stopOnboardingFastForward();
+          return;
+        }
+        if (window.__onboardingIdx < window.ONBOARDING_TOUR_STEPS.length - 1) {
+          window.__onboardingIdx++;
+          window.renderOnboardingStep();
+        } else {
+          window.finishOnboardingTour();
+        }
+      }, 1400);
+      return true;
+    };
+
+    window.startOnboardingTour = function(force) {
+      if (!force) {
+        try {
+          if (localStorage.getItem(ONBOARDING_STORAGE_KEY) === '1') return false;
+        } catch (_) {}
+      }
+      const overlay = document.getElementById('onboarding-tour-overlay');
+      if (!overlay) return false;
+      window.stopOnboardingFastForward();
+      window.__onboardingIdx = 0;
+      window.__onboardingActive = true;
+      overlay.classList.remove('hidden');
+      window.renderOnboardingStep();
+      return true;
+    };
+
+    window.maybeAutoStartOnboardingTour = function() {
+      const landing = document.getElementById('cortex-landing-overlay');
+      if (landing && !landing.classList.contains('hidden')) return false;
+      return window.startOnboardingTour(false);
+    };
+
+    window.onboardingNext = function() {
+      if (window.__onboardingIdx < window.ONBOARDING_TOUR_STEPS.length - 1) {
+        window.__onboardingIdx++;
+        window.renderOnboardingStep();
+      } else {
+        window.finishOnboardingTour();
+      }
+    };
+
+    window.onboardingPrev = function() {
+      if (window.__onboardingIdx > 0) {
+        window.__onboardingIdx--;
+        window.renderOnboardingStep();
+      }
+    };
+
+    window.onboardingGoTo = function(idx) {
+      window.__onboardingIdx = idx;
+      window.renderOnboardingStep();
+    };
+
+    window.finishOnboardingTour = function() {
+      window.stopOnboardingFastForward();
+      window.__onboardingActive = false;
+      const overlay = document.getElementById('onboarding-tour-overlay');
+      if (overlay) overlay.classList.add('hidden');
+      try { localStorage.setItem(ONBOARDING_STORAGE_KEY, '1'); } catch (_) {}
+    };
+
+    window.addEventListener('resize', () => {
+      if (window.__onboardingActive) window.renderOnboardingStep();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!window.__onboardingActive) return;
+      if (e.target.matches('input, textarea, select')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        window.finishOnboardingTour();
+      } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+        e.preventDefault();
+        window.onboardingNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        window.onboardingPrev();
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        window.toggleOnboardingFastForward();
+      }
+    });
+
+    // If user loads directly into #console on first visit, auto-start tour
+    setTimeout(() => window.maybeAutoStartOnboardingTour(), 900);
+
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
@@ -28903,6 +29202,9 @@ memory_extraction_submit
       if (el) el.classList.add('hidden');
       if (window.location.hash === '#landing') {
         history.replaceState(null, '', window.location.pathname + window.location.search + '#console');
+      }
+      if (typeof window.maybeAutoStartOnboardingTour === 'function') {
+        setTimeout(() => window.maybeAutoStartOnboardingTour(), 600);
       }
     };
 
