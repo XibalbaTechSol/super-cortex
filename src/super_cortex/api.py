@@ -1129,14 +1129,106 @@ def create_app(
                 "isContradiction": True,
             })
 
-        # 2. Power-Iteration PageRank & Keystone Centrality
+        # 2. Power-Iteration PageRank, Graph Degree & Meaningful Size/Color Encoding
         ranks = compute_pagerank(nodes, links)
+        deg_map: dict[str, int] = {}
+        for l in links:
+            s_id = l.get("source")
+            t_id = l.get("target")
+            if isinstance(s_id, str):
+                deg_map[s_id] = deg_map.get(s_id, 0) + 1
+            if isinstance(t_id, str):
+                deg_map[t_id] = deg_map.get(t_id, 0) + 1
+
+        max_pr = max((float(ranks.get(n["id"], 0.05)) for n in nodes), default=1.0) or 1.0
+        max_log_deg = max((math.log1p(deg_map.get(n["id"], 0)) for n in nodes), default=1.0) or 1.0
+
+        # Non-overlapping semantic role palette
+        semantic_role_colors = {
+            "hub": 0x00f0ff,
+            "agent_hub": 0x00ffa3,
+            "scope_hub": 0x38bdf8,
+            "goal": 0xf43f5e,          # Electric Rose: Agent Goal Beacon
+            "thought_trace": 0xa855f7, # Amethyst Violet: CoT Reasoning
+            "thought": 0xa855f7,
+            "tool_call": 0xf59e0b,     # Amber Gold: Tool Action
+            "action": 0xf59e0b,
+            "fact": 0x38bdf8,          # Sky Cyan: Verified Evidence
+            "rule": 0x10b981,          # Emerald: Policy / Guideline
+            "decision": 0x14b8a6,      # Teal: Committed Decision
+            "inference": 0x818cf8,     # Indigo: Hypothesis / Inference
+            "belief": 0x818cf8,
+            "entity": 0xeab308,        # Warm Sand: Knowledge Entity
+        }
+        para_palette = {
+            "project": 0x00f0ff,
+            "area": 0x00ffa3,
+            "resource": 0xf59e0b,
+            "archive": 0x64748b,
+        }
+
+        def _importance_heat_color(score: float) -> int:
+            if score >= 0.78:
+                return 0xf43f5e  # Hot Rose-Gold (Keystone / Goal)
+            if score >= 0.55:
+                return 0xf59e0b  # Amber (High Influence)
+            if score >= 0.35:
+                return 0x00f0ff  # Cyan (Moderate)
+            return 0x3b82f6      # Slate-Blue (Peripheral)
+
         for n in nodes:
             nid = n["id"]
-            pr = ranks.get(nid, 0.05)
-            n["pageRank"] = pr
+            pr = float(ranks.get(nid, 0.05))
+            deg = deg_map.get(nid, 0)
+            conf = float(n.get("confidence") or 0.9)
+            n["pageRank"] = round(pr, 4)
+            n["degree"] = deg
             n["isKeystone"] = bool(pr >= 0.65)
-            if n.get("type") in ("memory", "thought"):
+
+            ntype = n.get("type") or ""
+            ep = n.get("epistemic_class") or "fact"
+            is_hub = ntype in ("hub", "agent_hub", "scope_hub")
+            is_goal = ep == "goal"
+            is_redacted = n.get("redaction_status") == "redacted"
+            has_contra = bool(n.get("hasContradiction"))
+
+            pr_norm = min(1.0, pr / max_pr)
+            deg_norm = min(1.0, math.log1p(deg) / max_log_deg)
+            imp = 0.45 * pr_norm + 0.35 * deg_norm + 0.20 * min(1.0, max(0.0, conf))
+            if is_goal:
+                imp = min(1.0, imp + 0.25)
+            if has_contra or is_redacted:
+                imp = min(1.0, imp + 0.12)
+            imp = round(min(1.0, max(0.05, imp)), 3)
+            n["importance_score"] = imp
+
+            if is_hub:
+                computed_size = 36.0 if ntype == "hub" else (28.0 + min(6.0, deg * 0.4))
+                n["size_reason"] = f"Hub ({deg} links)"
+            elif is_goal:
+                computed_size = round(23.0 + imp * 7.0, 1)
+                n["size_reason"] = f"Goal Beacon (importance {int(imp*100)}%, {deg} links)"
+            else:
+                computed_size = round(10.0 + imp * 16.0, 1)
+                n["size_reason"] = f"Importance {int(imp*100)}% (PR {pr:.2f}, {deg} links)"
+            n["size"] = computed_size
+
+            # Meaningful multi-mode colors
+            role_key = ntype if ntype in semantic_role_colors else (ep if ep in semantic_role_colors else "fact")
+            role_color = semantic_role_colors.get(role_key, 0x38bdf8)
+            para_color = para_palette.get(n.get("para_category") or "area", 0x64748b)
+            safety_color = 0xf43f5e if is_redacted else (0xfb923c if has_contra else 0x00ffa3)
+            heat_color = _importance_heat_color(imp)
+
+            n["color"] = role_color
+            n["color_modes"] = {
+                "role": role_color,
+                "para": para_color,
+                "safety": safety_color,
+                "importance": heat_color,
+            }
+
+            if n.get("type") in ("memory", "thought", "thought_trace"):
                 n["entropy"] = compute_shannon_entropy(n.get("content", ""))
                 n["retention"] = compute_temporal_retention(n.get("created_at"), n.get("epistemic_class", "fact"))
 
