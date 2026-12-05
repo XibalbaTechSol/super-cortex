@@ -1377,9 +1377,14 @@ def create_app(
             verdict = "approve"
         target_id = str(body.get("target_id") or "unknown")
         session_id = body.get("session_id")
-        agent_id = str(body.get("agent_id") or "shared")
+        agent_id = str(body.get("agent_id") or "shared").strip()
         note = str(body.get("note") or "").strip()
-        scope = f"agent:{agent_id}" if agent_id and agent_id != "shared" else "shared"
+        if not agent_id or agent_id in ("shared", "all"):
+            scope = "shared"
+        elif agent_id.startswith("agent:") or agent_id.startswith("scope:"):
+            scope = agent_id
+        else:
+            scope = f"agent:{agent_id}"
         ep_cls = "decision" if verdict == "approve" else "rule"
         summary = (
             f"HITL [{verdict.upper()}] on {target_id}"
@@ -5142,7 +5147,7 @@ em {{ color: #94a3b8; }}
 
     async def api_v3_evaluate_path(request: Request) -> JSONResponse:
         from .path_governance import PathGovernanceEngine
-        from .workflow_engine import MechanisticWorkflowEngine, validate_workflow_definition
+        from .workflow_engine import evaluate_scope_bound_workflows
 
         body = await request.json()
         agent_id = str(body.get("agent_id") or "agent:agy")
@@ -5158,42 +5163,16 @@ em {{ color: #94a3b8; }}
         engine = PathGovernanceEngine()
         verdict = engine.evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
 
-        # Phase 3: Evaluate any custom mechanistic workflows bound to this scope
-        bound_verdicts: list[dict[str, Any]] = []
-        effective_decision = verdict.decision
-        bound_defs = cortex.store.get_bound_workflows_for_scope(scope)
-        if bound_defs:
-            wf_engine = MechanisticWorkflowEngine()
-            nodes, edges = _load_workflow_graph_snapshot(scope=scope)
-            for raw_def in bound_defs:
-                try:
-                    wf_def = validate_workflow_definition(raw_def)
-                    res = wf_engine.run_workflow(
-                        wf_def,
-                        nodes=nodes,
-                        edges=edges,
-                        scope=scope,
-                        agent_id=agent_id,
-                        partial_path=partial_path,
-                        proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
-                        org_state=org_state,
-                    )
-                    res_dict = res.to_dict()
-                    cortex.store.record_workflow_run(res_dict, actor=agent_id)
-                    bound_verdicts.append({
-                        "workflow_id": res.workflow_id,
-                        "verdict": res.verdict,
-                        "governance_decision": res.governance_decision,
-                        "cie_score": res.cie_score,
-                        "enforcement_mode": wf_def.enforcement_mode,
-                        "receipt_hash": res.receipt_hash,
-                    })
-                    if wf_def.enforcement_mode == "block" and res.governance_decision == "BLOCK":
-                        effective_decision = "BLOCK"
-                    elif wf_def.enforcement_mode in ("escalate", "block") and res.governance_decision == "ESCALATE" and effective_decision == "ALLOW":
-                        effective_decision = "ESCALATE"
-                except Exception:
-                    continue
+        # Phase 3: Evaluate any custom mechanistic workflows bound to this scope (fail-closed)
+        effective_decision, bound_verdicts = evaluate_scope_bound_workflows(
+            cortex.store,
+            scope=scope,
+            agent_id=agent_id,
+            partial_path=partial_path,
+            proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
+            org_state=org_state,
+            base_decision=verdict.decision,
+        )
 
         return JSONResponse({
             "agent_id": verdict.agent_id,
@@ -5227,74 +5206,9 @@ em {{ color: #94a3b8; }}
     # ------------------------------------------------------------------
 
     def _load_workflow_graph_snapshot(scope: str | None = None, limit: int = 200) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        ns_filter = None if (not scope or scope == "all") else scope
-        memories = cortex.store.list_memories(scope=ns_filter, limit=limit)
-        relations = cortex.store.list_relations(limit=limit * 2)
-        nodes: list[dict[str, Any]] = []
-        mem_ids: set[str] = set()
-        def _get(obj: Any, key: str, default: Any = "") -> Any:
-            return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+        from .workflow_engine import load_scoped_workflow_graph_snapshot
 
-        for m in memories:
-            raw_meta = _get(m, "metadata", {})
-            if isinstance(raw_meta, str):
-                try:
-                    raw_meta = json.loads(raw_meta)
-                except Exception:
-                    raw_meta = {}
-            meta = dict(raw_meta or {})
-            nid = str(_get(m, "id", ""))
-            if not nid:
-                continue
-            text = str(_get(m, "text", ""))
-            mem_ids.add(nid)
-            nodes.append({
-                "id": nid,
-                "label": str(meta.get("label") or text[:72]),
-                "text": text,
-                "role": str(meta.get("role") or _get(m, "epistemic_class", "semantic")),
-                "epistemic_class": str(_get(m, "epistemic_class", "semantic")),
-                "lifecycle_status": str(_get(m, "lifecycle_status", "active")),
-                "scope": str(_get(m, "namespace", ns_filter or "shared")),
-                "action": str(meta.get("action") or meta.get("tool") or ""),
-                "target": str(meta.get("target") or ""),
-                "sensitive": bool(meta.get("sensitive") or meta.get("redacted_count", 0)),
-                "metadata": meta,
-            })
-
-        # Ensure relation endpoints are represented if referenced by label/id
-        known_labels = {n["label"]: n["id"] for n in nodes}
-        edges: list[dict[str, Any]] = []
-        for r in relations:
-            u = str(_get(r, "subject", ""))
-            v = str(_get(r, "object", ""))
-            if u not in mem_ids and u in known_labels:
-                u = known_labels[u]
-            if v not in mem_ids and v in known_labels:
-                v = known_labels[v]
-            for endpoint in (u, v):
-                if endpoint and endpoint not in mem_ids:
-                    mem_ids.add(endpoint)
-                    nodes.append({
-                        "id": endpoint,
-                        "label": endpoint[:72],
-                        "text": endpoint,
-                        "role": "entity",
-                        "epistemic_class": "semantic",
-                        "lifecycle_status": "active",
-                        "scope": str(ns_filter or "shared"),
-                        "metadata": {},
-                    })
-            if u and v and u != v:
-                conf = float(_get(r, "confidence", 1.0) or 1.0)
-                edges.append({
-                    "source": u,
-                    "target": v,
-                    "predicate": str(_get(r, "predicate", "relates_to")),
-                    "confidence": conf,
-                    "weight": conf,
-                })
-        return nodes, edges
+        return load_scoped_workflow_graph_snapshot(cortex.store, scope=scope, limit=limit)
 
     async def api_workflows_catalog(request: Request) -> JSONResponse:
         from .workflow_engine import BUILTIN_WORKFLOWS
@@ -5304,10 +5218,11 @@ em {{ color: #94a3b8; }}
         by_id = {wf["workflow_id"]: wf for wf in builtins}
         for c in customs:
             by_id[str(c["workflow_id"])] = c
+        pure_custom_count = sum(1 for c in customs if str(c.get("workflow_id")) not in BUILTIN_WORKFLOWS)
         return JSONResponse({
             "workflows": list(by_id.values()),
             "builtin_count": len(builtins),
-            "custom_count": len(customs),
+            "custom_count": pure_custom_count,
         })
 
     async def api_workflows_run(request: Request) -> JSONResponse:
@@ -5324,12 +5239,14 @@ em {{ color: #94a3b8; }}
         agent_id = str(body.get("agent_id") or (scope if scope.startswith("agent:") else "agent:agy"))
         params = dict(body.get("params") or {})
 
-        wf_def = BUILTIN_WORKFLOWS.get(wf_id)
-        if wf_def is None:
-            stored = cortex.store.get_workflow_definition(wf_id)
-            if stored is None:
-                return JSONResponse({"error": f"Unknown workflow_id '{wf_id}'"}, status_code=404)
+        # Prefer persisted SQLite overrides (including bound built-ins) before static BUILTIN_WORKFLOWS
+        stored = cortex.store.get_workflow_definition(wf_id)
+        if stored is not None:
             wf_def = validate_workflow_definition(stored)
+        else:
+            wf_def = BUILTIN_WORKFLOWS.get(wf_id)
+            if wf_def is None:
+                return JSONResponse({"error": f"Unknown workflow_id '{wf_id}'"}, status_code=404)
 
         if isinstance(body.get("nodes"), list) and body["nodes"]:
             nodes = body["nodes"]

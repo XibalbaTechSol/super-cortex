@@ -14979,7 +14979,14 @@
                 </div>
               `).join('');
             } else {
-              container.innerHTML = `<div class="p-3 bg-surface-container-low border-l-2 border-primary-container"><p class="text-on-surface text-xs">${data.reply}</p></div>`;
+              container.innerHTML = '';
+              const box = document.createElement('div');
+              box.className = 'p-3 bg-surface-container-low border-l-2 border-primary-container';
+              const p = document.createElement('p');
+              p.className = 'text-on-surface text-xs';
+              p.textContent = String(data.reply ?? '');
+              box.appendChild(p);
+              container.appendChild(box);
             }
           }
         }
@@ -16690,7 +16697,14 @@
           body: JSON.stringify({ message: msg })
         });
         const data = await resp.json();
-        botBubble.innerHTML = `<div class="text-primary-container font-bold text-[10px] mb-0.5">SUPER-CORTEX</div>${data.reply}`;
+        botBubble.innerHTML = '';
+        const hdr = document.createElement('div');
+        hdr.className = 'text-primary-container font-bold text-[10px] mb-0.5';
+        hdr.textContent = 'SUPER-CORTEX';
+        const replyNode = document.createElement('div');
+        replyNode.textContent = String(data.reply ?? '');
+        botBubble.appendChild(hdr);
+        botBubble.appendChild(replyNode);
       } catch (err) {
         botBubble.innerText = "Local cache verified. Query grounded in SQLite provenance store.";
       }
@@ -16703,11 +16717,14 @@
         if (sRes.ok) {
           const s = await sRes.json();
           if (s.actor_did) {
-            document.getElementById('header-actor-did').innerText = s.actor_did.substring(0, 24) + '...';
+            const didEl = document.getElementById('header-actor-did');
+            if (didEl) didEl.innerText = s.actor_did.substring(0, 24) + '...';
           }
           if (s.head_hash) {
-            document.getElementById('header-merkle-root').innerText = s.head_hash.substring(0, 10) + '...';
-            document.getElementById('timeline-chain-head').innerText = s.head_hash.substring(0, 14) + '...';
+            const rootEl = document.getElementById('header-merkle-root');
+            if (rootEl) rootEl.innerText = s.head_hash.substring(0, 10) + '...';
+            const chainHeadEl = document.getElementById('timeline-chain-head');
+            if (chainHeadEl) chainHeadEl.innerText = s.head_hash.substring(0, 14) + '...';
           }
         }
       } catch (e) {}
@@ -26145,13 +26162,21 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       return shouldOpen;
     };
 
+    function _resolveActiveWorkflowScope() {
+      if (typeof activeAgentScopeFilter !== 'undefined' && activeAgentScopeFilter) {
+        return activeAgentScopeFilter;
+      }
+      if (window.activeAgentScopeFilter) return window.activeAgentScopeFilter;
+      const scopeSel = document.getElementById('header-scope-select');
+      return (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+    }
+
     window.runMechanisticWorkflow = async function(workflowId, targetNodeId) {
       const sel = document.getElementById('wf-playbook-select');
       const wfId = workflowId || (sel ? sel.value : 'faithfulness_audit');
       const thrEl = document.getElementById('wf-cie-threshold');
       const thr = thrEl ? parseFloat(thrEl.value) : 0.05;
-      const scopeSel = document.getElementById('header-scope-select');
-      const scope = (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+      const scope = _resolveActiveWorkflowScope();
 
       const btn = document.getElementById('btn-wf-run');
       if (btn) { btn.disabled = true; btn.innerText = 'RUNNING...'; }
@@ -26168,6 +26193,12 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           })
         });
         const data = await res.json();
+        if (!res.ok) {
+          if (typeof window.showToast === 'function') {
+            window.showToast(`Workflow run failed (${res.status}): ${data.error || 'Unknown error'}`);
+          }
+          return null;
+        }
         window.lastWorkflowRunResult = data;
 
         // Render verdict banner
@@ -26248,8 +26279,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     window.ablateNodeFeature = async function(featureId, multiplier) {
       const targetId = window.lastWorkflowRunResult ? window.lastWorkflowRunResult.target_id : null;
-      const scopeSel = document.getElementById('header-scope-select');
-      const scope = (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+      const scope = _resolveActiveWorkflowScope();
       const res = await fetch('/api/workflows/ablate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -26260,6 +26290,12 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         })
       });
       const data = await res.json();
+      if (!res.ok) {
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Ablation failed (${res.status}): ${data.error || 'Unknown error'}`);
+        }
+        return null;
+      }
       const cfEl = document.getElementById('wf-counterfactual-readout');
       if (cfEl) {
         cfEl.innerText = `f${featureId}×${multiplier}: ΔCIE=${Number(data.cie_score || 0).toFixed(4)} (${data.verdict})`;
@@ -26283,6 +26319,12 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         })
       });
       const data = await res.json();
+      if (!res.ok) {
+        if (typeof window.showToast === 'function') {
+          window.showToast(`HITL feedback failed (${res.status}): ${data.error || 'Unknown error'}`);
+        }
+        return null;
+      }
       if (typeof window.showToast === 'function') {
         window.showToast(`Recorded HITL ${verdict.toUpperCase()} for audit ${run.run_id}`);
       }

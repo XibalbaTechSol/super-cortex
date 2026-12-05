@@ -796,19 +796,37 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         partial_path: list[dict[str, Any]],
         proposed_action: dict[str, Any],
         org_state: dict[str, Any] | None = None,
+        scope: str | None = None,
     ) -> str:
-        """Evaluate path-dependent runtime governance policies (arXiv:2603.16586v1) returning violation_probability and ALLOW/ESCALATE/BLOCK verdict."""
+        """Evaluate path-dependent runtime governance policies (arXiv:2603.16586v1) and scope-bound mechanistic workflows, returning violation_probability and ALLOW/ESCALATE/BLOCK verdict."""
         from .path_governance import PathGovernanceEngine
+        from .workflow_engine import evaluate_scope_bound_workflows
 
+        resolved_scope = str(
+            scope
+            or (proposed_action.get("scope") if isinstance(proposed_action, dict) else None)
+            or agent_id
+        )
         verdict = PathGovernanceEngine().evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
+        effective_decision, bound_verdicts = evaluate_scope_bound_workflows(
+            cortex.store,
+            scope=resolved_scope,
+            agent_id=agent_id,
+            partial_path=partial_path,
+            proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
+            org_state=org_state,
+            base_decision=verdict.decision,
+        )
         return json.dumps({
             "agent_id": verdict.agent_id,
             "proposed_action": verdict.proposed_action,
             "violation_probability": verdict.violation_probability,
-            "decision": verdict.decision,
+            "decision": effective_decision,
+            "base_decision": verdict.decision,
             "triggered_policies": verdict.triggered_policies,
             "path_length": verdict.path_length,
             "path_policy_hash": verdict.path_policy_hash,
+            "bound_workflow_verdicts": bound_verdicts,
         }, indent=2)
 
     return server
