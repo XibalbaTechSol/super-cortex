@@ -552,6 +552,217 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         res = ctrl.remove_workspace_member(tenant_id=tid, target_account_id=account_id)
         return json.dumps(res, indent=2)
 
+    # ------------------------------------------------------------------
+    # Super-Cortex v2 Dual-Plane Bitemporal & Truth Governance MCP Tools
+    # ------------------------------------------------------------------
+
+    @server.tool()
+    def cortex_stage_thought(
+        namespace: str,
+        trajectory_id: str,
+        thought_text: str,
+        valid_time: int,
+        tx_time: int,
+        proposed_triples: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Scrub PII/PHI/secrets and stage a reasoning thought into the v2 STAGING working-memory ring."""
+        import hashlib
+        from .bitemporal_store import BitemporalLedger
+        from .classifier import extract_triples
+        from .pii_redactor import DeterministicPiiPhiRedactor
+        from .staging_ring import BoundedStagingRing
+
+        ledger = BitemporalLedger(cfg.db_path)
+        redactor = DeterministicPiiPhiRedactor(master_salt=str(cfg.db_path).encode("utf-8"))
+        ring = BoundedStagingRing(ledger)
+
+        redacted = redactor.scrub(thought_text, namespace=namespace)
+        triples = proposed_triples if proposed_triples is not None else extract_triples(redacted.scrubbed_text)
+        source_hash = hashlib.sha256(f"{trajectory_id}:{tx_time}:{redacted.redaction_digest}".encode("utf-8")).hexdigest()
+
+        inserted = ledger.insert_fact(
+            namespace=namespace,
+            subject_id=f"trajectory:{trajectory_id}",
+            predicate="thought:staged",
+            object_id=f"step:{tx_time}:{redacted.redaction_digest[:12]}",
+            claim_data={
+                "trajectory_id": trajectory_id,
+                "text": redacted.scrubbed_text,
+                "redaction_count": redacted.redaction_count,
+                "redaction_categories": redacted.categories,
+                "proposed_triples": triples,
+            },
+            valid_from=valid_time,
+            tx_from=tx_time,
+            extractor_version="mcp-v2",
+            source_doc_hash=source_hash,
+            tier="STAGING",
+            salience_score=0.40,
+            actor_id=cfg.actor_did,
+            purpose_tag="cortex_stage_thought",
+        )
+        eviction = ring.enforce_capacity(namespace)
+        return json.dumps({
+            **inserted,
+            "redaction_count": redacted.redaction_count,
+            "evicted_count": eviction.evicted_count,
+            "active_staging_count": eviction.active_staging_count,
+        }, indent=2)
+
+    @server.tool()
+    def cortex_query_truth(
+        namespace: str,
+        valid_time: int,
+        tx_time: int,
+        query_vector: list[float] | None = None,
+        query_text: str | None = None,
+        heuristic: str = "MRA",
+        heuristic_weight: float = 0.35,
+        top_k: int = 5,
+        tiers: list[str] | None = None,
+    ) -> str:
+        """Execute Truth-Before-Popularity bitemporal query with MRA/MRU/MFU hybrid scoring."""
+        from .bitemporal_store import BitemporalLedger
+        from .symbolic_retrieval import SymbolicMemoryEngine
+        from .tiered_vector import TieredVectorIndex
+
+        ledger = BitemporalLedger(cfg.db_path)
+        vec_idx = TieredVectorIndex(cfg.db_path)
+        engine = SymbolicMemoryEngine(ledger, vec_idx)
+        res = engine.query_truth(
+            namespace,
+            valid_time=valid_time,
+            tx_time=tx_time,
+            query_vector=query_vector,
+            query_text=query_text,
+            heuristic=heuristic if heuristic in ("MRA", "MRU", "MFU") else None,  # type: ignore[arg-type]
+            heuristic_weight=heuristic_weight,
+            top_k=top_k,
+            tiers=tiers,
+        )
+        return json.dumps(res, indent=2)
+
+    @server.tool()
+    def cortex_promote_claim(
+        namespace: str,
+        fact_id: str,
+        target_tier: str,
+        current_step: int = 0,
+        valid_time: int = 0,
+        tx_time: int = 0,
+        human_signoff: bool = False,
+    ) -> str:
+        """Promote a claim from STAGING->EPISODIC or EPISODIC->SEMANTIC under deterministic governance gates."""
+        import time as _time
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine, PromotionPolicyError
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        try:
+            res = gov.promote_claim(
+                namespace,
+                fact_id,
+                target_tier=target_tier,
+                tx_time=tx_time or int(_time.time() * 1000),
+                human_signoff=human_signoff,
+                actor_id=cfg.actor_did,
+            )
+            res["current_step"] = current_step
+            res["valid_time"] = valid_time
+            return json.dumps(res, indent=2)
+        except (PromotionPolicyError, KeyError) as exc:
+            return json.dumps({"error": str(exc), "promoted": False}, indent=2)
+
+    @server.tool()
+    def cortex_tombstone_claim(
+        namespace: str,
+        fact_id: str,
+        tx_time: int,
+        redaction_reason: str,
+    ) -> str:
+        """Irreversibly erase a fact's content while preserving cryptographic audit commitments (gated by legal holds)."""
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine, LegalHoldViolationError
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        try:
+            res = gov.tombstone_claim(
+                namespace,
+                fact_id,
+                tx_time=tx_time,
+                redaction_reason=redaction_reason,
+                actor_id=cfg.actor_did,
+            )
+            return json.dumps(res, indent=2)
+        except LegalHoldViolationError as exc:
+            return json.dumps({
+                "error": str(exc),
+                "code": "LEGAL_HOLD_LOCKED",
+                "http_status": 423,
+                "hold_ids": exc.hold_ids,
+                "fact_id": fact_id,
+            }, indent=2)
+        except KeyError as exc:
+            return json.dumps({"error": str(exc), "code": "NOT_FOUND"}, indent=2)
+
+    @server.tool()
+    def cortex_verify_step(
+        namespace: str,
+        trajectory_id: str,
+        step_index: int,
+        event_seq: int,
+    ) -> str:
+        """Deterministically verify a reasoning step against the event hash chain, 256-bit StateSMT, and payload commitment."""
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        res = gov.verify_reasoning_step(
+            namespace,
+            trajectory_id=trajectory_id,
+            step_index=step_index,
+            event_seq=event_seq,
+        )
+        return json.dumps(res, indent=2)
+
+    @server.tool()
+    def cortex_manage_legal_hold(
+        action: str,
+        namespace: str,
+        reason: str | None = None,
+        hold_id: str | None = None,
+        scope_fact_ids: list[str] | None = None,
+        tx_time: int | None = None,
+        expires_at_tx: int | None = None,
+    ) -> str:
+        """Place, release, or list legal holds gating TOMBSTONE erasure (`action`: place | release | list)."""
+        import time as _time
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        t = tx_time if tx_time is not None else int(_time.time() * 1000)
+        act = action.strip().lower()
+        if act == "place":
+            res = gov.place_legal_hold(
+                namespace,
+                reason=reason or "Compliance preservation hold",
+                tx_time=t,
+                scope_fact_ids=scope_fact_ids,
+                expires_at_tx=expires_at_tx,
+                hold_id=hold_id,
+            )
+            return json.dumps(res, indent=2)
+        if act == "release":
+            if not hold_id:
+                return json.dumps({"error": "hold_id is required for action='release'"}, indent=2)
+            res = gov.release_legal_hold(hold_id, tx_time=t)
+            return json.dumps(res, indent=2)
+        if act == "list":
+            holds = gov.list_legal_holds(namespace, active_only=False)
+            return json.dumps({"namespace": namespace, "holds": holds, "count": len(holds)}, indent=2)
+        return json.dumps({"error": f"unsupported action: {action!r}; expected place|release|list"}, indent=2)
+
     return server
 
 
