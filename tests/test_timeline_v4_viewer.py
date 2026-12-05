@@ -172,3 +172,16 @@ def test_demo_dataset_action_space_vectors_and_full_categorization(tmp_path: Pat
             assert vec["goal_id"]
             assert vec["vector_length"] > 0
 
+        # 4. Meaningful Node Size (PageRank + Degree + Role) & Multi-Mode Semantic Color Encoding
+        for n in nodes:
+            assert "importance_score" in n and 0.05 <= n["importance_score"] <= 1.0
+            assert "degree" in n and n["degree"] >= 0
+            assert n.get("size_reason")
+            cm = n.get("color_modes") or {}
+            assert set(cm.keys()) == {"role", "para", "safety", "importance"}
+
+        goal_sizes = [n["size"] for n in nodes if n.get("epistemic_class") == "goal"]
+        action_sizes = [n["size"] for n in nodes if n.get("type") == "tool_call"]
+        assert min(goal_sizes) > max(action_sizes), f"Expected goals ({goal_sizes}) larger than peripheral actions ({action_sizes})"
+        assert len({round(n["size"], 1) for n in nodes}) >= 4, "Expected differentiated node sizes, not flat constants"
+

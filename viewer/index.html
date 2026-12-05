@@ -1669,12 +1669,26 @@
             </div>
           </div>
 
-          <!-- Visual Health Key -->
-          <div class="pt-1.5 border-t border-slate-800/80 grid grid-cols-2 gap-x-2 gap-y-1 text-[8px] text-slate-400">
-            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span><span id="lbl-key-thought">Reasoning Step</span></span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span id="lbl-key-action">Tool / Query</span></span>
-            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#00ffa3]"></span><span>On-Goal Vector</span></span>
-            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#f43f5e]"></span><span>Drift / Redacted</span></span>
+          <!-- Color Encoding Switcher & Dynamic Visual Key -->
+          <div class="pt-1.5 border-t border-slate-800/80 space-y-1.5">
+            <div class="flex items-center justify-between text-[8px] text-slate-400 font-bold uppercase">
+              <span>COLOR BY</span>
+              <span class="text-slate-500">SIZE = IMPORTANCE</span>
+            </div>
+            <div id="graph-color-mode-switch" class="grid grid-cols-4 gap-0.5 bg-[#060910] border border-slate-800 p-0.5 text-[8px] font-bold">
+              <button type="button" onclick="window.setGraphColorEncoding('role')" data-cmode="role" class="py-0.5 bg-cyan-500 text-black cursor-pointer">ROLE</button>
+              <button type="button" onclick="window.setGraphColorEncoding('para')" data-cmode="para" class="py-0.5 text-slate-400 hover:text-white cursor-pointer">PARA</button>
+              <button type="button" onclick="window.setGraphColorEncoding('safety')" data-cmode="safety" class="py-0.5 text-slate-400 hover:text-white cursor-pointer">SAFETY</button>
+              <button type="button" onclick="window.setGraphColorEncoding('importance')" data-cmode="importance" class="py-0.5 text-slate-400 hover:text-white cursor-pointer">HEAT</button>
+            </div>
+            <div id="ashud-visual-key" class="grid grid-cols-2 gap-x-2 gap-y-1 text-[8px] text-slate-400">
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span><span id="lbl-key-thought">Reasoning Step</span></span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span id="lbl-key-action">Tool / Query</span></span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f43f5e]"></span><span>Goal Beacon</span></span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#38bdf8]"></span><span>Verified Fact</span></span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#10b981]"></span><span>Rule / Policy</span></span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#818cf8]"></span><span>Hypothesis</span></span>
+            </div>
           </div>
         </div>
       </div>
@@ -8509,6 +8523,7 @@
       blending: THREE.AdditiveBlending
     });
     const dustField = new THREE.Points(dustGeo, dustMat);
+    dustField.visible = false;
     scene.add(dustField);
 
     const graphGroup = new THREE.Group();
@@ -8565,55 +8580,10 @@
     cartesianGridGroup.visible = false; // Toggled by grid snap button
     window.cartesianGridGroup = cartesianGridGroup;
 
-    // -------------------------------------------------------------------------
-    // CELESTIAL ORBITAL GUIDE RINGS & SUN CORONA (Galaxy Organization)
-    // -------------------------------------------------------------------------
+    // Empty orbitalGroup placeholder (extraneous decorative rings & sun wireframe cage removed)
     const orbitalGroup = new THREE.Group();
+    orbitalGroup.visible = false;
     graphGroup.add(orbitalGroup);
-
-    function createOrbitalRing(radius, color, tilt = 0, opacity = 0.28) {
-      const segments = 128;
-      const pts = [];
-      for (let i = 0; i <= segments; i++) {
-        const theta = (i / segments) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(theta) * radius, 0, Math.sin(theta) * radius));
-      }
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({
-        color: color,
-        transparent: true,
-        opacity: opacity,
-        blending: THREE.AdditiveBlending
-      });
-      const ring = new THREE.LineLoop(geo, mat);
-      if (tilt !== 0) ring.rotation.x = tilt;
-      return ring;
-    }
-
-    // Agent Hub Orbit Ring (R = 170)
-    const agentOrbitRing = createOrbitalRing(170, 0x00ffa3, 0, 0.35);
-    orbitalGroup.add(agentOrbitRing);
-
-    // Epistemic Sector Orbit Ring (R = 270)
-    const epistemicOrbitRing = createOrbitalRing(270, 0x00f0ff, 0, 0.22);
-    orbitalGroup.add(epistemicOrbitRing);
-
-    // Knowledge Entity Inclined Belt (R = 360, tilt = 14 deg)
-    const entityOrbitRing = createOrbitalRing(360, 0xffd166, 0.24, 0.28);
-    orbitalGroup.add(entityOrbitRing);
-
-    // Central Sun Pulsing Corona (Outer Wireframe Icosahedron around hub_shared)
-    const sunCoronaGeo = new THREE.IcosahedronGeometry(46, 1);
-    const sunCoronaMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.32,
-      blending: THREE.AdditiveBlending
-    });
-    const sunCoronaMesh = new THREE.Mesh(sunCoronaGeo, sunCoronaMat);
-    sunCoronaMesh.position.set(0, 0, 0);
-    orbitalGroup.add(sunCoronaMesh);
 
     // -------------------------------------------------------------------------
     // SUPERMEMORY 2D CIRCULAR CLUSTERS & GLOWING BOUNDARIES ENGINE
@@ -9490,59 +9460,24 @@
 
         let coreMesh = null;
         let beaconRing = null;
-        if (isThought) {
-          const coreGeo = new THREE.OctahedronGeometry(size * 0.45);
-          const coreMat = new THREE.MeshBasicMaterial({ color: 0xddb7ff, wireframe: true });
-          coreMesh = new THREE.Mesh(coreGeo, coreMat);
-          nodeObj.add(coreMesh);
-        } else if (isHub || size >= 20) {
-          const coreGeo = new THREE.BoxGeometry(size * 0.45, size * 0.45, size * 0.45);
-          const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true });
-          coreMesh = new THREE.Mesh(coreGeo, coreMat);
-          nodeObj.add(coreMesh);
 
-          const ringGeo = new THREE.RingGeometry(size * 0.85, size * 0.98, 32);
-          const ringMat = new THREE.MeshBasicMaterial({
-            color: color,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.65
-          });
-          beaconRing = new THREE.Mesh(ringGeo, ringMat);
-          beaconRing.rotation.x = Math.PI / 2;
-          nodeObj.add(beaconRing);
-        }
-
-        // Pulse halo for dialectic contradictions
+        // Meaningful alert ring ONLY for dialectic contradictions or redacted PHI/secret nodes
         let contraRing = null;
-        if (hasContra) {
-          const cRingGeo = new THREE.RingGeometry(size * 1.25, size * 1.5, 32);
+        const isRedactedNode = data.redaction_status === 'redacted';
+        if (hasContra || isRedactedNode) {
+          const cRingGeo = new THREE.RingGeometry(size * 1.15, size * 1.35, 32);
           const cRingMat = new THREE.MeshBasicMaterial({
-            color: 0xef4444,
+            color: hasContra ? 0xfb923c : 0xf43f5e,
             side: THREE.DoubleSide,
             transparent: true,
-            opacity: 0.95
+            opacity: 0.9
           });
           contraRing = new THREE.Mesh(cRingGeo, cRingMat);
           contraRing.rotation.x = Math.PI / 2;
           nodeObj.add(contraRing);
         }
 
-        // Active breathing halo for agent thoughts (Chain-of-Thought)
         let thoughtHaloMesh = null;
-        if (isThought) {
-          const thGeo = new THREE.RingGeometry(size * 1.35, size * 1.7, 32);
-          const thMat = new THREE.MeshBasicMaterial({
-            color: 0xc084fc,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.75,
-            blending: THREE.AdditiveBlending
-          });
-          thoughtHaloMesh = new THREE.Mesh(thGeo, thMat);
-          thoughtHaloMesh.rotation.x = Math.PI / 2;
-          nodeObj.add(thoughtHaloMesh);
-        }
 
         // Solid colored corner block marking attached files/documents
         let cornerBlockMesh = null;
@@ -10266,9 +10201,11 @@
                 ? (hasAtt ? 'REASONING · ■ ATTACHED ASSET' : 'REASONING // CHAIN-OF-THOUGHT')
                 : `NODE // ${(data.category || 'NODE').toUpperCase()}${hasAtt ? ' · ■ ATTACHED FILE' : ''}`;
             }
+            const sizeReason = data.size_reason ? ` · ${data.size_reason}` : '';
+            const redTag = data.redaction_status === 'redacted' ? ' · REDACTED' : '';
             document.getElementById('tooltip-meta').innerText = isThought
-              ? `Agent: ${data.agent_id || 'agent'} · Length: ${(data.content || '').length} chars · Session: ${data.session_id || 'unknown'}`
-              : `Scope: ${data.scope || 'shared'} · Epistemic: ${(data.epistemic_class || 'fact').toUpperCase()} · Pos: [${(data.pos3D || [0, 0, 0]).join(', ')}]`;
+              ? `Agent: ${data.agent_id || 'agent'}${sizeReason}${redTag}`
+              : `Role: ${(data.epistemic_class || data.type || 'fact').toUpperCase()} · Bucket: ${(data.para_category || 'area').toUpperCase()}${sizeReason}${redTag}`;
           }
           return;
         }
@@ -12379,29 +12316,14 @@
         updateEdges();
       }
 
-      if (sunCoronaMesh) {
-        sunCoronaMesh.rotation.y += 0.005;
-        sunCoronaMesh.rotation.x -= 0.003;
-        const pulse = Math.sin(time * 2.2) * 0.06 + 1.0;
-        sunCoronaMesh.scale.set(pulse, pulse, pulse);
-      }
-
-      if (orbitalGroup) {
-        orbitalGroup.visible = (currentMode === '3D' && currentLayout === 'galaxy');
-        if (orbitalGroup.visible) {
-          orbitalGroup.rotation.y = time * 0.008;
-        }
-      }
+      if (orbitalGroup) orbitalGroup.visible = false;
 
       if (autoRotateEnabled && !isDragging && !isFlying && !isNodeFlyFocus) {
         targetRotation.y += 0.003;
       }
 
       if (typeof dustField !== 'undefined' && dustField) {
-        dustField.visible = (currentMode === '3D');
-        if (dustField.visible) {
-          dustField.rotation.y = time * 0.015;
-        }
+        dustField.visible = false;
       }
 
       // Render 2D PIP Radar Minimap
@@ -13388,23 +13310,18 @@
         scene.fog.density = cfg.fogEnabled ? (cfg.fogDensity || 0.0022) : 0.0;
       }
 
-      // 2. Stardust Particles
+      // 2. Stardust Particles (off by default to keep graph free of extraneous visual noise)
       if (typeof dustField !== 'undefined' && dustField) {
-        dustField.visible = Boolean(cfg.stardustEnabled) && (currentMode === '3D');
+        dustField.visible = false;
       }
       if (typeof dustMat !== 'undefined' && dustMat) {
         dustMat.color.set(cfg.stardustColor || '#00f0ff');
         dustMat.opacity = cfg.stardustOpacity || 0.35;
       }
 
-      // 3. Coordinate Grid
+      // 3. Coordinate Grid & Axis Rays (off by default unless user explicitly turns on Grid Snap)
       if (typeof cartesianGridGroup !== 'undefined' && cartesianGridGroup) {
-        const isGridActive = Boolean(cfg.gridVisible) && (
-          cfg.gridMode === 'both' ||
-          (cfg.gridMode === '3d' && currentMode === '3D') ||
-          (cfg.gridMode === '2d' && currentMode === '2D')
-        );
-        cartesianGridGroup.visible = isGridActive;
+        cartesianGridGroup.visible = Boolean(typeof gridSnapEnabled !== 'undefined' && gridSnapEnabled);
       }
       if (typeof cartesianXZ !== 'undefined' && cartesianXZ) {
         cartesianXZ.material.color.set(cfg.gridPrimaryColor || '#00f0ff');
@@ -13424,7 +13341,7 @@
         cartesianYPos.material.opacity = cfg.gridDivisionOpacity || 0.15;
       }
       if (typeof axisGroup !== 'undefined' && axisGroup) {
-        axisGroup.visible = Boolean(cfg.axisGuidesVisible !== false);
+        axisGroup.visible = false;
       }
 
       // 4. Photometrics & Lighting
@@ -23867,32 +23784,21 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       grp.name = 'action_space_vector_field';
       grp.visible = Boolean(window.actionSpaceVectorsVisible);
 
-      // 1. Render glowing Goal Beacon Rings around each explicit Agent Goal
+      // 1. Render tight Goal Beacon Ring around each explicit Agent Goal
       goals.forEach((g) => {
         const pos = g.pos3D || [0, 0, 0];
-        const ringGeo = new THREE.RingGeometry(24, 28, 32);
+        const ringGeo = new THREE.RingGeometry(19, 22, 32);
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0xf43f5e,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.75
+          opacity: 0.78
         });
         const ring = new THREE.Mesh(ringGeo, ringMat);
         ring.position.set(pos[0], pos[1], pos[2]);
         ring.rotation.x = Math.PI / 2;
         ring.userData = { goalId: g.id, isGoalBeacon: true };
         grp.add(ring);
-
-        const outerGeo = new THREE.RingGeometry(33, 35, 32);
-        const outerMat = new THREE.MeshBasicMaterial({
-          color: 0x00ffa3,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.4
-        });
-        const outer = new THREE.Mesh(outerGeo, outerMat);
-        outer.position.set(pos[0], pos[1], pos[2]);
-        grp.add(outer);
       });
 
       // 2. Render directional 3D Goal Vectors (ArrowHelper) with Health Color Encoding
@@ -24433,6 +24339,77 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     // Apply initial Plain/Domain vocabulary immediately
     window.applyUxVocabulary();
+
+    // =========================================================================
+    // MEANINGFUL NODE COLOR ENCODING CONTROLLER (ROLE | PARA | SAFETY | HEAT)
+    // =========================================================================
+    window.activeGraphColorMode = 'role';
+
+    window.setGraphColorEncoding = function(mode) {
+      const validModes = ['role', 'para', 'safety', 'importance'];
+      const m = validModes.includes(mode) ? mode : 'role';
+      window.activeGraphColorMode = m;
+
+      document.querySelectorAll('#graph-color-mode-switch button').forEach((btn) => {
+        const active = btn.dataset.cmode === m;
+        btn.className = active
+          ? 'py-0.5 bg-cyan-500 text-black cursor-pointer'
+          : 'py-0.5 text-slate-400 hover:text-white cursor-pointer';
+      });
+
+      let recolored = 0;
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes) && typeof THREE !== 'undefined') {
+        cubeMeshes.forEach((mesh) => {
+          const ud = mesh.userData || {};
+          const node = ud.data || {};
+          const modes = node.color_modes || {};
+          const hex = modes[m] !== undefined ? modes[m] : (node.color || 0x38bdf8);
+          if (ud.boxMat) {
+            ud.boxMat.color.setHex(hex);
+            if (ud.boxMat.emissive) ud.boxMat.emissive.setHex(hex);
+          }
+          if (ud.edgeMat) ud.edgeMat.color.setHex(hex);
+          if (ud.core && ud.core.material) ud.core.material.color.setHex(hex);
+          recolored++;
+        });
+      }
+
+      const keyEl = document.getElementById('ashud-visual-key');
+      if (keyEl) {
+        if (m === 'role') {
+          keyEl.innerHTML = `
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span><span>Reasoning (CoT)</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span>Tool / Action</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f43f5e]"></span><span>Goal Beacon</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#38bdf8]"></span><span>Verified Fact</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#10b981]"></span><span>Rule / Policy</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#818cf8]"></span><span>Hypothesis</span></span>
+          `;
+        } else if (m === 'para') {
+          keyEl.innerHTML = `
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#00f0ff]"></span><span>Project / Study</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#00ffa3]"></span><span>Area / Rules</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span>Resource / Lit</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#64748b]"></span><span>Archive / Past</span></span>
+          `;
+        } else if (m === 'safety') {
+          keyEl.innerHTML = `
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#00ffa3]"></span><span>Clean / Audited</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f43f5e]"></span><span>PHI / Secret Scrubbed</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#fb923c]"></span><span>Contradiction</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#00ffa3]"></span><span>On-Goal Vector</span></span>
+          `;
+        } else if (m === 'importance') {
+          keyEl.innerHTML = `
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f43f5e]"></span><span>Keystone (≥78%)</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span>High (55–77%)</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#00f0ff]"></span><span>Medium (35–54%)</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#3b82f6]"></span><span>Peripheral (&lt;35%)</span></span>
+          `;
+        }
+      }
+      return { mode: m, recolored };
+    };
 
     // =========================================================================
     // INTERACTIVE FIRST-RUN GUIDED TOOLTIP TOUR (FAST-FORWARD WALKTHROUGH)
