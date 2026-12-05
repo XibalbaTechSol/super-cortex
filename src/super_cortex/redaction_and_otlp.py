@@ -79,6 +79,7 @@ async def ingest_otlp_traces(
     payload: dict[str, Any],
     *,
     default_scope: str = "shared",
+    redactor: Any | None = None,
 ) -> dict[str, Any]:
     """Ingest OpenTelemetry OTLP/JSON `resourceSpans` into Super-Cortex memories and provenance chains."""
     resource_spans = payload.get("resourceSpans") or payload.get("resource_spans") or []
@@ -98,6 +99,8 @@ async def ingest_otlp_traces(
                 trace_id = str(span.get("traceId") or span.get("trace_id") or "")
                 span_id = str(span.get("spanId") or span.get("span_id") or "")
                 span_attrs = _otlp_attributes_to_dict(span.get("attributes"))
+                if redactor is not None:
+                    span_attrs = redactor.scrub_mapping(span_attrs, namespace=scope)
                 status_obj = span.get("status") or {}
                 status_msg = str(status_obj.get("message") or status_obj.get("code") or "OK")
 
@@ -106,7 +109,12 @@ async def ingest_otlp_traces(
                 ]
                 for k, v in list(span_attrs.items())[:12]:
                     summary_parts.append(f"{k}={v}")
-                summary_text = redact_secrets(" | ".join(summary_parts))
+                joined = " | ".join(summary_parts)
+                summary_text = (
+                    redactor.scrub(joined, namespace=scope).scrubbed_text
+                    if redactor is not None
+                    else redact_secrets(joined)
+                )
 
                 res = await cortex.remember(
                     text=summary_text,
@@ -140,6 +148,7 @@ async def ingest_otlp_logs(
     payload: dict[str, Any],
     *,
     default_scope: str = "shared",
+    redactor: Any | None = None,
 ) -> dict[str, Any]:
     """Ingest OpenTelemetry OTLP/JSON `resourceLogs` into Super-Cortex memories and provenance chains."""
     resource_logs = payload.get("resourceLogs") or payload.get("resource_logs") or []
@@ -161,9 +170,16 @@ async def ingest_otlp_logs(
                 if not body_str:
                     continue
                 log_attrs = _otlp_attributes_to_dict(lr.get("attributes"))
+                if redactor is not None:
+                    log_attrs = redactor.scrub_mapping(log_attrs, namespace=scope)
                 trace_id = str(lr.get("traceId") or lr.get("trace_id") or "")
 
-                text = redact_secrets(f"[OTLP Log:{severity}] {service_name}: {body_str}")
+                raw_text = f"[OTLP Log:{severity}] {service_name}: {body_str}"
+                text = (
+                    redactor.scrub(raw_text, namespace=scope).scrubbed_text
+                    if redactor is not None
+                    else redact_secrets(raw_text)
+                )
                 res = await cortex.remember(
                     text=text,
                     epistemic_class="fact",
