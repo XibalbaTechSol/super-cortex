@@ -4840,6 +4840,13 @@ em {{ color: #94a3b8; }}
         limit = int(request.query_params.get("limit") or 250)
         return JSONResponse(project_graph_lens(cfg.db_path, lens=lens, namespace=ns, limit=limit))
 
+    async def api_v3_action_manifold(request: Request) -> JSONResponse:
+        from .action_manifold import build_action_manifold
+
+        ns = request.query_params.get("namespace") or "agent:agy"
+        limit = int(request.query_params.get("limit") or 250)
+        return JSONResponse(build_action_manifold(cfg.db_path, namespace=ns, limit=limit))
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -5069,6 +5076,7 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/zep/search", api_v3_zep_search, methods=["POST"]),
         Route("/api/v3/governance/evaluate-path", api_v3_evaluate_path, methods=["POST"]),
         Route("/api/v3/graph/lens", api_v3_graph_lens, methods=["GET"]),
+        Route("/api/v3/action-manifold", api_v3_action_manifold, methods=["GET"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)

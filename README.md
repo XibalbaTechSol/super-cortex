@@ -1,51 +1,136 @@
 # Super-Cortex (`super-cortex`)
 
-High-performance, zero-inference cryptographic graph memory engine, 3D neural manifold visualizer, and Model Context Protocol (MCP) server for the Xibalba ecosystem. Its memory backend is the **SuperCortex engine** (`super_cortex.engine`, see [docs/ENGINE.md](docs/ENGINE.md)), which serves the same HTTP API as Supermemory Local, so either backend works behind `SUPERMEMORY_URL`.
-
+High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five-Paper Neuro-Symbolic Reasoning Core (v3)**, **Spectral-Causal Action Operator Manifold**, zero-CDN 3D neural manifold visualizer, and Model Context Protocol (MCP) server for the Xibalba ecosystem. Its memory backend is the **SuperCortex engine** (`super_cortex.engine`, see [docs/ENGINE.md](docs/ENGINE.md)), which serves the same HTTP API as Supermemory Local, so either backend works behind `SUPERMEMORY_URL`.
 
 > **Bring your own model.** Learning memories from raw notes needs an LLM. Super-Cortex lets the agent you already run do it: your session claims pending documents, extracts memories with its own model, and submits them, so extraction costs nothing extra. Every memory must quote its source verbatim or it is rejected. See [Bring your own model](#bring-your-own-model-session-extraction).
 
 ---
 
-## Architecture Overview
+## Architecture Overview (v3 Unified Five-Paper Pipeline)
+
+Super-Cortex v3 unifies five research architectures over a **bitemporal Subject–Predicate–Object (SOP) Knowledge Graph** anchored to a **256-bit Sparse Merkle Tree (StateSMT)** and an append-only SHA-256 event log:
+
+```mermaid
+flowchart LR
+    subgraph Ingest["1. Trace & Document Ingestion"]
+        T1["Agent Traces<br/>(AGY / Claude / Hermes / Codex)"]
+        T2["Web Clipper, CLI & Watcher"]
+        RED["PII / PHI & Secret Redactor<br/>(Salted HMAC Pseudonyms)"]
+        T1 --> RED
+        T2 --> RED
+    end
+
+    subgraph Extraction["2. Five-Paper Neuro-Symbolic Core"]
+        ZEP["Zep / Graphiti (2501.13956v1)<br/>Episode G_e → Bitemporal SOP G_s<br/>Temporal Contradiction Invalidation"]
+        SAE["TopK SAE (2503.05613v3)<br/>64-D → 256-D Overcomplete Sparse Latents<br/>Unit-Norm Decoder Atoms"]
+        GSP["Spectral GSP (2508.14923v1)<br/>L_sym = UΛUᵀ · Low / Mid / High Bands<br/>Fiedler Communities & Rule Grounding"]
+        MECH["Mechanistic Interp (2611.08438v1)<br/>Zero-Ablation Causal Indirect Effect (CIE)<br/>Attributed Circuit SOP Edges"]
+        POP["Policies on Paths (2603.16586v1)<br/>π(agent, P_0:t, a_t+1, S_org)<br/>ALLOW / ESCALATE / BLOCK + Hash"]
+        RED --> ZEP
+        RED --> POP
+        ZEP --> SAE --> GSP --> MECH
+    end
+
+    subgraph Ledger["3. Cryptographic Dual-Plane Storage"]
+        SM["SuperCortex Engine / Supermemory<br/>768-D Hybrid FTS5 + Vector RRF"]
+        DB["Provenance Ledger (~/.super-cortex/provenance.db)<br/>Bitemporal Facts · SHA-256 Chain · 256-bit StateSMT"]
+        MECH --> DB
+        POP --> DB
+        ZEP --> SM
+    end
+
+    subgraph Studio["4. Zero-CDN Offline Studio (:4174)"]
+        LENS["6 Switchable 3D Graph Lenses<br/>SOP · GSP · SAE · Paths · Action Manifold · Union"]
+        DB --> LENS
+        SM --> LENS
+    end
+```
+
+---
+
+## Super-Cortex v3: Research Foundations & Implemented Engines
+
+| Pillar | Reference | Core Mathematical Mechanism | Module |
+|---|---|---|---|
+| **1. Bitemporal SOP Graph** | [Zep / Graphiti (`arXiv:2501.13956v1`)](https://arxiv.org/abs/2501.13956v1) | Hierarchical 3-subgraph synthesis ($\mathcal{G}_e, \mathcal{G}_s, \mathcal{G}_c$), bitemporal intervals $(t_{\text{valid}}, t_{\text{invalid}}, t'_{\text{tx\_from}}, t'_{\text{tx\_to}})$, temporal contradiction invalidation, and hybrid Cosine + BM25 + BFS + RRF search. | [zep_memory.py](src/super_cortex/zep_memory.py) |
+| **2. Sparse Feature Disentanglement** | [SAE Survey (`arXiv:2503.05613v3`)](https://arxiv.org/abs/2503.05613v3) | Overcomplete TopK Sparse Autoencoder $z = \text{TopK}(\text{ReLU}(W_{\text{enc}}(x - b_{\text{dec}}) + b_{\text{enc}}), k)$ with unit-norm decoder atoms, $L_0$/MSE/$R^2$/dead-feature telemetry, and input-based feature explanations. | [sae_engine.py](src/super_cortex/sae_engine.py) |
+| **3. Spectral Graph Signal Processing** | [Spectral Neuro-Symbolic GSP (`arXiv:2508.14923v1`)](https://arxiv.org/abs/2508.14923v1) | Symmetric normalized Laplacian $L_{\text{sym}} = I - D^{-1/2} A D^{-1/2} = U\Lambda U^\top$, Parseval-preserving Graph Fourier Transform, Band-Selective Spectral Attention (Low/Mid/High), Fiedler communities, and Spectral Rule Grounding. | [spectral_reasoning.py](src/super_cortex/spectral_reasoning.py) |
+| **4. Trajectory Governance** | [Policies on Paths (`arXiv:2603.16586v1`)](https://arxiv.org/abs/2603.16586v1) | Path-dependent runtime policy evaluator $\pi(\text{agent}, P_{0:t}, a_{t+1}, S_{\text{org}}) \to (p_{\text{violation}}, \{\text{ALLOW, ESCALATE, BLOCK}\})$ with deterministic `path_policy_hash` anchoring. | [path_governance.py](src/super_cortex/path_governance.py) |
+| **5. Causal Circuit Extraction** | [Mechanistic Interp (`arXiv:2611.08438v1`)](https://arxiv.org/abs/2611.08438v1) | Zero-ablation knock-out inside the Spectral GSP backbone measuring Causal Indirect Effect $\text{CIE} = \|H_{\text{spec}} - H_{\text{spec}}^{\text{ablated}}\|_2 / \|H_{\text{spec}}\|_2$; only causally verified circuits are promoted into `activates_mechanistic_feature` triples. | [mechanistic_extractor.py](src/super_cortex/mechanistic_extractor.py) |
+| **6. Action Operator Manifold** | Spectral-Causal CBF + Combinatorial Hodge | Models actions as Laplacian perturbation operators $\delta\lambda_k(a) = u_k^\top (\Delta L_a) u_k$, decomposes directed action flows via exact **Hodge decomposition** ($f = f_{\text{grad}} + f_{\text{cyclic}}$), and colors nodes by **Control Barrier Function (CBF)** safety margin $h = 1 - p_{\text{violation}}$ in Fiedler 3D coordinates $(u_2, u_3, u_4)$. | [action_manifold.py](src/super_cortex/action_manifold.py) |
+
+---
+
+## Spectral-Causal Action Operator Manifold (Hodge + CBF)
+
+Instead of representing an agent's action space as a flat discrete enum of tool strings, Super-Cortex models actions geometrically on the knowledge graph:
 
 ```mermaid
 flowchart TD
-    subgraph ExternalSources["External Ingestion & Continuous Connectors"]
-        A1["Web Clipper Bookmarklet (1-Click)"]
-        A2["Directory Watcher ('super-cortex watch')"]
-        A3["Direct CLI Ingest ('super-cortex ingest')"]
-        A4["MCP Stdio Transports (Claude Code, Cursor, AGY)"]
+    FLOW["Directed Action Flow 1-Cochain f ∈ ℝ^|E|<br/>(invokes_tool · touches_file · operates_on_repo)"]
+
+    subgraph Hodge["Combinatorial Hodge Decomposition (L0 = B1 B1ᵀ)"]
+        POT["Least-Squares Potential<br/>φ = L0⁺ B1 f"]
+        GRAD["Gradient Flow f_grad = B1ᵀ φ<br/>(Net Goal Progress — Emerald)"]
+        CURL["Cyclic / Curl Flow f_cyclic = f − f_grad<br/>(Retry Thrashing Loops — Crimson)"]
+        ORTHO["Exact L2 Orthogonality<br/>⟨f_grad, f_cyclic⟩ = 0"]
+        POT --> GRAD
+        POT --> CURL
+        GRAD --- ORTHO --- CURL
     end
 
-    subgraph ZeroInferenceEngine["Deterministic Extraction & Classification Engine (<10ms)"]
-        B1["Epistemic Classifier (Rule, Fact, Decision, Inference, Belief, Goal)"]
-        B2["SOP Triples Extractor ((Subject, Predicate, Object))"]
-        B3["PARA Lexical Categorizer (Projects, Areas, Resources, Archives)"]
-        B4["Bitemporal Validator (valid_from, valid_until, is_currently_valid)"]
+    subgraph Spectral["Laplacian Operator & Fiedler Geometry"]
+        LSYM["Normalized Laplacian L_sym = UΛUᵀ"]
+        FIED["Fiedler 3D Spectral Coordinates<br/>(u2, u3, u4) ∈ ℝ³"]
+        PERT["Rayleigh–Schrödinger Perturbation<br/>(δλ_low, δλ_mid, δλ_high)"]
+        LSYM --> FIED
+        LSYM --> PERT
     end
 
-    subgraph StorageLedger["Hybrid Dual-Engine Storage"]
-        C1["SuperCortex engine (SUPERMEMORY_URL)<br>Hybrid FTS5 + vector search, grounded learned memories, per-namespace retention"]
-        C2["Cryptographic Provenance Store (~/.super-cortex/provenance.db)<br>Append-Only SHA-256 Hash Chain & Merkle Roots"]
+    subgraph CBF["Control Barrier Function Cone A_safe(P_0:t)"]
+        MARGIN["Safety Margin h(x_t, P_0:t) = 1 − p_violation"]
+        INT["Interior (h ≥ 0.7) → ALLOW (Cyan)"]
+        BND["Boundary (0.3 ≤ h < 0.7) → ESCALATE (Amber)"]
+        EXT["Exterior (h < 0.3) → BLOCK (Crimson)"]
+        MARGIN --> INT
+        MARGIN --> BND
+        MARGIN --> EXT
     end
 
-    subgraph StudioViewer["Super-Cortex Studio (http://127.0.0.1:4174)"]
-        D1["3D Neural Graph Manifold (Three.js WebGL)"]
-        D2["Session Timeline & Turn Replay"]
-        D3["Spectral Math Studio (Laplacian Spectrum λ0..λ4)"]
-        D4["Dialogue Graph & Reasoning Trajectory"]
-        D5["Memory Fabric Catalog & Bitemporal Filters"]
-        D6["Connectors & Ingestion Hub"]
-        D7["Deterministic Extraction Studio"]
-        D8["Agent Scopes & MCP Configuration"]
-        D9["AIS Cryptographic Audit Ledger"]
-    end
-
-    ExternalSources --> ZeroInferenceEngine
-    ZeroInferenceEngine --> StorageLedger
-    StorageLedger --> StudioViewer
+    FLOW --> POT
+    FLOW --> LSYM
+    FLOW --> MARGIN
+    FIED --> VIEW["3D Action Manifold Lens<br/>GET /api/v3/action-manifold"]
+    CURL --> VIEW
+    INT --> VIEW
+    BND --> VIEW
+    EXT --> VIEW
 ```
+
+---
+
+## 6 Switchable Analytical Graph Lenses (Zero-Text Icon Console)
+
+Viewing all strata simultaneously creates visual hairballs. Super-Cortex Studio (`http://127.0.0.1:4174`) provides an **icon-only, zero-CDN 3D Graph Console** with vendored `Material Symbols Outlined` and 6 switchable analytical lenses via `GET /api/v3/graph/lens?lens=<id>`:
+
+```mermaid
+flowchart LR
+    DB[("Bitemporal SOP Ledger<br/>+ 256-bit StateSMT")] --> API["GET /api/v3/graph/lens"]
+    API --> L1["hub · zep_sop<br/>Bitemporal SOP Entities"]
+    API --> L2["waves · spectral_gsp<br/>Fiedler Communities & Band Energy"]
+    API --> L3["neurology · sae_mechanistic<br/>TopK SAE Features & CIE Circuits"]
+    API --> L4["policy · path_governance<br/>Trajectory ALLOW/ESCALATE/BLOCK"]
+    API --> L5["alt_route · action_manifold<br/>Fiedler 3D + Hodge Loops + CBF"]
+    API --> L6["layers · union<br/>Full Multi-Strata Overlay"]
+    L1 & L2 & L3 & L4 & L5 & L6 --> WEBGL["Three.js WebGL Manifold<br/>(Vendored Local Assets · 0 CDN Requests)"]
+```
+
+### v3 REST Endpoints
+- `POST /api/v3/zep/search` — Bitemporal hybrid Cosine + BM25 + BFS + RRF search
+- `GET /api/v3/spectral/reason?namespace=agent:agy` — Full Spectral GSP + TopK SAE + Mechanistic Causal Ablation report
+- `POST /api/v3/governance/evaluate-path` — Deterministic Policies-on-Paths runtime verdict & `path_policy_hash`
+- `GET /api/v3/graph/lens?lens=<id>&namespace=agent:agy` — Focused projection for any of the 6 analytical lenses
+- `GET /api/v3/action-manifold?namespace=agent:agy` — Action Operator Manifold with Hodge decomposition, cyclic loop flags, and CBF margins
 
 ---
 
@@ -53,25 +138,29 @@ flowchart TD
 
 ```
 super-cortex/
-├── src/super_cortex/      # Core memory engine, REST & MCP APIs, and integrations
-│   ├── engine/            # SuperCortex backend (chunking, embedder, dreaming, storage)
-│   ├── retrieval_eval/    # Retrieval benchmarking, metrics, and dataset runners
-│   ├── api.py             # FastAPI HTTP service & WebSocket streaming endpoints
-│   ├── server.py          # Model Context Protocol (MCP) tool registrations & handlers
-│   ├── agent0_bridge.py   # Agent0 / ERC-8004 public passport bridge
-│   └── ...                # Connectors, classifiers, causal chains, analytics
-├── viewer/                # Studio 3D neural graph manifold & timeline interface
-│   ├── index.html         # Three.js 3D WebGL neural manifold, HUD, and 4 canonical views
-│   └── clipper.html       # Web clipper bookmarklet popup interface
-├── extension/             # Chromium Manifest V3 browser extension source
-│   ├── manifest.json      # Extension manifest and permissions
-│   ├── popup.html / .js   # Extension popup interface
-│   └── background.js      # Background worker & service endpoints
-├── deploy/                # Cloud deployment configurations (Render, Docker)
-├── docs/                  # Architecture & engineering specifications
-├── notebooks/             # Spectral analysis & trajectory analytics notebooks
-├── scripts/               # Utility and database seed scripts
-└── tests/                 # Full pytest validation suite (191 tests)
+├── src/super_cortex/          # Core memory engine, v3 neuro-symbolic stack, REST & MCP APIs
+│   ├── engine/                # SuperCortex backend (chunking, embedder, dreaming, storage)
+│   ├── retrieval_eval/        # Retrieval benchmarking, metrics, and dataset runners
+│   ├── zep_memory.py          # Paper 1: Zep / Graphiti bitemporal 3-subgraph memory & hybrid search
+│   ├── sae_engine.py          # Paper 2: Overcomplete TopK Sparse Autoencoder & feature explanations
+│   ├── spectral_reasoning.py  # Paper 3: Spectral GSP Laplacian, Chebyshev filters, & rule grounding
+│   ├── path_governance.py     # Paper 4: Policies-on-Paths trajectory evaluator & policy hash
+│   ├── mechanistic_extractor.py # Paper 5: Zero-ablation CIE causal circuit extractor
+│   ├── action_manifold.py     # Spectral-Causal Action Operator Manifold (Hodge + CBF + Fiedler)
+│   ├── graph_lenses.py        # 6 switchable analytical graph lens projection engine
+│   ├── api.py                 # Starlette HTTP service & WebSocket delta streaming endpoints
+│   ├── server.py              # Model Context Protocol (MCP) tool registrations & handlers
+│   └── agent0_bridge.py       # Agent0 / ERC-8004 public passport bridge
+├── viewer/                    # Zero-CDN offline Studio 3D neural manifold & landing page
+│   ├── index.html             # Three.js WebGL manifold, icon-only 3D console, & landing page
+│   ├── clipper.html           # Web clipper bookmarklet popup interface
+│   └── vendor/                # Air-gapped local assets (Three.js, Tailwind, Material Symbols woff2)
+├── extension/                 # Chromium Manifest V3 browser extension source
+├── deploy/                    # Cloud deployment configurations (Render, Docker)
+├── docs/                      # Architecture & engineering specifications
+├── notebooks/                 # Spectral analysis & trajectory analytics notebooks
+├── scripts/                   # Utility, AGY trace ingestion, and database seed scripts
+└── tests/                     # Full pytest validation suite (237 tests)
 ```
 
 ---

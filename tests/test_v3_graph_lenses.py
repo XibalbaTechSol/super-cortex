@@ -40,13 +40,13 @@ def test_all_five_graph_lenses_and_offline_icon_font(tmp_path: Path) -> None:
 
     app = create_app(config=SuperCortexConfig(db_path=db_path))
     with TestClient(app) as client:
-        for lens in ("zep_sop", "spectral_gsp", "sae_mechanistic", "path_governance", "union"):
+        for lens in ("zep_sop", "spectral_gsp", "sae_mechanistic", "path_governance", "action_manifold", "union"):
             r = client.get(f"/api/v3/graph/lens?lens={lens}&namespace=agent:agy")
             assert r.status_code == 200, f"lens {lens} failed: {r.text}"
             body = r.json()
             assert body["lens"] == lens
             assert body["node_count"] >= 1
-            assert len(body["available_lenses"]) == 5
+            assert len(body["available_lenses"]) == 6
 
         # Vendored Material Symbols woff2 served locally with HTTP 200 (fixes icon text rendering offline!)
         r_font = client.get("/vendor/material-symbols-outlined.woff2")
