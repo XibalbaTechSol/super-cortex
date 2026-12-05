@@ -763,6 +763,54 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
             return json.dumps({"namespace": namespace, "holds": holds, "count": len(holds)}, indent=2)
         return json.dumps({"error": f"unsupported action: {action!r}; expected place|release|list"}, indent=2)
 
+    # ------------------------------------------------------------------
+    # Super-Cortex v3: Zep (2501.13956v1), SAE (2503.05613v3),
+    # Spectral GSP (2508.14923v1), and Policies-on-Paths (2603.16586v1)
+    # ------------------------------------------------------------------
+
+    @server.tool()
+    def cortex_spectral_reason(namespace: str = "agent:agy", train_epochs: int = 20) -> str:
+        """Run Spectral GSP reasoning (arXiv:2508.14923v1), TopK SAE feature decomposition (arXiv:2503.05613v3), and spectral communities over SOP triples."""
+        import time as _time
+        from .zep_memory import ZepTemporalMemory
+
+        now_ms = int(_time.time() * 1000) + 10_000
+        zep = ZepTemporalMemory(cfg.db_path)
+        res = zep.build_spectral_communities_and_sae(namespace, valid_time=now_ms, tx_time=now_ms, train_epochs=train_epochs)
+        return json.dumps(res, indent=2)
+
+    @server.tool()
+    def cortex_zep_hybrid_search(namespace: str, query: str, top_k: int = 10) -> str:
+        """Execute Zep/Graphiti hybrid retrieval (Cosine + BM25 + BFS Graph Traversal fused via RRF; arXiv:2501.13956v1)."""
+        import time as _time
+        from .zep_memory import ZepTemporalMemory
+
+        now_ms = int(_time.time() * 1000) + 10_000
+        zep = ZepTemporalMemory(cfg.db_path)
+        res = zep.hybrid_search(namespace, query, valid_time=now_ms, tx_time=now_ms, top_k=top_k)
+        return json.dumps(res, indent=2)
+
+    @server.tool()
+    def cortex_evaluate_path_policy(
+        agent_id: str,
+        partial_path: list[dict[str, Any]],
+        proposed_action: dict[str, Any],
+        org_state: dict[str, Any] | None = None,
+    ) -> str:
+        """Evaluate path-dependent runtime governance policies (arXiv:2603.16586v1) returning violation_probability and ALLOW/ESCALATE/BLOCK verdict."""
+        from .path_governance import PathGovernanceEngine
+
+        verdict = PathGovernanceEngine().evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
+        return json.dumps({
+            "agent_id": verdict.agent_id,
+            "proposed_action": verdict.proposed_action,
+            "violation_probability": verdict.violation_probability,
+            "decision": verdict.decision,
+            "triggered_policies": verdict.triggered_policies,
+            "path_length": verdict.path_length,
+            "path_policy_hash": verdict.path_policy_hash,
+        }, indent=2)
+
     return server
 
 

@@ -4784,6 +4784,54 @@ em {{ color: #94a3b8; }}
         finally:
             v2_ws_clients.discard(websocket)
 
+    # ------------------------------------------------------------------
+    # Super-Cortex v3: Zep (2501.13956v1), SAE (2503.05613v3),
+    # Spectral GSP (2508.14923v1) & Policies-on-Paths (2603.16586v1)
+    # ------------------------------------------------------------------
+
+    async def api_v3_spectral_reason(request: Request) -> JSONResponse:
+        from .zep_memory import ZepTemporalMemory
+
+        ns = request.query_params.get("namespace") or "agent:agy"
+        now_ms = int(time.time() * 1000) + 10_000
+        zep = ZepTemporalMemory(cfg.db_path)
+        res = zep.build_spectral_communities_and_sae(ns, valid_time=now_ms, tx_time=now_ms, train_epochs=20)
+        return JSONResponse(res)
+
+    async def api_v3_zep_search(request: Request) -> JSONResponse:
+        from .zep_memory import ZepTemporalMemory
+
+        body = await request.json()
+        ns = str(body.get("namespace") or "agent:agy")
+        query = str(body.get("query") or "")
+        now_ms = int(time.time() * 1000) + 10_000
+        valid_time = int(body.get("valid_time") or now_ms)
+        tx_time = int(body.get("tx_time") or now_ms)
+        top_k = int(body.get("top_k") or 10)
+        zep = ZepTemporalMemory(cfg.db_path)
+        return JSONResponse(zep.hybrid_search(ns, query, valid_time=valid_time, tx_time=tx_time, top_k=top_k))
+
+    async def api_v3_evaluate_path(request: Request) -> JSONResponse:
+        from .path_governance import PathGovernanceEngine
+
+        body = await request.json()
+        engine = PathGovernanceEngine()
+        verdict = engine.evaluate(
+            str(body.get("agent_id") or "agent:agy"),
+            body.get("partial_path") or [],
+            body.get("proposed_action") or {},
+            org_state=body.get("org_state") or {},
+        )
+        return JSONResponse({
+            "agent_id": verdict.agent_id,
+            "proposed_action": verdict.proposed_action,
+            "violation_probability": verdict.violation_probability,
+            "decision": verdict.decision,
+            "triggered_policies": verdict.triggered_policies,
+            "path_length": verdict.path_length,
+            "path_policy_hash": verdict.path_policy_hash,
+        })
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -5008,6 +5056,10 @@ em {{ color: #94a3b8; }}
         Route("/api/v2/legal-holds", api_v2_legal_holds, methods=["GET", "POST"]),
         Route("/api/v2/strata-snapshot", api_v2_strata_snapshot, methods=["GET"]),
         WebSocketRoute("/ws/v2/deltas", ws_v2_deltas),
+        # Super-Cortex v3: Zep + SAE + Spectral GSP + Policies-on-Paths
+        Route("/api/v3/spectral/reason", api_v3_spectral_reason, methods=["GET"]),
+        Route("/api/v3/zep/search", api_v3_zep_search, methods=["POST"]),
+        Route("/api/v3/governance/evaluate-path", api_v3_evaluate_path, methods=["POST"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
