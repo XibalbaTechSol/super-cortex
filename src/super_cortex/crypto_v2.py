@@ -1,0 +1,238 @@
+"""Domain-separated cryptographic commitments and 256-bit Incremental Sparse Merkle Tree (StateSMT)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from typing import Any
+
+DOMAIN_SMT_LEAF = b"\x00"
+DOMAIN_SMT_NODE = b"\x01"
+DOMAIN_EVENT_HDR = b"\x02"
+DOMAIN_PAYLOAD = b"\x03"
+
+EMPTY_LEAF_DIGEST = b"\x00" * 32
+
+
+def canonical_json_bytes(data: Any) -> bytes:
+    """Deterministic UTF-8 canonical JSON bytes for cryptographic hashing."""
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sha256_bytes(data: bytes) -> bytes:
+    return hashlib.sha256(data).digest()
+
+
+def hash_smt_leaf(leaf_payload: dict[str, Any]) -> bytes:
+    """Compute domain-separated 0x00 StateSMT leaf digest."""
+    return sha256_bytes(DOMAIN_SMT_LEAF + canonical_json_bytes(leaf_payload))
+
+
+def hash_smt_interior(left: bytes, right: bytes) -> bytes:
+    """Compute domain-separated 0x01 StateSMT interior node digest."""
+    return sha256_bytes(DOMAIN_SMT_NODE + left + right)
+
+
+def hash_event_header(header: dict[str, Any]) -> str:
+    """Compute domain-separated 0x02 EventHeader hex digest."""
+    return hashlib.sha256(DOMAIN_EVENT_HDR + canonical_json_bytes(header)).hexdigest()
+
+
+def compute_salted_payload_commitment(salt_bytes: bytes, claim_payload: dict[str, Any]) -> str:
+    """Compute domain-separated 0x03 salted payload commitment hex digest."""
+    return hashlib.sha256(DOMAIN_PAYLOAD + salt_bytes + canonical_json_bytes(claim_payload)).hexdigest()
+
+
+def compute_fact_id(
+    namespace: str,
+    subject_id: str,
+    predicate: str,
+    object_id: str,
+    valid_from: int,
+    tx_from: int,
+) -> str:
+    """Compute canonical 256-bit fact_id hex digest."""
+    body = {
+        "namespace": namespace,
+        "subject_id": subject_id,
+        "predicate": predicate,
+        "object_id": object_id,
+        "valid_from": valid_from,
+        "tx_from": tx_from,
+    }
+    return hashlib.sha256(canonical_json_bytes(body)).hexdigest()
+
+
+def _build_empty_hashes() -> list[bytes]:
+    """Precompute EMPTY_HASHES[0..256] bottom-up from EMPTY_LEAF_DIGEST."""
+    hashes: list[bytes] = [b""] * 257
+    hashes[256] = EMPTY_LEAF_DIGEST
+    for depth in range(255, -1, -1):
+        child = hashes[depth + 1]
+        hashes[depth] = hash_smt_interior(child, child)
+    return hashes
+
+
+EMPTY_HASHES: list[bytes] = _build_empty_hashes()
+EMPTY_SMT_ROOT_HEX: str = EMPTY_HASHES[0].hex()
+
+
+def _prefix_hex(key_int: int, depth: int) -> str:
+    if depth == 0:
+        return ""
+    shifted = key_int >> (256 - depth)
+    width = (depth + 3) // 4
+    return f"{shifted:0{width}x}"
+
+
+def _bit_at(key_int: int, depth: int) -> int:
+    """Return MSB-first bit at `depth` (0 <= depth < 256)."""
+    return (key_int >> (255 - depth)) & 1
+
+
+class IncrementalStateSMT:
+    """256-bit Sparse Merkle Tree persisted in `cortex_smt_nodes`."""
+
+    @staticmethod
+    def _get_node(conn: sqlite3.Connection, namespace: str, depth: int, prefix_hex: str) -> bytes:
+        row = conn.execute(
+            "SELECT node_hash FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
+            (namespace, depth, prefix_hex),
+        ).fetchone()
+        if row is None:
+            return EMPTY_HASHES[depth]
+        return bytes.fromhex(row[0] if isinstance(row, tuple) else row["node_hash"])
+
+    @staticmethod
+    def _set_node(
+        conn: sqlite3.Connection,
+        namespace: str,
+        depth: int,
+        prefix_hex: str,
+        node_digest: bytes,
+    ) -> None:
+        if node_digest == EMPTY_HASHES[depth]:
+            conn.execute(
+                "DELETE FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
+                (namespace, depth, prefix_hex),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO cortex_smt_nodes (namespace, depth, prefix_hex, node_hash)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(namespace, depth, prefix_hex)
+                   DO UPDATE SET node_hash = excluded.node_hash""",
+                (namespace, depth, prefix_hex, node_digest.hex()),
+            )
+
+    @classmethod
+    def get_root(cls, conn: sqlite3.Connection, namespace: str) -> str:
+        return cls._get_node(conn, namespace, 0, "").hex()
+
+    @classmethod
+    def update_leaf(
+        cls,
+        conn: sqlite3.Connection,
+        namespace: str,
+        fact_id: str,
+        leaf_data: dict[str, Any] | None,
+    ) -> str:
+        """Update leaf at `fact_id` and recompute only the 256 ancestors along its path."""
+        key_bytes = bytes.fromhex(fact_id)
+        if len(key_bytes) != 32:
+            raise ValueError(f"fact_id must be 64 hex chars (32 bytes), got {len(fact_id)}")
+        key_int = int.from_bytes(key_bytes, "big")
+
+        curr_digest = hash_smt_leaf(leaf_data) if leaf_data is not None else EMPTY_LEAF_DIGEST
+        cls._set_node(conn, namespace, 256, _prefix_hex(key_int, 256), curr_digest)
+
+        for depth in range(255, -1, -1):
+            bit = _bit_at(key_int, depth)
+            parent_shifted = key_int >> (256 - depth) if depth > 0 else 0
+            sibling_shifted = (parent_shifted << 1) | (1 - bit)
+            sib_width = (depth + 1 + 3) // 4
+            sib_prefix = f"{sibling_shifted:0{sib_width}x}"
+            sibling_digest = cls._get_node(conn, namespace, depth + 1, sib_prefix)
+
+            if bit == 0:
+                curr_digest = hash_smt_interior(curr_digest, sibling_digest)
+            else:
+                curr_digest = hash_smt_interior(sibling_digest, curr_digest)
+
+            cls._set_node(conn, namespace, depth, _prefix_hex(key_int, depth), curr_digest)
+
+        return curr_digest.hex()
+
+    @classmethod
+    def get_inclusion_proof(
+        cls,
+        conn: sqlite3.Connection,
+        namespace: str,
+        fact_id: str,
+    ) -> dict[str, Any]:
+        """Generate a compact 256-bit Sparse Merkle Tree inclusion/non-inclusion proof."""
+        key_bytes = bytes.fromhex(fact_id)
+        if len(key_bytes) != 32:
+            raise ValueError(f"fact_id must be 64 hex chars (32 bytes), got {len(fact_id)}")
+        key_int = int.from_bytes(key_bytes, "big")
+
+        # Bulk fetch all non-empty nodes for namespace in one query for O(1) lookup
+        rows = conn.execute(
+            "SELECT depth, prefix_hex, node_hash FROM cortex_smt_nodes WHERE namespace = ?",
+            (namespace,),
+        ).fetchall()
+        node_map: dict[tuple[int, str], bytes] = {}
+        for r in rows:
+            d = r[0] if isinstance(r, tuple) else r["depth"]
+            p = r[1] if isinstance(r, tuple) else r["prefix_hex"]
+            h = r[2] if isinstance(r, tuple) else r["node_hash"]
+            node_map[(int(d), str(p))] = bytes.fromhex(str(h))
+
+        non_empty_siblings: dict[str, str] = {}
+        for depth in range(255, -1, -1):
+            bit = _bit_at(key_int, depth)
+            parent_shifted = key_int >> (256 - depth) if depth > 0 else 0
+            sibling_shifted = (parent_shifted << 1) | (1 - bit)
+            sib_width = (depth + 1 + 3) // 4
+            sib_prefix = f"{sibling_shifted:0{sib_width}x}"
+            sib_digest = node_map.get((depth + 1, sib_prefix))
+            if sib_digest is not None and sib_digest != EMPTY_HASHES[depth + 1]:
+                non_empty_siblings[str(depth)] = sib_digest.hex()
+
+        root_hex = node_map.get((0, ""), EMPTY_HASHES[0]).hex()
+        leaf_digest = node_map.get((256, _prefix_hex(key_int, 256)), EMPTY_LEAF_DIGEST).hex()
+        return {
+            "namespace": namespace,
+            "fact_id": fact_id,
+            "leaf_hash": leaf_digest,
+            "merkle_state_root": root_hex,
+            "non_empty_siblings": non_empty_siblings,
+        }
+
+    @classmethod
+    def verify_inclusion_proof(
+        cls,
+        fact_id: str,
+        leaf_data: dict[str, Any] | None,
+        proof: dict[str, Any],
+        expected_root: str,
+    ) -> bool:
+        """Verify a StateSMT inclusion proof offline against `expected_root`."""
+        key_bytes = bytes.fromhex(fact_id)
+        if len(key_bytes) != 32:
+            return False
+        key_int = int.from_bytes(key_bytes, "big")
+
+        curr_digest = hash_smt_leaf(leaf_data) if leaf_data is not None else EMPTY_LEAF_DIGEST
+        siblings = proof.get("non_empty_siblings") or {}
+
+        for depth in range(255, -1, -1):
+            bit = _bit_at(key_int, depth)
+            sib_hex = siblings.get(str(depth)) or siblings.get(depth)
+            sib_digest = bytes.fromhex(sib_hex) if sib_hex else EMPTY_HASHES[depth + 1]
+            if bit == 0:
+                curr_digest = hash_smt_interior(curr_digest, sib_digest)
+            else:
+                curr_digest = hash_smt_interior(sib_digest, curr_digest)
+
+        return curr_digest.hex() == expected_root
