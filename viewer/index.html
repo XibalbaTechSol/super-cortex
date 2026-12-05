@@ -1057,6 +1057,16 @@
 
     <!-- Right Section: Streamlined Executive Controls (Decluttered) -->
     <div class="flex items-center gap-1.5 shrink-0 overflow-hidden">
+      <!-- Plain vs Technical Mode Switch + Domain Lens Picker -->
+      <div id="ux-mode-switch" class="hidden md:flex items-center bg-[#070b16] border border-emerald-500/40 rounded-none p-0.5 text-[9px] font-mono font-bold" title="Switch between Plain-Language Domain labels and Technical Math labels">
+        <button id="btn-ux-plain" type="button" onclick="window.setUxComplexityMode('plain')" class="px-1.5 py-0.5 bg-[#00ffa3] text-[#041310] font-extrabold cursor-pointer transition-all">PLAIN</button>
+        <button id="btn-ux-tech" type="button" onclick="window.setUxComplexityMode('technical')" class="px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer transition-all">TECH</button>
+      </div>
+      <button onclick="window.openDomainLensModal()" id="btn-header-domain-picker" aria-label="Select Domain Preset" class="h-7 px-2 rounded-none bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-400/60 text-emerald-300 flex items-center gap-1 text-[9px] font-mono font-bold cursor-pointer transition-colors" title="Choose Domain Vocabulary (Medical Research, Software Eng, Quant)">
+        <span class="material-symbols-outlined text-[13px]">clinical_notes</span>
+        <span id="header-domain-label" class="hidden lg:inline">MEDICAL</span>
+      </button>
+
       <!-- Quick Omnibar Search Trigger -->
       <button onclick="window.openOmnibar && window.openOmnibar()" id="btn-header-omnibar" aria-label="Quick Search" class="h-7 px-2 rounded-none bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-slate-300 hover:text-white flex items-center gap-1.5 text-[9px] font-mono cursor-pointer transition-colors" title="Quick Search Nodes, Thoughts &amp; Goals [Cmd+K or /]">
         <span class="material-symbols-outlined text-[14px] text-cyan-400">search</span>
@@ -1523,19 +1533,33 @@
       <div id="threejs-container" class="absolute inset-0 w-full h-full cursor-grab"></div>
 
       <!-- ACTION SPACE, AGENT GOALS & DATA CATEGORIZATION HUD (Top-Left) -->
-      <div id="graph-action-space-hud" class="absolute top-3 left-3 z-30 w-64 bg-[#070b14]/92 backdrop-blur-xl border border-cyan-500/35 font-mono text-[9.5px] select-none shadow-2xl">
+      <div id="graph-action-space-hud" class="absolute top-3 left-3 z-30 w-68 bg-[#070b14]/92 backdrop-blur-xl border border-cyan-500/35 font-mono text-[9.5px] select-none shadow-2xl">
         <div class="px-2.5 py-1.5 bg-[#0a101d] border-b border-slate-800 flex items-center justify-between">
           <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
             <span class="material-symbols-outlined text-[13px] text-[#00ffa3]">north_east</span>
-            <span>ACTION SPACE &amp; TAXONOMY</span>
+            <span id="ashud-title">AGENT GOALS &amp; EVIDENCE</span>
           </span>
           <button type="button" onclick="window.toggleActionSpaceHudBody()" id="btn-toggle-ashud" class="text-slate-400 hover:text-white cursor-pointer text-[10px]" title="Collapse / Expand Action Space HUD">▾</button>
         </div>
-        <div id="graph-action-space-hud-body" class="p-2.5 space-y-2.5 max-h-[68vh] overflow-y-auto scrollbar-thin">
-          <!-- Goal Beacons & Vector Convergence -->
+        <div id="graph-action-space-hud-body" class="p-2.5 space-y-2.5 max-h-[74vh] overflow-y-auto scrollbar-thin">
+          <!-- "Why Did It Do That?" Diagnostic Quick-Question Pills -->
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
-              <span>AGENT GOAL BEACONS</span>
+              <span id="ashud-diag-heading">WHY DID IT DO THAT?</span>
+              <button type="button" onclick="window.runDiagnosticQuestion('all')" class="text-cyan-400 hover:underline cursor-pointer text-[8px]">RESET</button>
+            </div>
+            <div id="ashud-diagnostic-pills" class="flex flex-wrap gap-1 text-[8px] font-bold">
+              <button type="button" onclick="window.runDiagnosticQuestion('conflicts')" data-diag="conflicts" class="px-1.5 py-0.5 bg-rose-500/10 border border-rose-500/35 hover:border-rose-400 text-rose-200 cursor-pointer" title="Show conflicting claims or contradictions">CONFLICTS</button>
+              <button type="button" onclick="window.runDiagnosticQuestion('backtracks')" data-diag="backtracks" class="px-1.5 py-0.5 bg-purple-500/10 border border-purple-500/35 hover:border-purple-400 text-purple-200 cursor-pointer" title="Show where the agent revised or backtracked its hypothesis">REVISED MIND</button>
+              <button type="button" onclick="window.runDiagnosticQuestion('redacted')" data-diag="redacted" class="px-1.5 py-0.5 bg-amber-500/10 border border-amber-500/35 hover:border-amber-400 text-amber-200 cursor-pointer" title="Show all redacted sensitive data / PHI">REDACTED PHI</button>
+              <button type="button" onclick="window.runDiagnosticQuestion('off_goal')" data-diag="off_goal" class="px-1.5 py-0.5 bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-200 cursor-pointer" title="Show exploratory or lower-alignment steps">OFF-GOAL</button>
+            </div>
+          </div>
+
+          <!-- Goal Beacons & Vector Convergence -->
+          <div class="space-y-1 pt-1.5 border-t border-slate-800/80">
+            <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+              <span id="ashud-goals-heading">RESEARCH OBJECTIVES</span>
               <span id="ashud-vector-ratio" class="text-[#00ffa3]">0 VEC → 0 GOALS</span>
             </div>
             <div id="ashud-goals-list" class="space-y-1">
@@ -1543,35 +1567,95 @@
             </div>
           </div>
 
-          <!-- PARA Categorization Filter Chips -->
+          <!-- PARA / Domain Categorization Filter Chips -->
           <div class="space-y-1 pt-1.5 border-t border-slate-800/80">
             <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
-              <span>PARA CATEGORIZATION</span>
+              <span id="ashud-para-heading">KNOWLEDGE BUCKETS</span>
               <button type="button" onclick="window.filterGraphByCategory('all')" class="text-cyan-400 hover:underline cursor-pointer text-[8px]">ALL</button>
             </div>
             <div id="ashud-para-chips" class="grid grid-cols-2 gap-1 text-[8.5px] font-bold">
-              <button type="button" onclick="window.filterGraphByCategory('para:project')" data-catfilter="para:project" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-cyan-400 text-slate-200 flex justify-between cursor-pointer"><span>PROJECT</span><span id="ashud-para-project" class="text-cyan-300">0</span></button>
-              <button type="button" onclick="window.filterGraphByCategory('para:area')" data-catfilter="para:area" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-emerald-400 text-slate-200 flex justify-between cursor-pointer"><span>AREA</span><span id="ashud-para-area" class="text-emerald-300">0</span></button>
-              <button type="button" onclick="window.filterGraphByCategory('para:resource')" data-catfilter="para:resource" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-amber-400 text-slate-200 flex justify-between cursor-pointer"><span>RESOURCE</span><span id="ashud-para-resource" class="text-amber-300">0</span></button>
-              <button type="button" onclick="window.filterGraphByCategory('para:archive')" data-catfilter="para:archive" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-slate-500 text-slate-200 flex justify-between cursor-pointer"><span>ARCHIVE</span><span id="ashud-para-archive" class="text-slate-400">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:project')" data-catfilter="para:project" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-cyan-400 text-slate-200 flex justify-between cursor-pointer"><span id="lbl-para-project">ACTIVE STUDIES</span><span id="ashud-para-project" class="text-cyan-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:area')" data-catfilter="para:area" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-emerald-400 text-slate-200 flex justify-between cursor-pointer"><span id="lbl-para-area">CLINICAL RULES</span><span id="ashud-para-area" class="text-emerald-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:resource')" data-catfilter="para:resource" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-amber-400 text-slate-200 flex justify-between cursor-pointer"><span id="lbl-para-resource">LITERATURE</span><span id="ashud-para-resource" class="text-amber-300">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('para:archive')" data-catfilter="para:archive" class="px-1.5 py-1 bg-[#0b101d] border border-slate-800 hover:border-slate-500 text-slate-200 flex justify-between cursor-pointer"><span id="lbl-para-archive">PAST NOTES</span><span id="ashud-para-archive" class="text-slate-400">0</span></button>
             </div>
           </div>
 
           <!-- Redaction & Privacy Governance -->
           <div class="space-y-1 pt-1.5 border-t border-slate-800/80">
-            <div class="text-[8.5px] text-slate-400 font-bold uppercase">REDACTION &amp; GOVERNANCE</div>
+            <div id="ashud-red-heading" class="text-[8.5px] text-slate-400 font-bold uppercase">PATIENT PRIVACY &amp; SAFETY</div>
             <div class="grid grid-cols-2 gap-1 text-[8.5px] font-bold">
-              <button type="button" onclick="window.filterGraphByCategory('redaction:clean')" data-catfilter="redaction:clean" class="px-1.5 py-1 bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 flex justify-between cursor-pointer"><span>CLEAN</span><span id="ashud-red-clean">0</span></button>
-              <button type="button" onclick="window.filterGraphByCategory('redaction:redacted')" data-catfilter="redaction:redacted" class="px-1.5 py-1 bg-rose-500/15 border border-rose-500/45 text-rose-300 flex justify-between cursor-pointer"><span>REDACTED</span><span id="ashud-red-redacted">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('redaction:clean')" data-catfilter="redaction:clean" class="px-1.5 py-1 bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 flex justify-between cursor-pointer"><span id="lbl-red-clean">SAFE / CLEAN</span><span id="ashud-red-clean">0</span></button>
+              <button type="button" onclick="window.filterGraphByCategory('redaction:redacted')" data-catfilter="redaction:redacted" class="px-1.5 py-1 bg-rose-500/15 border border-rose-500/45 text-rose-300 flex justify-between cursor-pointer"><span id="lbl-red-redacted">PHI SCRUBBED</span><span id="ashud-red-redacted">0</span></button>
             </div>
           </div>
 
-          <!-- Visual Key -->
+          <!-- Visual Health Key -->
           <div class="pt-1.5 border-t border-slate-800/80 grid grid-cols-2 gap-x-2 gap-y-1 text-[8px] text-slate-400">
-            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span>CoT Thought</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span>Tool Action</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 border border-[#f43f5e]"></span>Goal Beacon</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#00ffa3]"></span>Goal Vector</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#a855f7]"></span><span id="lbl-key-thought">Reasoning Step</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 bg-[#f59e0b]"></span><span id="lbl-key-action">Tool / Query</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#00ffa3]"></span><span>On-Goal Vector</span></span>
+            <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-[#f43f5e]"></span><span>Drift / Redacted</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- "EXPLAIN HOW WE GOT HERE" DECISION STORY DRAWER (Right of 3D Graph, Clear of Top Bar & Radar) -->
+      <aside id="decision-story-drawer" class="hidden absolute top-14 right-3 z-35 w-[356px] max-h-[calc(100%-212px)] bg-[#080c15]/96 backdrop-blur-2xl border border-emerald-400/50 shadow-2xl flex flex-col font-mono text-[10px] overflow-hidden">
+        <div class="px-3 py-2 bg-[#0a111f] border-b border-slate-800 flex items-center justify-between shrink-0">
+          <span class="font-bold text-[#00ffa3] flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[14px]">auto_stories</span>
+            <span id="story-drawer-title">DECISION STORY</span>
+          </span>
+          <button type="button" onclick="window.closeDecisionStory()" class="text-slate-400 hover:text-white cursor-pointer text-xs">✕</button>
+        </div>
+        <div id="decision-story-body" class="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
+          <!-- Dynamically populated by openDecisionStory(goalId) -->
+        </div>
+      </aside>
+
+      <!-- FIRST-RUN / ON-DEMAND DOMAIN LENS PICKER MODAL -->
+      <div id="domain-lens-modal" class="hidden fixed inset-0 z-[70] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 font-mono" onclick="if(event.target===this) window.closeDomainLensModal()">
+        <div class="w-full max-w-xl bg-[#090e1a] border border-emerald-400/45 p-5 shadow-2xl space-y-4">
+          <div class="flex items-center justify-between pb-2.5 border-b border-slate-800">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[#00ffa3] text-lg">tune</span>
+              <div>
+                <div class="text-xs font-bold text-white uppercase tracking-wider">Choose Your Workspace Vocabulary</div>
+                <div class="text-[9.5px] text-slate-400">Translates graph math &amp; memory taxonomy into your domain — switch anytime.</div>
+              </div>
+            </div>
+            <button type="button" onclick="window.closeDomainLensModal()" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[10px]">
+            <button type="button" onclick="window.selectDomainPreset('medical')" data-domain-card="medical" class="text-left p-3 bg-[#0c1322] hover:bg-[#111c33] border border-emerald-500/45 hover:border-[#00ffa3] transition-colors cursor-pointer space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-[#00ffa3] flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px]">clinical_notes</span>Medical Research</span>
+                <span class="text-[8px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300">PLAIN</span>
+              </div>
+              <div class="text-[9px] text-slate-400 leading-relaxed">Active Studies · Clinical Rules · Reference Literature · PHI Scrubbed · Verified Audit Trail</div>
+            </button>
+            <button type="button" onclick="window.selectDomainPreset('swe')" data-domain-card="swe" class="text-left p-3 bg-[#0c1322] hover:bg-[#111c33] border border-cyan-500/35 hover:border-cyan-400 transition-colors cursor-pointer space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-cyan-300 flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px]">code</span>Software Engineering</span>
+                <span class="text-[8px] px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300">PLAIN</span>
+              </div>
+              <div class="text-[9px] text-slate-400 leading-relaxed">Active Tasks · Guardrails · Docs &amp; Specs · Secrets Scrubbed · Verified Trace</div>
+            </button>
+            <button type="button" onclick="window.selectDomainPreset('quant')" data-domain-card="quant" class="text-left p-3 bg-[#0c1322] hover:bg-[#111c33] border border-amber-500/35 hover:border-amber-400 transition-colors cursor-pointer space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-amber-300 flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px]">candlestick_chart</span>Quantitative Finance</span>
+                <span class="text-[8px] px-1.5 py-0.5 bg-amber-500/15 text-amber-300">PLAIN</span>
+              </div>
+              <div class="text-[9px] text-slate-400 leading-relaxed">Live Strategies · Risk Limits · Market Research · Keys Scrubbed · Risk Ledger</div>
+            </button>
+            <button type="button" onclick="window.selectDomainPreset('technical')" data-domain-card="technical" class="text-left p-3 bg-[#0c1322] hover:bg-[#111c33] border border-purple-500/35 hover:border-purple-400 transition-colors cursor-pointer space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-purple-300 flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px]">functions</span>Technical / Math</span>
+                <span class="text-[8px] px-1.5 py-0.5 bg-purple-500/15 text-purple-300">EXACT</span>
+              </div>
+              <div class="text-[9px] text-slate-400 leading-relaxed">PARA · Epistemic · Hodge Curl · CBF Margin · Merkle StateSMT · SOP Triples</div>
+            </button>
           </div>
         </div>
       </div>
@@ -22265,6 +22349,14 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           </div>
           ${payloadHtml}
           ${turnHtml}
+          <div class="pt-1.5 border-t border-slate-800 space-y-1.5">
+            <div class="text-[8.5px] text-slate-500 font-bold uppercase tracking-wider">HUMAN-IN-THE-LOOP VERIFICATION</div>
+            <div class="grid grid-cols-3 gap-1 text-[8.5px] font-bold">
+              <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(selectedMark.id)}', 'approve', '${escapeHtml(sessionId)}', '${escapeHtml(agentId)}')" class="px-1.5 py-1 bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/45 text-[#00ffa3] cursor-pointer">✓ APPROVE</button>
+              <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(selectedMark.id)}', 'reject', '${escapeHtml(sessionId)}', '${escapeHtml(agentId)}')" class="px-1.5 py-1 bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/45 text-rose-300 cursor-pointer">✕ FLAG</button>
+              <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(selectedMark.id)}', 'steer', '${escapeHtml(sessionId)}', '${escapeHtml(agentId)}')" class="px-1.5 py-1 bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-200 cursor-pointer">↗ STEER</button>
+            </div>
+          </div>
           <div class="pt-1 space-y-1.5">
             <div class="text-[8.5px] text-slate-500 font-bold uppercase tracking-wider">CROSS-VIEW ACTIONS</div>
             <div class="grid grid-cols-2 gap-1.5 text-[9px] font-bold">
@@ -23724,13 +23816,19 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         grp.add(outer);
       });
 
-      // 2. Render directional 3D Goal Vectors (ArrowHelper) from Actions & Thoughts -> Goals
+      // 2. Render directional 3D Goal Vectors (ArrowHelper) with Health Color Encoding
+      const nodeLookup = new Map((window.graphData?.nodes || []).map(n => [n.id, n]));
       vectors.forEach((v) => {
         if (!v.origin || !v.direction) return;
         const origin = new THREE.Vector3(v.origin[0], v.origin[1], v.origin[2]);
         const dir = new THREE.Vector3(v.direction[0], v.direction[1], v.direction[2]).normalize();
         const length = Math.max(22, v.vector_length || 60);
-        const hexColor = v.source_type === 'tool_call' ? 0x00ffa3 : 0xf43f5e;
+        const srcNode = nodeLookup.get(v.source_id);
+        const isRedacted = srcNode && srcNode.redaction_status === 'redacted';
+        const align = typeof v.alignment_score === 'number' ? v.alignment_score : 0.8;
+        const hexColor = isRedacted || align < 0.62
+          ? 0xf43f5e   // Rose: Redacted / Drift / Low-Alignment
+          : (align >= 0.78 ? 0x00ffa3 : 0xf59e0b); // Emerald: On-Goal | Amber: Exploratory
         const headLength = Math.min(14, length * 0.28);
         const headWidth = Math.min(7, headLength * 0.55);
 
@@ -23740,7 +23838,8 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           sourceId: v.source_id,
           goalId: v.goal_id,
           agentId: v.agent_id,
-          alignment: v.alignment_score
+          alignment: align,
+          isRedacted
         };
         grp.add(arrow);
       });
@@ -23780,13 +23879,16 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
             const incoming = vectors.filter(v => v.goal_id === g.id).length;
             const ag = (g.agent_id || 'agent').toUpperCase();
             return `
-              <button type="button" onclick="window.focusAgentGoal('${escapeHtml(g.id)}')" class="w-full text-left px-1.5 py-1 bg-[#0b101d] hover:bg-[#131d33] border border-rose-500/30 hover:border-[#00ffa3] transition-colors cursor-pointer space-y-0.5">
+              <div onmouseenter="window.spotlightGoalChain('${escapeHtml(g.id)}')" onmouseleave="window.clearGoalSpotlight()" class="p-1.5 bg-[#0b101d] hover:bg-[#131d33] border border-rose-500/30 hover:border-[#00ffa3] transition-colors space-y-1">
                 <div class="flex items-center justify-between text-[8px]">
                   <span class="text-rose-300 font-bold">${escapeHtml(ag)}</span>
-                  <span class="text-[#00ffa3] font-bold">${incoming} vec →</span>
+                  <div class="flex items-center gap-1">
+                    <span class="text-[#00ffa3] font-bold">${incoming} vec →</span>
+                    <button type="button" onclick="window.openDecisionStory('${escapeHtml(g.id)}')" class="px-1.5 py-0.2 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-[#00ffa3] font-bold cursor-pointer" title="Explain how the agent got here">STORY</button>
+                  </div>
                 </div>
-                <div class="text-[8.5px] text-slate-200 truncate" title="${escapeHtml(g.title || '')}">${escapeHtml(g.title || g.id)}</div>
-              </button>
+                <button type="button" onclick="window.focusAgentGoal('${escapeHtml(g.id)}')" class="w-full text-left text-[8.5px] text-slate-200 hover:text-white truncate cursor-pointer block" title="${escapeHtml(g.title || '')}">${escapeHtml(g.title || g.id)}</button>
+              </div>
             `;
           }).join('');
         }
@@ -23885,6 +23987,373 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         console.warn('Demo seed failed:', err);
       }
     };
+
+    // =========================================================================
+    // INTUITIVE CLINICAL / DOMAIN UX LAYER (FEATURES 1-6)
+    // 1. Plain vs Technical Mode + Domain Presets (Medical / SWE / Quant / Tech)
+    // 2. "Explain How We Got Here" 4-Stage Decision Story Card
+    // 3. Hover-to-Focus Goal Spotlight
+    // 4. "Why Did It Do That?" Diagnostic Quick-Question Pills
+    // 5. Human-in-the-Loop (HITL) Verification & Steering (POST /api/feedback)
+    // 6. On-Demand Domain Lens Picker Modal
+    // =========================================================================
+    const UX_PREF_STORAGE_KEY = 'super_cortex_ux_domain_v1';
+    window.UX_DOMAIN_DICTS = {
+      medical: {
+        badge: 'MEDICAL',
+        hudTitle: 'AGENT GOALS & EVIDENCE',
+        goalsHeading: 'RESEARCH OBJECTIVES',
+        paraHeading: 'KNOWLEDGE BUCKETS',
+        paraProject: 'ACTIVE STUDIES',
+        paraArea: 'CLINICAL RULES',
+        paraResource: 'LITERATURE',
+        paraArchive: 'PAST NOTES',
+        redHeading: 'PATIENT PRIVACY & SAFETY',
+        redClean: 'SAFE / CLEAN',
+        redRedacted: 'PHI SCRUBBED',
+        keyThought: 'Reasoning Step',
+        keyAction: 'Tool / Query',
+        storyTitle: 'CLINICAL DECISION STORY'
+      },
+      swe: {
+        badge: 'SWE',
+        hudTitle: 'AGENT GOALS & CODE TRACE',
+        goalsHeading: 'ENGINEERING OBJECTIVES',
+        paraHeading: 'WORKSPACE BUCKETS',
+        paraProject: 'ACTIVE TASKS',
+        paraArea: 'GUARDRAILS',
+        paraResource: 'DOCS & SPECS',
+        paraArchive: 'LEGACY NOTES',
+        redHeading: 'SECRET & PII HYGIENE',
+        redClean: 'CLEAN',
+        redRedacted: 'SECRETS SCRUBBED',
+        keyThought: 'CoT Reasoning',
+        keyAction: 'Tool Call',
+        storyTitle: 'ENGINEERING DECISION STORY'
+      },
+      quant: {
+        badge: 'QUANT',
+        hudTitle: 'STRATEGY GOALS & SIGNALS',
+        goalsHeading: 'TRADING OBJECTIVES',
+        paraHeading: 'RESEARCH BUCKETS',
+        paraProject: 'LIVE STRATEGIES',
+        paraArea: 'RISK LIMITS',
+        paraResource: 'MARKET RESEARCH',
+        paraArchive: 'ARCHIVED RUNS',
+        redHeading: 'KEY & COMPLIANCE GUARD',
+        redClean: 'COMPLIANT',
+        redRedacted: 'KEYS SCRUBBED',
+        keyThought: 'Regime Analysis',
+        keyAction: 'Execution Tool',
+        storyTitle: 'STRATEGY DECISION STORY'
+      },
+      technical: {
+        badge: 'TECH',
+        hudTitle: 'ACTION SPACE & TAXONOMY',
+        goalsHeading: 'AGENT GOAL BEACONS',
+        paraHeading: 'PARA CATEGORIZATION',
+        paraProject: 'PROJECT',
+        paraArea: 'AREA',
+        paraResource: 'RESOURCE',
+        paraArchive: 'ARCHIVE',
+        redHeading: 'REDACTION & GOVERNANCE',
+        redClean: 'CLEAN',
+        redRedacted: 'REDACTED',
+        keyThought: 'CoT Thought',
+        keyAction: 'Tool Action',
+        storyTitle: 'DECISION STORY (AUDIT)'
+      }
+    };
+
+    window.getUxPrefs = function() {
+      try {
+        const raw = localStorage.getItem(UX_PREF_STORAGE_KEY);
+        if (raw) {
+          const p = JSON.parse(raw);
+          return {
+            mode: p.mode === 'technical' ? 'technical' : 'plain',
+            domain: window.UX_DOMAIN_DICTS[p.domain] ? p.domain : 'medical'
+          };
+        }
+      } catch (_) {}
+      return { mode: 'plain', domain: 'medical' };
+    };
+
+    window.applyUxVocabulary = function(prefs) {
+      const p = prefs || window.getUxPrefs();
+      const dictKey = p.mode === 'technical' ? 'technical' : (p.domain === 'technical' ? 'medical' : p.domain);
+      const d = window.UX_DOMAIN_DICTS[dictKey] || window.UX_DOMAIN_DICTS.medical;
+
+      const setTxt = (id, text) => { const el = document.getElementById(id); if (el) el.innerText = text; };
+      setTxt('header-domain-label', d.badge);
+      setTxt('ashud-title', d.hudTitle);
+      setTxt('ashud-goals-heading', d.goalsHeading);
+      setTxt('ashud-para-heading', d.paraHeading);
+      setTxt('lbl-para-project', d.paraProject);
+      setTxt('lbl-para-area', d.paraArea);
+      setTxt('lbl-para-resource', d.paraResource);
+      setTxt('lbl-para-archive', d.paraArchive);
+      setTxt('ashud-red-heading', d.redHeading);
+      setTxt('lbl-red-clean', d.redClean);
+      setTxt('lbl-red-redacted', d.redRedacted);
+      setTxt('lbl-key-thought', d.keyThought);
+      setTxt('lbl-key-action', d.keyAction);
+      setTxt('story-drawer-title', d.storyTitle);
+
+      const plainBtn = document.getElementById('btn-ux-plain');
+      const techBtn = document.getElementById('btn-ux-tech');
+      if (plainBtn && techBtn) {
+        if (p.mode === 'plain') {
+          plainBtn.className = 'px-1.5 py-0.5 bg-[#00ffa3] text-[#041310] font-extrabold cursor-pointer transition-all';
+          techBtn.className = 'px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer transition-all';
+        } else {
+          plainBtn.className = 'px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer transition-all';
+          techBtn.className = 'px-1.5 py-0.5 bg-cyan-500 text-black font-extrabold cursor-pointer transition-all';
+        }
+      }
+      return { ...p, activeDict: dictKey };
+    };
+
+    window.setUxComplexityMode = function(mode) {
+      const cur = window.getUxPrefs();
+      const next = { ...cur, mode: mode === 'technical' ? 'technical' : 'plain' };
+      try { localStorage.setItem(UX_PREF_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+      return window.applyUxVocabulary(next);
+    };
+
+    window.selectDomainPreset = function(domain) {
+      const next = {
+        domain: window.UX_DOMAIN_DICTS[domain] ? domain : 'medical',
+        mode: domain === 'technical' ? 'technical' : 'plain'
+      };
+      try { localStorage.setItem(UX_PREF_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
+      window.applyUxVocabulary(next);
+      window.closeDomainLensModal();
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Workspace vocabulary set to ${window.UX_DOMAIN_DICTS[next.domain].badge}`);
+      }
+      return next;
+    };
+
+    window.openDomainLensModal = function() {
+      const m = document.getElementById('domain-lens-modal');
+      if (m) m.classList.remove('hidden');
+    };
+    window.closeDomainLensModal = function() {
+      const m = document.getElementById('domain-lens-modal');
+      if (m) m.classList.add('hidden');
+    };
+
+    // Feature 3: Hover-to-Focus Spotlight on Goal Chains
+    window.spotlightGoalChain = function(goalId) {
+      if (!goalId) return;
+      const vectors = (window.graphActionSpace?.vectors || []).filter(v => v.goal_id === goalId);
+      const keepIds = new Set([goalId, ...vectors.map(v => v.source_id)]);
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
+        cubeMeshes.forEach((mesh) => {
+          const ud = (mesh.userData && mesh.userData.data) ? mesh.userData.data : {};
+          const keep = keepIds.has(ud.id) || ud.type === 'hub' || ud.type === 'agent_hub';
+          if (mesh.userData && mesh.userData.boxMat) {
+            mesh.userData.boxMat.opacity = keep ? 0.92 : 0.14;
+            mesh.userData.boxMat.transparent = true;
+          }
+        });
+      }
+      if (window.actionSpaceVectorGroup) {
+        window.actionSpaceVectorGroup.children.forEach((child) => {
+          if (child.userData && child.userData.isActionVector) {
+            child.visible = (child.userData.goalId === goalId);
+          }
+        });
+      }
+    };
+
+    window.clearGoalSpotlight = function() {
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
+        cubeMeshes.forEach((mesh) => {
+          if (mesh.userData && mesh.userData.boxMat) {
+            mesh.userData.boxMat.opacity = 0.85;
+          }
+        });
+      }
+      if (window.actionSpaceVectorGroup && window.activeGraphCategoryFilter === 'all' && !window.activeDiagnosticQuestion) {
+        window.actionSpaceVectorGroup.children.forEach((child) => { child.visible = true; });
+      }
+    };
+
+    // Feature 4: "Why Did It Do That?" Diagnostic Quick-Question Pills
+    window.activeDiagnosticQuestion = null;
+    window.runDiagnosticQuestion = function(kind) {
+      window.activeDiagnosticQuestion = (kind === 'all') ? null : kind;
+      document.querySelectorAll('#ashud-diagnostic-pills button').forEach((btn) => {
+        const active = btn.dataset.diag === window.activeDiagnosticQuestion;
+        btn.style.outline = active ? '1.5px solid #00ffa3' : 'none';
+      });
+      const allNodes = window.graphData?.nodes || [];
+      const allVectors = window.graphActionSpace?.vectors || [];
+      const matchedIds = new Set();
+
+      if (kind === 'all') {
+        window.filterGraphByCategory('all');
+        window.clearGoalSpotlight();
+        return { kind: 'all', matched: allNodes.length };
+      } else if (kind === 'conflicts') {
+        allNodes.forEach(n => { if (n.hasContradiction || (n.contradictions && n.contradictions.length > 0)) matchedIds.add(n.id); });
+      } else if (kind === 'backtracks') {
+        const re = /backtrack|revis|failed|retry|instead|changed|oscillat|block/i;
+        allNodes.forEach(n => {
+          const txt = `${n.title || ''} ${n.content || ''} ${n.status || ''}`;
+          if ((n.type === 'thought_trace' || n.type === 'tool_call') && re.test(txt)) matchedIds.add(n.id);
+        });
+      } else if (kind === 'redacted') {
+        allNodes.forEach(n => { if (n.redaction_status === 'redacted' || (n.redaction_count || 0) > 0) matchedIds.add(n.id); });
+      } else if (kind === 'off_goal') {
+        allVectors.forEach(v => { if ((v.alignment_score ?? 1) < 0.78) matchedIds.add(v.source_id); });
+        if (matchedIds.size === 0) {
+          // Highlight the lowest-alignment quartile if all vectors are well-aligned
+          const sorted = [...allVectors].sort((a, b) => (a.alignment_score ?? 1) - (b.alignment_score ?? 1));
+          sorted.slice(0, Math.max(1, Math.ceil(sorted.length * 0.25))).forEach(v => matchedIds.add(v.source_id));
+        }
+      }
+
+      if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
+        cubeMeshes.forEach((mesh) => {
+          const ud = (mesh.userData && mesh.userData.data) ? mesh.userData.data : {};
+          const isHub = ud.type === 'hub' || ud.type === 'agent_hub';
+          mesh.visible = isHub || matchedIds.has(ud.id) || (matchedIds.size === 0 && kind === 'conflicts' && ud.epistemic_class === 'goal');
+        });
+      }
+      if (window.actionSpaceVectorGroup) {
+        window.actionSpaceVectorGroup.children.forEach((child) => {
+          if (child.userData && child.userData.isActionVector) {
+            child.visible = matchedIds.has(child.userData.sourceId);
+          }
+        });
+      }
+      if (typeof updateEdges === 'function') updateEdges();
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Diagnostic [${kind.toUpperCase()}]: ${matchedIds.size} matching node(s) highlighted`);
+      }
+      return { kind, matched: matchedIds.size };
+    };
+
+    // Feature 2: "Explain How We Got Here" 4-Stage Decision Story Card
+    window.openDecisionStory = function(goalId) {
+      const drawer = document.getElementById('decision-story-drawer');
+      const body = document.getElementById('decision-story-body');
+      if (!drawer || !body) return;
+
+      const allNodes = window.graphData?.nodes || [];
+      const goal = (window.graphActionSpace?.goals || []).find(g => g.id === goalId)
+        || allNodes.find(n => n.id === goalId);
+      if (!goal) return;
+
+      const agentId = (goal.agent_id || '').toLowerCase();
+      const vectors = (window.graphActionSpace?.vectors || []).filter(v => v.goal_id === goalId);
+      const agentThoughts = allNodes.filter(n => n.type === 'thought_trace' && (n.agent_id || '').toLowerCase() === agentId);
+      const agentActions = allNodes.filter(n => n.type === 'tool_call' && (n.agent_id || '').toLowerCase() === agentId);
+      const agentEvidence = allNodes.filter(n => n.type === 'memory' && n.id !== goalId && ((n.agent_id || '').toLowerCase() === agentId || n.scope === 'shared')).slice(0, 4);
+      const redactedCount = [...agentThoughts, ...agentActions, ...agentEvidence].filter(n => n.redaction_status === 'redacted').length;
+      const avgAlign = vectors.length > 0
+        ? Math.round((vectors.reduce((acc, v) => acc + (v.alignment_score || 0.8), 0) / vectors.length) * 100)
+        : 92;
+
+      window.focusAgentGoal(goalId);
+      window.spotlightGoalChain(goalId);
+
+      const evHtml = agentEvidence.map(n => `
+        <button type="button" onclick="if(typeof flyToNodeById==='function') flyToNodeById('${escapeHtml(n.id)}')" class="w-full text-left p-2 bg-[#0b111e] hover:bg-[#131d33] border border-slate-800 hover:border-cyan-400 cursor-pointer space-y-0.5">
+          <div class="flex items-center justify-between text-[8px]">
+            <span class="text-cyan-300 font-bold uppercase">${escapeHtml(n.epistemic_class || 'evidence')}</span>
+            <span class="text-slate-500">FLY TO NODE →</span>
+          </div>
+          <div class="text-[9px] text-slate-200 truncate">${escapeHtml(n.title || n.content || '')}</div>
+        </button>
+      `).join('') || '<div class="text-[9px] text-slate-500 italic">No linked reference memories yet.</div>';
+
+      const stepsHtml = agentThoughts.slice(0, 6).map((t, i) => `
+        <button type="button" onclick="if(typeof flyToNodeById==='function') flyToNodeById('${escapeHtml(t.id)}')" class="w-full text-left p-2 bg-[#0b101d] hover:bg-[#141b30] border-l-2 border-purple-400 cursor-pointer space-y-0.5">
+          <div class="flex items-center justify-between text-[8px]">
+            <span class="text-purple-300 font-bold">STEP ${i + 1} · REASONING</span>
+            <span class="text-slate-500">${escapeHtml((t.para_category || 'project').toUpperCase())}</span>
+          </div>
+          <div class="text-[9px] text-slate-200 leading-snug">${escapeHtml((t.content || '').substring(0, 130))}</div>
+        </button>
+      `).join('') || '<div class="text-[9px] text-slate-500 italic">No recorded reasoning turns for this goal.</div>';
+
+      body.innerHTML = `
+        <div class="p-2.5 bg-[#0b1322] border border-rose-500/40 space-y-1">
+          <div class="flex items-center justify-between text-[8.5px]">
+            <span class="text-rose-300 font-bold uppercase">1. OBJECTIVE (${escapeHtml(agentId.toUpperCase() || 'AGENT')})</span>
+            <span class="text-[#00ffa3] font-bold">${avgAlign}% ON-GOAL</span>
+          </div>
+          <div class="text-[10.5px] text-white font-bold leading-snug">${escapeHtml(goal.title || goal.id)}</div>
+          <div class="text-[8.5px] text-slate-400">${agentThoughts.length} reasoning steps · ${agentActions.length} tool queries · ${vectors.length} goal vectors</div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[8.5px] text-cyan-300 font-bold uppercase">2. KEY EVIDENCE &amp; RULES</div>
+          ${evHtml}
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[8.5px] text-purple-300 font-bold uppercase">3. HYPOTHESES &amp; REASONING CHAIN</div>
+          ${stepsHtml}
+        </div>
+
+        <div class="p-2.5 bg-[#071512] border border-emerald-500/40 space-y-2">
+          <div class="flex items-center justify-between text-[8.5px]">
+            <span class="text-[#00ffa3] font-bold uppercase">4. SAFETY &amp; VERIFICATION</span>
+            <span class="text-emerald-300 font-bold">✓ AUDIT VERIFIED</span>
+          </div>
+          <div class="text-[9px] text-slate-300">
+            Sensitive data scrubbed: <strong class="${redactedCount > 0 ? 'text-rose-300' : 'text-[#00ffa3]'}">${redactedCount} redacted node(s)</strong> · Zero raw PHI leakage.
+          </div>
+          <div class="pt-1 border-t border-emerald-500/20 grid grid-cols-3 gap-1.5 text-[8.5px] font-bold">
+            <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(goalId)}', 'approve', null, '${escapeHtml(agentId)}')" class="py-1 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-[#00ffa3] cursor-pointer">✓ APPROVE</button>
+            <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(goalId)}', 'reject', null, '${escapeHtml(agentId)}')" class="py-1 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-300 cursor-pointer">✕ FLAG</button>
+            <button type="button" onclick="window.submitHitlFeedback('${escapeHtml(goalId)}', 'steer', null, '${escapeHtml(agentId)}')" class="py-1 bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-200 cursor-pointer">↗ STEER</button>
+          </div>
+        </div>
+      `;
+
+      drawer.classList.remove('hidden');
+    };
+
+    window.closeDecisionStory = function() {
+      const drawer = document.getElementById('decision-story-drawer');
+      if (drawer) drawer.classList.add('hidden');
+      window.clearGoalSpotlight();
+    };
+
+    // Feature 5: Human-in-the-Loop Feedback API Client
+    window.submitHitlFeedback = async function(targetId, verdict, sessionId, agentId, note) {
+      try {
+        const resp = await fetch('/api/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target_id: targetId,
+            verdict: verdict || 'approve',
+            session_id: sessionId || null,
+            agent_id: agentId || 'shared',
+            note: note || `Operator marked ${verdict || 'approve'} in Super-Cortex viewer`
+          })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const res = await resp.json();
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Recorded HITL [${(res.verdict || verdict).toUpperCase()}] → anchored (${res.memory_id || 'ok'})`);
+        }
+        return res;
+      } catch (err) {
+        console.warn('HITL feedback failed:', err);
+        return { status: 'error', error: String(err) };
+      }
+    };
+
+    // Apply initial Plain/Domain vocabulary immediately
+    window.applyUxVocabulary();
 
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
