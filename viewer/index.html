@@ -44,10 +44,12 @@
       margin-right: 0 !important;
     }
 
-    /* Cortex Timeline Lens Styles */
+    /* ===================================================================== */
+    /* CORTEX TIMELINE v4 — TEMPORAL COMMAND DECK STYLES                     */
+    /* ===================================================================== */
     .xc-tl-grid {
       display: grid;
-      --tl-label: 240px;
+      --tl-label: 272px;
       grid-template-columns: var(--tl-label) minmax(0, 1fr);
       min-width: 0;
       position: relative;
@@ -56,36 +58,44 @@
       display: contents;
     }
     .xc-tl-caption {
-      padding: 8px 12px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      font: 600 11px 'JetBrains Mono', monospace;
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      padding: 6px 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+      border-right: 1px solid rgba(148, 163, 184, 0.16);
+      font: 600 10px 'JetBrains Mono', monospace;
       color: #94a3b8;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #090c12;
+      background: #0a0f18;
+      height: 30px;
     }
     .xc-tl-ticks {
-      position: relative;
+      position: sticky;
+      top: 0;
+      z-index: 24;
       padding: 0 !important;
-      height: 32px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      background: #090c12;
+      height: 30px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+      background: #0a0f18;
+      cursor: crosshair;
     }
     .xc-tl-ticks span {
       position: absolute;
       top: 0;
       bottom: 0;
-      padding: 8px 0 0 6px;
-      border-left: 1px solid rgba(255, 255, 255, 0.08);
-      font: 500 10px 'JetBrains Mono', monospace;
+      padding: 7px 0 0 6px;
+      border-left: 1px solid rgba(148, 163, 184, 0.12);
+      font: 500 9px 'JetBrains Mono', monospace;
       color: #64748b;
       white-space: nowrap;
       pointer-events: none;
     }
     .xc-tl-rules {
       position: absolute;
-      top: 32px;
+      top: 30px;
       bottom: 0;
       left: var(--tl-label);
       right: 0;
@@ -96,7 +106,7 @@
       position: absolute;
       top: 0;
       bottom: 0;
-      border-left: 1px dashed rgba(255, 255, 255, 0.05);
+      border-left: 1px dashed rgba(148, 163, 184, 0.06);
     }
     .xc-tl-feedback {
       position: absolute;
@@ -105,15 +115,27 @@
       left: var(--tl-label);
       right: 0;
       pointer-events: none;
-      z-index: 20;
+      z-index: 26;
     }
     .xc-tl-brush {
       position: absolute;
       top: 0;
       bottom: 0;
-      background: rgba(0, 240, 255, 0.12);
-      border-left: 1px solid #00f0ff;
-      border-right: 1px solid #00f0ff;
+      background: rgba(0, 240, 255, 0.11);
+      border-left: 1.5px solid #00f0ff;
+      border-right: 1.5px solid #00f0ff;
+    }
+    .xc-tl-brush-pill {
+      position: sticky;
+      top: 34px;
+      display: inline-block;
+      margin: 4px;
+      padding: 2px 6px;
+      background: rgba(6, 12, 22, 0.94);
+      border: 1px solid #00f0ff;
+      color: #00f0ff;
+      font: 700 9px 'JetBrains Mono', monospace;
+      white-space: nowrap;
     }
     .xc-tl-cursor {
       position: absolute;
@@ -121,47 +143,149 @@
       bottom: 0;
       width: 1px;
       background: #00ffa3;
-      box-shadow: 0 0 8px #00ffa3;
+      box-shadow: 0 0 6px rgba(0, 255, 163, 0.65);
     }
+    .xc-tl-cursor-pill {
+      position: sticky;
+      top: 3px;
+      transform: translateX(-50%);
+      display: inline-block;
+      padding: 2px 6px;
+      background: #00ffa3;
+      color: #041310;
+      font: 700 9px 'JetBrains Mono', monospace;
+      white-space: nowrap;
+      letter-spacing: 0.02em;
+    }
+    .xc-tl-playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #00f0ff;
+      box-shadow: 0 0 8px rgba(0, 240, 255, 0.7);
+      z-index: 27;
+    }
+    .xc-tl-playhead::before {
+      content: '';
+      position: sticky;
+      top: 0;
+      display: block;
+      width: 10px;
+      height: 10px;
+      margin-left: -4px;
+      background: #00f0ff;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+
+    /* Interactive Minimap */
+    .xc-minimap-wrap {
+      position: relative;
+      height: 44px;
+      background: #070b12;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      cursor: crosshair;
+      user-select: none;
+      overflow: hidden;
+    }
+    .xc-mini-brush {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: rgba(0, 240, 255, 0.14);
+      border-top: 1px solid rgba(0, 240, 255, 0.55);
+      border-bottom: 1px solid rgba(0, 240, 255, 0.55);
+      cursor: grab;
+      z-index: 12;
+    }
+    .xc-mini-brush:active {
+      cursor: grabbing;
+    }
+    .xc-mini-handle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 7px;
+      background: rgba(0, 240, 255, 0.55);
+      cursor: ew-resize;
+      z-index: 14;
+      transition: background 0.12s;
+    }
+    .xc-mini-handle:hover {
+      background: #00f0ff;
+    }
+    .xc-mini-handle-l { left: 0; }
+    .xc-mini-handle-r { right: 0; }
+    .xc-mini-playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: #00ffa3;
+      pointer-events: none;
+      z-index: 16;
+    }
+
+    /* Agent Group Header */
+    .xc-agent-group-row {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 12px;
+      background: #0c1220;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font: 700 10px 'JetBrains Mono', monospace;
+      color: #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .xc-agent-group-row:hover {
+      background: #11192b;
+    }
+
+    /* Lanes */
     .xc-lane {
       display: contents;
     }
     .xc-lane-label {
-      display: grid;
-      gap: 2px;
-      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      padding: 7px 10px;
       border: 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-      border-right: 1px solid rgba(255, 255, 255, 0.1);
-      background: #0c1017;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      border-right: 1px solid rgba(148, 163, 184, 0.16);
+      background: #0b1019;
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: background 0.15s;
+      transition: background 0.12s, border-color 0.12s;
     }
     .xc-lane-label:hover {
-      background: #141b26;
+      background: #111827;
     }
     .xc-lane-label b {
-      font: 600 11px 'JetBrains Mono', monospace;
+      font: 600 10.5px 'JetBrains Mono', monospace;
       color: #f1f5f9;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .xc-lane-label span {
-      font: 400 10px 'JetBrains Mono', monospace;
+      font: 400 9.5px 'JetBrains Mono', monospace;
       color: #94a3b8;
     }
     .xc-lane-track {
       position: relative;
       height: 52px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-      background: #090c12;
-      transition: background 0.15s;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      background: #080c13;
+      transition: background 0.12s;
     }
     .xc-lane-track:hover {
-      background: #0d121c;
+      background: #0c121e;
     }
     .xc-lane-span {
       position: absolute;
@@ -169,53 +293,125 @@
       height: 3px;
       background: rgba(0, 240, 255, 0.35);
       border-radius: 0px;
-      box-shadow: 0 0 6px rgba(0, 240, 255, 0.2);
     }
     .xc-lane-span[data-open='true'] {
-      background: repeating-linear-gradient(90deg, rgba(0, 240, 255, 0.4) 0 8px, transparent 8px 14px);
+      background: repeating-linear-gradient(90deg, rgba(0, 240, 255, 0.45) 0 8px, transparent 8px 14px);
     }
+
+    /* Expanded Inline Sub-Tracks (Accordion Waterfall) */
+    .xc-lane-expanded-label {
+      grid-column: 1 / 2;
+      background: #090e17;
+      border-right: 1px solid rgba(148, 163, 184, 0.16);
+      border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+      display: flex;
+      flex-direction: column;
+      font: 600 9px 'JetBrains Mono', monospace;
+      color: #64748b;
+    }
+    .xc-subtrack-title {
+      height: 32px;
+      padding: 0 12px 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-top: 1px dashed rgba(148, 163, 184, 0.08);
+    }
+    .xc-lane-expanded-track {
+      grid-column: 2 / 3;
+      background: #070b11;
+      border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .xc-subtrack-row {
+      position: relative;
+      height: 32px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.08);
+      overflow: hidden;
+    }
+    .xc-sub-pill {
+      position: absolute;
+      top: 5px;
+      height: 21px;
+      max-width: 165px;
+      padding: 0 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font: 600 9px 'JetBrains Mono', monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      z-index: 12;
+      transition: transform 0.1s, filter 0.1s, border-color 0.1s;
+    }
+    .xc-sub-pill:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.2);
+      z-index: 25;
+    }
+    .xc-sub-pill[data-cls='exchange'] {
+      background: rgba(168, 85, 247, 0.18);
+      border: 1px solid rgba(168, 85, 247, 0.65);
+      color: #e9d5ff;
+    }
+    .xc-sub-pill[data-cls='tool'] {
+      background: rgba(0, 240, 255, 0.14);
+      border: 1px solid rgba(0, 240, 255, 0.6);
+      color: #cffafe;
+    }
+    .xc-sub-pill[data-cls='root'] {
+      background: rgba(0, 255, 163, 0.14);
+      border: 1px solid rgba(0, 255, 163, 0.7);
+      color: #a7f3d0;
+    }
+    .xc-sub-pill[data-selected='true'] {
+      outline: 2px solid #ffffff;
+      z-index: 30;
+    }
+
+    /* Timeline Marks */
     .xc-mark {
       position: absolute;
       top: 21px;
-      width: 11px;
-      height: 11px;
+      width: 10px;
+      height: 10px;
       margin-left: -5px;
       padding: 0;
       border: 0;
       border-radius: 0px;
       cursor: pointer;
       z-index: 10;
-      transition: transform 0.1s, outline 0.1s;
+      transition: transform 0.12s, outline 0.12s, opacity 0.15s;
     }
     .xc-mark:hover {
-      transform: scale(1.4);
+      transform: scale(1.45);
       z-index: 25;
-      outline: 2px solid #ffffff;
+      outline: 1.5px solid #ffffff;
     }
     .xc-mark[data-cls='exchange'] {
       background: #a855f7;
-      box-shadow: 0 0 6px #a855f7;
     }
     .xc-mark[data-cls='tool'] {
       background: #00f0ff;
-      box-shadow: 0 0 6px #00f0ff;
     }
     .xc-mark[data-cls='memory'] {
       background: #38bdf8;
-      box-shadow: 0 0 6px #38bdf8;
     }
     .xc-mark[data-cls='root'] {
-      width: 14px;
-      height: 14px;
-      margin-left: 6px;
-      top: 19px;
-      background: transparent;
+      width: 12px;
+      height: 12px;
+      margin-left: -6px;
+      top: 20px;
+      background: #071b16;
       border: 2px solid #00ffa3;
       transform: rotate(45deg);
-      box-shadow: 0 0 8px rgba(0, 255, 163, 0.6);
     }
     .xc-mark[data-cls='root']:hover {
-      transform: rotate(45deg) scale(1.3);
+      transform: rotate(45deg) scale(1.35);
     }
     .xc-mark[data-cls='deny'],
     .xc-mark[data-cls='ask'] {
@@ -224,30 +420,84 @@
       height: 18px;
       margin-left: -2px;
       background: #f43f5e;
-      box-shadow: 0 0 6px #f43f5e;
     }
     /* Cortex Timeline Multi-Row Vertical Stacking */
     .xc-lane-track .xc-mark[data-row='0'] { margin-top: 0; }
     .xc-lane-track .xc-mark[data-row='1'] { margin-top: -11px; }
     .xc-lane-track .xc-mark[data-row='2'] { margin-top: 11px; }
-    .xc-lane-track .xc-mark[data-row='3'] { margin-top: -20px; }
-    .xc-lane-track .xc-mark[data-row='4'] { margin-top: 20px; }
+    .xc-lane-track .xc-mark[data-row='3'] { margin-top: -19px; }
+    .xc-lane-track .xc-mark[data-row='4'] { margin-top: 19px; }
     .xc-lane-track .xc-mark[data-selected='true'] {
-      outline: 2px solid #00f0ff;
+      outline: 2px solid #ffffff;
       outline-offset: 2px;
-      transform: scale(1.35) !important;
+      transform: scale(1.4) !important;
       z-index: 35 !important;
-      box-shadow: 0 0 10px #00f0ff;
     }
     .xc-lane[data-selected='true'] .xc-lane-label,
     .xc-lane-label[data-selected='true'] {
-      background: rgba(0, 240, 255, 0.15) !important;
+      background: rgba(0, 240, 255, 0.12) !important;
       border-left: 3px solid #00f0ff !important;
       color: #fff !important;
     }
     .xc-lane[data-selected='true'] .xc-lane-track,
     .xc-lane-track[data-selected='true'] {
-      background: rgba(0, 240, 255, 0.06) !important;
+      background: rgba(0, 240, 255, 0.05) !important;
+    }
+
+    /* Floating Hover Telemetry HUD */
+    .xc-hover-hud {
+      position: fixed;
+      z-index: 60;
+      pointer-events: none;
+      width: 288px;
+      background: rgba(7, 11, 20, 0.96);
+      border: 1px solid rgba(0, 240, 255, 0.45);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+      padding: 8px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      backdrop-filter: blur(12px);
+    }
+
+    /* Chronicle Feed Row */
+    .xc-chronicle-row {
+      display: grid;
+      grid-template-columns: 110px 62px 84px 120px minmax(0, 1fr) 90px;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 14px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    .xc-chronicle-row:hover {
+      background: rgba(0, 240, 255, 0.06);
+    }
+    .xc-chronicle-row[data-selected='true'] {
+      background: rgba(0, 240, 255, 0.13);
+      border-left: 3px solid #00f0ff;
+    }
+
+    /* Docked Timeline Inspector */
+    .xc-tl-inspector {
+      width: 368px;
+      flex-shrink: 0;
+      background: #080c14;
+      border-left: 1px solid rgba(148, 163, 184, 0.18);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    @media (max-width: 1100px) {
+      .xc-tl-inspector {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        z-index: 40;
+        box-shadow: -12px 0 36px rgba(0, 0, 0, 0.8);
+      }
     }
 
     /* Dialogue Isometric 3D Cube Nodes & Command Cards (Compact High-Density Mode) */
@@ -2071,147 +2321,267 @@
     </div>
 
     <!-- ======================================================================= -->
-    <!-- VIEW MODE B: TEMPORAL TIMELINE & PROVENANCE                              -->
+    <!-- VIEW MODE B: TEMPORAL COMMAND DECK (REIMAGINED TIMELINE v4)             -->
     <!-- ======================================================================= -->
-    <!-- ======================================================================= -->
-    <!-- VIEW MODE B: TEMPORAL TIMELINE & PROVENANCE LENS (INSPIRED BY CORTEX)  -->
-    <!-- ======================================================================= -->
-    <div id="view-timeline" class="hidden w-full h-full flex flex-col overflow-y-auto overflow-x-hidden bg-[#070a0f]">
-      <!-- TOP SUB-HEADER: Chronological Telemetry & Controls -->
-      <section class="px-4 py-2 bg-surface-container-lowest/90 border-b border-outline-variant/30 flex flex-wrap items-center justify-between text-[10px] font-mono shrink-0 gap-2 sticky top-0 z-30">
-        <div class="flex items-center gap-3">
-          <span class="text-primary-container font-bold flex items-center gap-1">
-            <span class="material-symbols-outlined text-[13px]">schedule</span>
-            <span>TEMPORAL SESSION TIMELINE &amp; PROVENANCE LENS</span>
+    <div id="view-timeline" class="hidden w-full h-full flex flex-col overflow-hidden bg-[#070a0f]">
+      <!-- 1. UNIFIED TOP COMMAND BAR -->
+      <section class="px-3 py-1.5 bg-[#0a0f18] border-b border-outline-variant/30 flex flex-wrap items-center justify-between text-[10px] font-mono shrink-0 gap-2 z-30">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span class="text-primary-container font-bold flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[14px]">timeline</span>
+            <span>TEMPORAL COMMAND</span>
           </span>
-          <span class="text-outline">|</span>
-          <span class="text-outline">SESSIONS: <strong id="timeline-sessions-count" class="text-primary font-bold">--</strong></span>
-          <span class="text-outline">|</span>
-          <span class="text-outline">EXCHANGES: <strong id="timeline-exchanges-count" class="text-secondary-container font-bold">--</strong></span>
-          <span class="text-outline">|</span>
-          <span class="text-outline">ANCHORS: <strong id="timeline-anchors-count" class="text-[#ddb7ff] font-bold">--</strong></span>
-          <span class="text-outline">|</span>
-          <span class="text-outline">AVG AIS: <strong class="text-secondary-container font-bold">1.000 (AUDITED)</strong></span>
+          <span class="text-slate-700">|</span>
+          <span class="text-slate-400">SESSIONS: <strong id="timeline-sessions-count" class="text-white font-bold">--</strong></span>
+          <span class="text-slate-700">·</span>
+          <span class="text-slate-400">EXCHANGES: <strong id="timeline-exchanges-count" class="text-[#c084fc] font-bold">--</strong></span>
+          <span class="text-slate-700">·</span>
+          <span class="text-slate-400">ANCHORS: <strong id="timeline-anchors-count" class="text-[#00ffa3] font-bold">--</strong></span>
         </div>
 
-        <div class="flex items-center gap-2">
-          <button id="timeline-reset-zoom-btn" onclick="resetTimelineZoom()" class="hidden px-2 py-0.5 bg-primary-container text-on-primary-container font-bold rounded-none text-[9px] flex items-center gap-1 shadow">
-            <span class="material-symbols-outlined text-xs">restart_alt</span>
-            <span>ALL TIME</span>
-          </button>
-          <div id="timeline-filter-pills" class="flex items-center gap-1 bg-surface-container-low p-0.5 border border-outline-variant/30 text-[9px] uppercase font-bold">
-            <button onclick="filterTimelineLanes('all')" class="px-2 py-0.5 bg-primary-container text-on-primary-container rounded-none" data-tfilter="all">ALL SESSIONS</button>
-            <button onclick="filterTimelineLanes('anchored')" class="px-2 py-0.5 text-on-surface-variant hover:text-secondary-container" data-tfilter="anchored">MERKLE ANCHORED</button>
-            <button onclick="filterTimelineLanes('tools')" class="px-2 py-0.5 text-on-surface-variant hover:text-primary-container" data-tfilter="tools">WITH TOOLS</button>
+        <!-- Center: Mode Switch + Group Toggle + Quick Range Presets -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <div id="timeline-mode-switch" class="flex items-center bg-[#060910] border border-outline-variant/40 p-0.5 text-[9px] font-bold">
+            <button type="button" onclick="window.setTimelineViewMode('swimlanes')" data-tlmode="swimlanes" class="px-2 py-0.5 bg-primary-container text-on-primary-container flex items-center gap-1 cursor-pointer">
+              <span class="material-symbols-outlined text-[12px]">view_timeline</span>
+              <span>SWIMLANES</span>
+            </button>
+            <button type="button" onclick="window.setTimelineViewMode('chronicle')" data-tlmode="chronicle" class="px-2 py-0.5 text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer">
+              <span class="material-symbols-outlined text-[12px]">format_list_bulleted</span>
+              <span>CHRONICLE</span>
+            </button>
           </div>
+
+          <button type="button" id="btn-tl-group-agent" onclick="window.toggleTimelineGroupByAgent()" class="px-2 py-1 bg-[#0b101d] border border-outline-variant/40 text-slate-300 hover:text-white hover:border-cyan-400/50 text-[9px] font-bold flex items-center gap-1 cursor-pointer transition-colors" title="Group swimlanes by Agent Harness">
+            <span class="material-symbols-outlined text-[12px]">workspaces</span>
+            <span>GROUP: AGENT</span>
+          </button>
+
+          <div id="timeline-range-presets" class="flex items-center bg-[#060910] border border-outline-variant/30 p-0.5 text-[9px] font-bold">
+            <button type="button" onclick="window.setTimelineRangePreset('1h')" data-trange="1h" class="px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer">1H</button>
+            <button type="button" onclick="window.setTimelineRangePreset('6h')" data-trange="6h" class="px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer">6H</button>
+            <button type="button" onclick="window.setTimelineRangePreset('24h')" data-trange="24h" class="px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer">24H</button>
+            <button type="button" onclick="window.setTimelineRangePreset('7d')" data-trange="7d" class="px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer">7D</button>
+            <button type="button" onclick="window.setTimelineRangePreset('all')" data-trange="all" class="px-1.5 py-0.5 bg-primary-container text-on-primary-container cursor-pointer">ALL</button>
+          </div>
+
+          <button id="timeline-reset-zoom-btn" onclick="resetTimelineZoom()" type="button" class="hidden px-2 py-0.5 bg-amber-500/20 border border-amber-400/60 text-amber-200 hover:bg-amber-500/30 font-bold text-[9px] flex items-center gap-1 cursor-pointer">
+            <span class="material-symbols-outlined text-[12px]">restart_alt</span>
+            <span>RESET ZOOM</span>
+          </button>
+        </div>
+
+        <!-- Right: Search + Causal DAG + Inspector Toggle -->
+        <div class="flex items-center gap-1.5">
+          <div class="relative flex items-center">
+            <span class="material-symbols-outlined text-slate-500 text-[13px] absolute left-2 pointer-events-none">search</span>
+            <input id="timeline-search-input" type="text" placeholder="Search session, agent, prompt, tool..." oninput="window.searchTimelineLanes(this.value)" class="bg-[#060910] border border-outline-variant/40 pl-6 pr-2 py-1 text-white text-[9px] w-44 md:w-56 focus:outline-none focus:border-cyan-400 placeholder:text-slate-600 font-mono" />
+          </div>
+          <button onclick="window.clearTimelineSearch()" id="btn-clear-tl-search" type="button" class="hidden text-[9px] text-slate-400 hover:text-white px-1 cursor-pointer">✕</button>
+
+          <button onclick="window.openCausalAnalysis()" type="button" class="px-2 py-1 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-200 font-bold text-[9px] flex items-center gap-1 cursor-pointer transition-colors" title="Open Bayesian Markov Causal Chain Analysis">
+            <span class="material-symbols-outlined text-[12px] text-purple-400">insights</span>
+            <span class="hidden xl:inline">CAUSAL DAG</span>
+          </button>
+
+          <button id="btn-tl-inspector-toggle" onclick="window.toggleTimelineInspector()" type="button" class="px-2 py-1 bg-cyan-500/15 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/25 font-bold text-[9px] flex items-center gap-1 cursor-pointer transition-colors" title="Toggle Docked Event Inspector">
+            <span class="material-symbols-outlined text-[12px]">dock_to_left</span>
+            <span>INSPECTOR</span>
+          </button>
         </div>
       </section>
 
-      <!-- SYNAPTIC LOAD SPECTRUM & OVERVIEW SCRUBBER (MINI-MAP) -->
-      <section class="px-4 py-2 bg-surface-container-lowest/80 border-b border-outline-variant/30 flex flex-col gap-1 shrink-0">
-        <div class="flex items-center justify-between text-[10px] font-mono">
-          <div class="flex items-center gap-3">
-            <span class="text-primary-container font-semibold flex items-center gap-1">
-              <span class="material-symbols-outlined text-[13px]">equalizer</span>
-              <span>SYNAPTIC ACTIVITY SPECTRUM &amp; TIME SCRUBBER</span>
+      <!-- 2. INTERACTIVE BRUSHABLE OVERVIEW MINIMAP -->
+      <section class="px-3 py-1.5 bg-[#080c13] border-b border-outline-variant/30 flex flex-col gap-1 shrink-0">
+        <div class="flex items-center justify-between text-[9px] font-mono">
+          <div class="flex items-center gap-2 text-slate-400">
+            <span class="text-primary-container font-bold flex items-center gap-1">
+              <span class="material-symbols-outlined text-[12px]">equalizer</span>
+              <span>OVERVIEW SPECTRUM</span>
             </span>
-            <div class="flex items-center gap-3 text-[9px] text-outline">
-              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-none bg-[#a855f7]"></span> Turn Exchanges</span>
-              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-none bg-primary-container"></span> Tool Executions</span>
-              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-none bg-secondary-container"></span> Merkle Anchors</span>
-            </div>
+            <span class="text-slate-600">Drag to zoom · Drag window to pan · Double-click to reset</span>
           </div>
-          <div class="flex items-center gap-3 text-[9px] font-mono text-outline">
+          <div class="flex items-center gap-3">
+            <span id="timeline-zoom-badge" class="hidden px-1.5 py-0.2 bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-bold">ZOOMED</span>
             <span id="timeline-domain-caption" class="text-primary font-semibold">--</span>
           </div>
         </div>
 
-        <!-- Density Mini-Map Canvas / Scrubber Window -->
-        <div id="timeline-minimap-container" class="relative w-full h-10 bg-[#080b10] border border-outline-variant/30 flex items-end justify-between px-1 overflow-hidden select-none">
-          <div id="timeline-density-bars" class="absolute inset-0 flex items-end gap-1 px-1 pointer-events-none">
-            <!-- Dynamically populated bars -->
+        <div id="timeline-minimap-container" class="xc-minimap-wrap w-full">
+          <div id="timeline-density-bars" class="absolute inset-0 flex items-end gap-[2px] px-1 pointer-events-none">
+            <!-- Dynamically populated stacked density bars -->
           </div>
-          <div id="timeline-minimap-brush" class="absolute top-0 bottom-0 bg-primary-container/15 border-x border-primary-container pointer-events-none z-10 hidden">
-            <div class="w-1 bg-primary-container h-full"></div>
-            <div class="w-1 bg-primary-container h-full ml-auto"></div>
+          <div id="timeline-minimap-brush" class="xc-mini-brush hidden">
+            <div class="xc-mini-handle xc-mini-handle-l" data-mini-handle="left"></div>
+            <div class="xc-mini-handle xc-mini-handle-r" data-mini-handle="right"></div>
           </div>
+          <div id="timeline-minimap-playhead" class="xc-mini-playhead hidden"></div>
         </div>
       </section>
 
-      <!-- VIDEO REPLAY DECK FOR TIMELINE -->
-      <section class="px-4 py-1.5 bg-[#080d16] border-b border-primary-container/20 flex flex-wrap items-center justify-between text-[10px] font-mono shrink-0 gap-3">
-        <div class="flex items-center gap-2">
-          <!-- Play / Pause Button -->
-          <button id="btn-timeline-replay-play" onclick="toggleTimelineVideoReplay()" type="button" class="h-6 flex items-center gap-1.5 px-2.5 bg-primary-container text-on-primary-container font-bold rounded-none shadow hover:opacity-90 transition-all">
+      <!-- 3. COMPACT TRANSPORT, LAYER TOGGLES & AGENT FACET CHIPS -->
+      <section class="px-3 py-1.5 bg-[#070b12] border-b border-outline-variant/25 flex flex-wrap items-center justify-between text-[10px] font-mono shrink-0 gap-2">
+        <!-- Replay Transport -->
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button id="btn-timeline-replay-play" onclick="toggleTimelineVideoReplay()" type="button" class="h-6 flex items-center gap-1 px-2.5 bg-primary-container text-on-primary-container font-bold text-[9px] hover:opacity-90 transition-all cursor-pointer" title="Play / Pause Temporal Replay [Space]">
             <span id="timeline-replay-play-icon" class="material-symbols-outlined text-[13px]">play_arrow</span>
-            <span id="timeline-replay-play-text">PLAY TIMELINE VIDEO</span>
+            <span id="timeline-replay-play-text">PLAY</span>
           </button>
-          <!-- Rewind Button -->
-          <button onclick="rewindTimelineVideoReplay()" type="button" class="h-6 px-2 bg-surface-container-high hover:bg-surface-container-highest text-white rounded-none font-bold" title="Rewind to start">
+          <button onclick="rewindTimelineVideoReplay()" type="button" class="h-6 px-1.5 bg-surface-container-high hover:bg-surface-container-highest text-white cursor-pointer" title="Rewind to start">
             <span class="material-symbols-outlined text-[13px]">fast_rewind</span>
           </button>
-          <!-- Step Forward Button -->
-          <button onclick="stepTimelineVideoReplay(1)" type="button" class="h-6 px-2 bg-surface-container-high hover:bg-surface-container-highest text-white rounded-none font-bold" title="Step forward">
-            <span class="material-symbols-outlined text-[13px]">step_forward</span>
+          <button onclick="window.stepTimelineEvent(-1)" type="button" class="h-6 px-1.5 bg-surface-container-high hover:bg-surface-container-highest text-white cursor-pointer" title="Previous Event [←]">
+            <span class="material-symbols-outlined text-[13px]">skip_previous</span>
+          </button>
+          <button onclick="window.stepTimelineEvent(1)" type="button" class="h-6 px-1.5 bg-surface-container-high hover:bg-surface-container-highest text-white cursor-pointer" title="Next Event [→]">
+            <span class="material-symbols-outlined text-[13px]">skip_next</span>
           </button>
 
-          <!-- Timeline Scrubber Slider -->
-          <div class="flex items-center gap-2 pl-2">
-            <span class="text-outline text-[9px]">TIME:</span>
-            <input type="range" id="timeline-video-scrubber" min="0" max="100" value="100" oninput="onTimelineVideoScrub(this.value)" class="w-36 md:w-56 h-1 bg-surface-container-high rounded-none appearance-none cursor-pointer accent-[#00ffa3]">
-            <span id="timeline-video-time-label" class="text-secondary-container font-mono font-bold text-[9px] w-32 truncate">PRESENT TIME</span>
+          <div class="flex items-center gap-1.5 pl-1">
+            <input type="range" id="timeline-video-scrubber" min="0" max="100" step="0.2" value="100" oninput="onTimelineVideoScrub(this.value)" class="w-28 md:w-40 h-1 bg-surface-container-high appearance-none cursor-pointer accent-[#00ffa3]">
+            <span id="timeline-video-time-label" class="text-[#00ffa3] font-mono font-bold text-[9px] min-w-[106px] truncate">PRESENT</span>
           </div>
 
-          <!-- Targeted Session Selector -->
-          <div class="flex items-center gap-1.5 pl-2 border-l border-primary-container/20">
-            <span class="text-outline text-[9px]">SESSION:</span>
-            <select id="timeline-replay-session-select" onchange="onTimelineReplaySessionSelect(this.value)" class="bg-[#0e1526] border border-outline-variant/40 text-primary-container text-[10px] rounded-none px-2 py-0.5 outline-none font-mono max-w-[210px] truncate" title="Select a session to focus timeline replay">
-              <option value="all">⚡ ALL SESSIONS (GLOBAL)</option>
-            </select>
+          <div class="flex items-center gap-0.5 bg-[#0b101d] p-0.5 border border-outline-variant/30 text-[9px] font-bold">
+            <button onclick="setTimelineReplaySpeed(0.5)" id="btn-tl-speed-05" type="button" class="h-5 px-1.5 hover:bg-surface-container-high text-slate-400 cursor-pointer">0.5x</button>
+            <button onclick="setTimelineReplaySpeed(1)" id="btn-tl-speed-1" type="button" class="h-5 px-1.5 bg-primary-container text-on-primary-container font-bold cursor-pointer">1x</button>
+            <button onclick="setTimelineReplaySpeed(2)" id="btn-tl-speed-2" type="button" class="h-5 px-1.5 hover:bg-surface-container-high text-slate-400 cursor-pointer">2x</button>
+            <button onclick="setTimelineReplaySpeed(5)" id="btn-tl-speed-5" type="button" class="h-5 px-1.5 hover:bg-surface-container-high text-slate-400 cursor-pointer">5x</button>
+          </div>
+
+          <select id="timeline-replay-session-select" onchange="onTimelineReplaySessionSelect(this.value)" class="bg-[#0b101d] border border-outline-variant/40 text-primary-container text-[9px] px-1.5 py-0.5 outline-none font-mono max-w-[175px] truncate cursor-pointer" title="Focus timeline on a specific session">
+            <option value="all">ALL SESSIONS (GLOBAL)</option>
+          </select>
+
+          <div id="timeline-live-banner" class="hidden flex items-center gap-1 px-2 py-0.5 bg-[#00ffa3]/10 border border-[#00ffa3]/30 text-[#00ffa3] text-[9px] font-mono">
+            <span class="material-symbols-outlined text-[11px]">bolt</span>
+            <span id="timeline-live-text" class="max-w-[180px] truncate">Replaying...</span>
           </div>
         </div>
 
-        <div class="flex items-center gap-3">
-          <!-- Live Timeline Event Readout -->
-          <div id="timeline-live-banner" class="hidden flex items-center gap-1.5 px-2 py-0.5 rounded-none bg-secondary-container/10 border border-secondary-container/30 text-secondary-container text-[9px] font-mono animate-pulse">
-            <span class="material-symbols-outlined text-[11px]">bolt</span>
-            <span id="timeline-live-text">Replaying time...</span>
+        <!-- Right: Session Filters, Layer Toggles & Agent Chips -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <div id="timeline-filter-pills" class="flex items-center gap-0.5 bg-[#0b101d] p-0.5 border border-outline-variant/30 text-[9px] uppercase font-bold">
+            <button onclick="filterTimelineLanes('all')" type="button" class="px-2 py-0.5 bg-primary-container text-on-primary-container cursor-pointer" data-tfilter="all">ALL</button>
+            <button onclick="filterTimelineLanes('anchored')" type="button" class="px-2 py-0.5 text-slate-400 hover:text-[#00ffa3] cursor-pointer" data-tfilter="anchored">ANCHORED</button>
+            <button onclick="filterTimelineLanes('tools')" type="button" class="px-2 py-0.5 text-slate-400 hover:text-cyan-300 cursor-pointer" data-tfilter="tools">TOOLS</button>
           </div>
 
-          <!-- Speed Controls -->
-          <div class="flex items-center gap-1 bg-surface-container-low p-1 border border-outline-variant/30 text-[10px] rounded-none font-bold">
-            <span class="text-outline text-[9px] px-1">SPEED:</span>
-            <button onclick="setTimelineReplaySpeed(0.5)" id="btn-tl-speed-05" class="h-6 px-2 rounded-none flex items-center justify-center hover:bg-surface-container-high text-on-surface text-[10px] cursor-pointer">0.5x</button>
-            <button onclick="setTimelineReplaySpeed(1)" id="btn-tl-speed-1" class="h-6 px-2 rounded-none flex items-center justify-center bg-primary-container text-on-primary-container font-bold text-[10px] cursor-pointer">1x</button>
-            <button onclick="setTimelineReplaySpeed(2)" id="btn-tl-speed-2" class="h-6 px-2 rounded-none flex items-center justify-center hover:bg-surface-container-high text-on-surface text-[10px] cursor-pointer">2x</button>
-            <button onclick="setTimelineReplaySpeed(5)" id="btn-tl-speed-5" class="h-6 px-2 rounded-none flex items-center justify-center hover:bg-surface-container-high text-on-surface text-[10px] cursor-pointer">5x</button>
+          <div id="timeline-layer-toggles" class="flex items-center gap-1 text-[9px] font-bold">
+            <button type="button" onclick="window.toggleTimelineLayer('exchange')" data-tlayer="exchange" class="px-1.5 py-0.5 border border-purple-500/50 bg-purple-500/15 text-purple-200 flex items-center gap-1 cursor-pointer" title="Toggle Turn Exchange Marks">
+              <span class="w-2 h-2 bg-[#a855f7] inline-block"></span>TURNS
+            </button>
+            <button type="button" onclick="window.toggleTimelineLayer('tool')" data-tlayer="tool" class="px-1.5 py-0.5 border border-cyan-500/50 bg-cyan-500/15 text-cyan-200 flex items-center gap-1 cursor-pointer" title="Toggle Tool Execution Marks">
+              <span class="w-2 h-2 bg-[#00f0ff] inline-block"></span>TOOLS
+            </button>
+            <button type="button" onclick="window.toggleTimelineLayer('root')" data-tlayer="root" class="px-1.5 py-0.5 border border-emerald-500/50 bg-emerald-500/15 text-emerald-200 flex items-center gap-1 cursor-pointer" title="Toggle Merkle Root Anchors">
+              <span class="w-2 h-2 rotate-45 border border-[#00ffa3] inline-block"></span>ROOTS
+            </button>
+            <button type="button" onclick="window.toggleTimelineLayer('causal')" data-tlayer="causal" class="px-1.5 py-0.5 border border-slate-600 bg-slate-800/60 text-slate-200 flex items-center gap-1 cursor-pointer" title="Toggle Causal Trajectory Splines">
+              <span>SPLINES</span>
+            </button>
+          </div>
+
+          <div id="timeline-agent-chips" class="flex items-center gap-1 text-[9px] font-bold">
+            <!-- Dynamically populated agent harness facet chips -->
           </div>
         </div>
       </section>
 
-      
-      <!-- TIMELINE PAGINATION & HORIZON NAVIGATION STRIP -->
-      <section class="px-4 py-1.5 bg-[#060a12] border-b border-outline-variant/30 flex flex-wrap items-center justify-between text-[10px] font-mono shrink-0 gap-2">
-        <div class="flex items-center gap-2 flex-wrap">
-          <div class="relative flex items-center">
-            <span class="material-symbols-outlined text-slate-500 text-[13px] absolute left-2 pointer-events-none">search</span>
-            <input id="timeline-search-input" type="text" placeholder="Filter session ID, agent, prompt..." oninput="window.searchTimelineLanes(this.value)" class="bg-[#0b101d] border border-outline-variant/40 rounded-none pl-6 pr-2 py-0.5 text-white text-[9px] w-48 md:w-64 focus:outline-none focus:border-cyan-400 placeholder:text-slate-600 font-mono" />
+      <!-- 4. SPLIT MAIN WORKSPACE: STAGE (SWIMLANES / CHRONICLE) + DOCKED INSPECTOR -->
+      <div class="flex-1 flex min-h-0 overflow-hidden relative">
+        <!-- LEFT/CENTER STAGE -->
+        <div class="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+          <!-- MODE A: INTERACTIVE SWIMLANES -->
+          <div class="flex-1 overflow-auto relative p-3" id="timeline-scroll-viewport">
+            <div id="cortex-timeline-grid" class="xc-tl-grid border border-outline-variant/30 bg-[#080c13] select-none" role="table" aria-label="Sessions on a time axis">
+              <!-- Full-height background vertical rule lines -->
+              <div id="cortex-tl-rules" class="xc-tl-rules" aria-hidden="true"></div>
+              <!-- Cursor guide, playhead & brush selection feedback -->
+              <div id="cortex-tl-feedback" class="xc-tl-feedback" aria-hidden="true">
+                <div id="cortex-tl-brush" class="xc-tl-brush hidden">
+                  <span id="cortex-tl-brush-pill" class="xc-tl-brush-pill"></span>
+                </div>
+                <div id="cortex-tl-cursor" class="xc-tl-cursor hidden">
+                  <span id="cortex-tl-cursor-pill" class="xc-tl-cursor-pill"></span>
+                </div>
+                <div id="cortex-tl-playhead" class="xc-tl-playhead hidden"></div>
+              </div>
+
+              <!-- Sticky Axis Head -->
+              <div class="xc-tl-head">
+                <div class="xc-tl-caption">
+                  <span>SESSION SWIMLANES</span>
+                  <div class="flex items-center gap-1">
+                    <button id="btn-timeline-expand-all" onclick="window.toggleExpandAllTimelineLanes()" type="button" class="text-[8px] px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer" title="Expand or collapse all visible lanes">EXPAND ALL</button>
+                    <button id="btn-timeline-all-time" onclick="resetTimelineZoom()" type="button" class="hidden text-[8px] px-1.5 py-0.5 bg-primary-container text-on-primary-container font-bold cursor-pointer">ALL TIME</button>
+                  </div>
+                </div>
+                <div id="cortex-tl-ticks" class="xc-tl-ticks" title="Drag to zoom window · Scroll wheel to zoom · Shift+Drag to pan">
+                  <!-- Dynamically populated time ticks -->
+                </div>
+              </div>
+
+              <!-- Session Lanes injected dynamically by renderCortexTimeline() -->
+              <div id="cortex-lanes-container" class="contents">
+                <div class="p-8 text-neutral-400 font-mono text-xs italic col-span-2 text-center">Loading ledger session lanes...</div>
+              </div>
+            </div>
           </div>
-          <button onclick="window.clearTimelineSearch()" id="btn-clear-tl-search" class="hidden text-[8px] text-slate-400 hover:text-white px-1 cursor-pointer">CLEAR</button>
+
+          <!-- MODE B: UNIFIED CHRONICLE EVENT STREAM -->
+          <div id="timeline-chronicle-view" class="hidden flex-1 overflow-auto bg-[#070a0f]">
+            <div class="sticky top-0 z-10 grid grid-cols-[110px_62px_84px_120px_minmax(0,1fr)_90px] gap-2.5 px-3.5 py-2 bg-[#0a0f18] border-b border-outline-variant/30 font-mono text-[9px] font-bold text-slate-400 uppercase">
+              <span>TIMESTAMP</span>
+              <span>DELTA</span>
+              <span>TYPE</span>
+              <span>AGENT / SESSION</span>
+              <span>EVENT SUMMARY</span>
+              <span class="text-right">ACTION</span>
+            </div>
+            <div id="timeline-chronicle-list" class="divide-y divide-slate-800/40">
+              <!-- Dynamically populated chronological event stream -->
+            </div>
+          </div>
+
+          <!-- FLOATING HOVER TELEMETRY HUD -->
+          <div id="timeline-hover-hud" class="xc-hover-hud hidden"></div>
         </div>
 
-        <div class="flex items-center gap-3">
-          <!-- Causal Analysis Trigger in Timeline Strip -->
-          <button onclick="window.openCausalAnalysis()" class="px-2.5 py-0.5 rounded-none bg-gradient-to-r from-purple-500/20 to-cyan-500/20 hover:from-purple-500/30 hover:to-cyan-500/30 border border-purple-500/40 hover:border-cyan-400 text-purple-200 hover:text-white font-bold text-[9px] flex items-center gap-1.5 transition-all cursor-pointer shadow-sm" title="Open Bayesian Markov Causal Chain Analysis">
-            <span class="material-symbols-outlined text-[12px] text-purple-400 animate-pulse">insights</span>
-            <span>PROBABILISTIC CAUSAL ANALYSIS</span>
-          </button>
+        <!-- RIGHT DOCKED LIVE TIMELINE INSPECTOR -->
+        <aside id="timeline-inspector-drawer" class="xc-tl-inspector">
+          <div class="px-3 py-2 bg-[#0a0f18] border-b border-outline-variant/30 flex items-center justify-between font-mono text-[10px] shrink-0">
+            <div class="flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[14px] text-cyan-400">query_stats</span>
+              <span id="tl-insp-header-title" class="font-bold text-white tracking-wide">EVENT INSPECTOR</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" onclick="window.stepTimelineEvent(-1)" class="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] cursor-pointer" title="Previous Event [←]">◀</button>
+              <button type="button" onclick="window.stepTimelineEvent(1)" class="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] cursor-pointer" title="Next Event [→]">▶</button>
+              <button type="button" onclick="window.toggleTimelineInspector(false)" class="px-1.5 py-0.5 text-slate-400 hover:text-white text-[10px] cursor-pointer" title="Close Inspector">✕</button>
+            </div>
+          </div>
+          <div id="timeline-inspector-body" class="flex-1 overflow-y-auto p-3 font-mono text-[10px] space-y-3 scrollbar-thin">
+            <!-- Dynamically populated by renderTimelineInspector() -->
+          </div>
+        </aside>
+      </div>
 
+      <!-- 5. COMPACT FOOTER: TELEMETRY, PAGINATION & KEYBOARD HINTS -->
+      <footer class="w-full bg-[#0a0f18] border-t border-outline-variant/30 px-3 py-1.5 font-mono text-[9px] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2.5 text-slate-400">
+          <span id="timeline-footer-span" class="text-primary font-bold">--</span>
+          <span class="text-slate-700">|</span>
+          <span id="timeline-cursor-timestamp" class="text-[#00ffa3] font-bold hidden"></span>
+          <span class="hidden lg:inline text-slate-500">Wheel: Zoom · Drag: Brush · Shift+Drag: Pan · Space: Play · ←/→: Step Event · Esc: Reset</span>
+        </div>
+
+        <div class="flex items-center gap-2">
           <!-- Pagination Controller -->
-          <div class="flex items-center gap-1 bg-surface-container-low border border-outline-variant/30 rounded-none p-0.5 text-[9px]">
-            <button onclick="window.prevTimelinePage()" id="btn-tl-prev" class="px-2 py-0.5 text-slate-400 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer">◀ PREV</button>
+          <div class="flex items-center gap-1 bg-[#060910] border border-outline-variant/30 p-0.5 text-[9px]">
+            <button onclick="window.prevTimelinePage()" id="btn-tl-prev" type="button" class="px-2 py-0.5 text-slate-400 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer">◀ PREV</button>
             <span id="timeline-page-info" class="px-2 py-0.5 font-bold text-cyan-300">PAGE 1 / 1</span>
-            <button onclick="window.nextTimelinePage()" id="btn-tl-next" class="px-2 py-0.5 text-slate-400 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer">NEXT ▶</button>
+            <button onclick="window.nextTimelinePage()" id="btn-tl-next" type="button" class="px-2 py-0.5 text-slate-400 hover:text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer">NEXT ▶</button>
             <select id="timeline-page-size-select" onchange="window.setTimelinePageSize(this.value)" class="bg-[#0b101d] text-slate-300 border-l border-outline-variant/30 px-1.5 py-0.5 text-[9px] outline-none cursor-pointer">
               <option value="25">25 LANES</option>
               <option value="50">50 LANES</option>
@@ -2219,53 +2589,7 @@
               <option value="all">ALL LANES</option>
             </select>
           </div>
-        </div>
-      </section>
-
-      <!-- MAIN MULTI-LANE CHRONOLOGICAL TIMELINE (CORTEX ARCHITECTURE) -->
-      <div class="flex-1 overflow-auto relative p-4" id="timeline-scroll-viewport">
-        <div id="cortex-timeline-grid" class="xc-tl-grid border border-outline-variant/30 bg-[#090c12] shadow-2xl select-none" role="table" aria-label="Sessions on a time axis">
-          <!-- Full-height background vertical rule lines -->
-          <div id="cortex-tl-rules" class="xc-tl-rules" aria-hidden="true"></div>
-          <!-- Cursor guide & brush selection feedback -->
-          <div id="cortex-tl-feedback" class="xc-tl-feedback" aria-hidden="true">
-            <div id="cortex-tl-brush" class="xc-tl-brush hidden"></div>
-            <div id="cortex-tl-cursor" class="xc-tl-cursor hidden"></div>
-          </div>
-
-          <!-- Axis Head -->
-          <div class="xc-tl-head">
-            <div class="xc-tl-caption">
-              <span>ACTIVE SESSION</span>
-              <button id="btn-timeline-all-time" onclick="resetTimelineZoom()" type="button" class="hidden text-[9px] px-1.5 py-0.5 bg-primary-container text-on-primary-container font-bold rounded-none">All time</button>
-            </div>
-            <div id="cortex-tl-ticks" class="xc-tl-ticks">
-              <!-- Dynamically populated time ticks -->
-            </div>
-          </div>
-
-          <!-- Session Lanes injected dynamically by renderCortexTimeline() -->
-          <div id="cortex-lanes-container" class="contents">
-            <div class="p-8 text-neutral-400 font-mono text-xs italic col-span-2 text-center">Loading ledger session lanes...</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- BOTTOM CAPTION, TELEMETRY & SEMANTIC LEGEND BAR -->
-      <footer class="w-full bg-surface-container-lowest border-t border-outline-variant/30 px-4 py-2 font-mono text-[10px] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div class="flex items-center gap-3">
-          <span id="timeline-footer-span" class="text-primary font-bold">--</span>
-          <span class="text-outline">|</span>
-          <span class="text-outline">Click lane/mark to inspect · Drag axis to zoom window · Escape to reset</span>
-          <span id="timeline-cursor-timestamp" class="text-secondary-container font-semibold hidden"></span>
-        </div>
-
-        <div class="flex items-center gap-4 text-[9px] text-outline">
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-none bg-[#a855f7]"></span> Turn Exchange</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-none bg-primary-container"></span> Tool Execution</span>
-          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rotate-45 border-2 border-secondary-container inline-block"></span> Merkle Root Anchor</span>
-          <span class="flex items-center gap-1.5"><span class="w-1.5 h-3 bg-[#f43f5e] inline-block"></span> Policy Check</span>
-          <span class="text-secondary-container font-bold">✓ AIS 1.000</span>
+          <span class="text-[#00ffa3] font-bold">✓ AIS 1.000</span>
         </div>
       </footer>
     </div>
@@ -21405,13 +21729,30 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     window.selectRealDialogueStep = selectRealDialogueStep;
 
     // =========================================================================
-    // CORTEX-INSPIRED MULTI-LANE CHRONOLOGICAL TIMELINE ENGINE
+    // CORTEX TIMELINE v4 — TEMPORAL COMMAND DECK ENGINE
     // =========================================================================
     let timelineSessionsData = [];
     let timelineSessionDetails = new Map();
     let timelineTimeWindow = null; // { from: ms, to: ms }
+    let timelineFullDomain = null; // { from: ms, to: ms }
+    let timelineActiveDomain = null; // { from: ms, to: ms }
     let timelineFilterType = 'all'; // 'all', 'anchored', 'tools'
+    let timelineViewMode = 'swimlanes'; // 'swimlanes' | 'chronicle'
+    let timelineGroupByAgent = false;
+    let timelineActivePreset = 'all';
+    let timelineSelectedAgentChip = null; // null = all
+    let timelineLayers = { exchange: true, tool: true, root: true, causal: true };
+    let timelineExpandedLanes = new Set();
+    let timelineCollapsedAgentGroups = new Set();
+    let timelineInspectorOpen = true;
     let timelineGesture = null;
+    let timelineMinimapGesture = null;
+    let timelineInteractionBound = false;
+
+    let allTimelineMarks = [];
+    let activeTimelineSelectedMarkId = null;
+    let activeTimelineSelectedSessionId = null;
+    let timelineLastReplayMarkId = null;
 
     function shortDay(timeMs) {
       const d = new Date(timeMs);
@@ -21423,10 +21764,24 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       return `${d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })} ${d.toTimeString().substring(0, 8)}`;
     }
 
+    function formatDurationShort(ms) {
+      const abs = Math.max(0, Math.round(ms));
+      if (abs < 1000) return `${abs}ms`;
+      const sec = Math.floor(abs / 1000);
+      if (sec < 60) return `${sec}s`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}m ${sec % 60}s`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}h ${min % 60}m`;
+      const days = Math.floor(hr / 24);
+      return `${days}d ${hr % 24}h`;
+    }
+
     function tickStep(spanMs) {
       const HOUR = 3_600_000;
       const DAY = 24 * HOUR;
-      if (spanMs <= 60_000) return 10_000;
+      if (spanMs <= 30_000) return 5_000;
+      if (spanMs <= 120_000) return 15_000;
       if (spanMs <= 600_000) return 60_000;
       if (spanMs <= 3_600_000) return 300_000;
       if (spanMs <= 6 * HOUR) return HOUR;
@@ -21441,17 +21796,34 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const align = new Date(domain.from);
       if (step >= 24 * 3_600_000) align.setHours(0, 0, 0, 0);
       else if (step >= 3_600_000) align.setMinutes(0, 0, 0);
-      else align.setSeconds(0, 0);
+      else if (step >= 60_000) align.setSeconds(0, 0);
+      else align.setMilliseconds(0);
 
-      const HOUR = 3_600_000;
-      const DAY = 24 * HOUR;
-
+      const DAY = 24 * 3_600_000;
       for (let t = align.getTime(); t <= domain.to && out.length < 24; t += step) {
         if (t < domain.from) continue;
-        const label = step >= DAY ? shortDay(t) : shortStamp(t).slice(5);
-        out.push({ at: t, label: label });
+        const label = step >= DAY ? shortDay(t) : new Date(t).toTimeString().substring(0, 8);
+        out.push({ at: t, label });
       }
       return out;
+    }
+
+    function getTimelineAgentId(lane) {
+      if (!lane) return 'agent';
+      return (lane.agent_id && lane.agent_id !== 'unknown')
+        ? lane.agent_id.toLowerCase()
+        : ((lane.session_id || '').split('_')[1] || 'agent').toLowerCase();
+    }
+
+    function getTimelineAgentBadgeClass(agentId) {
+      if (agentId === 'hermes' || agentId === 'quant') return 'text-[#00ffa3] bg-[#00ffa3]/15 border border-[#00ffa3]/35';
+      if (agentId === 'agy') return 'text-cyan-300 bg-cyan-500/15 border border-cyan-500/35';
+      if (agentId === 'claude') return 'text-[#ddb7ff] bg-purple-500/15 border border-purple-500/35';
+      if (agentId === 'cortex') return 'text-emerald-300 bg-emerald-500/15 border border-emerald-500/35';
+      if (agentId === 'cursor') return 'text-sky-300 bg-sky-500/15 border border-sky-500/35';
+      if (agentId === 'shield') return 'text-rose-300 bg-rose-500/15 border border-rose-500/35';
+      if (agentId === 'deepseek') return 'text-amber-300 bg-amber-500/15 border border-amber-500/35';
+      return 'text-slate-300 bg-slate-800 border border-slate-700';
     }
 
     window.loadCortexTimelineData = async function() {
@@ -21462,10 +21834,9 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         const sessions = data.sessions || [];
         timelineSessionsData = sessions;
 
-        // Fetch detailed turns for each session in parallel
         await Promise.all(sessions.map(async (s) => {
           try {
-            const detailResp = await fetch(`/api/sessions/${s.session_id}`);
+            const detailResp = await fetch(`/api/sessions/${encodeURIComponent(s.session_id)}`);
             if (detailResp.ok) {
               const detail = await detailResp.json();
               timelineSessionDetails.set(s.session_id, detail);
@@ -21500,39 +21871,486 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       });
     }
 
-    let allTimelineMarks = [];
-    let activeTimelineSelectedMarkId = null;
-
     function findNearestTimelineMark(at, laneId) {
-      let candidateMarks = [];
-      if (laneId) {
-        candidateMarks = allTimelineMarks.filter(m => m.sessionId === laneId);
-      }
-      if (candidateMarks.length === 0) {
-        candidateMarks = allTimelineMarks;
-      }
+      let candidateMarks = laneId ? allTimelineMarks.filter(m => m.sessionId === laneId) : allTimelineMarks;
+      if (candidateMarks.length === 0) candidateMarks = allTimelineMarks;
       if (candidateMarks.length === 0) return null;
-      return candidateMarks.reduce((best, next) => {
-        return (!best || Math.abs(next.time - at) < Math.abs(best.time - at)) ? next : best;
-      }, null);
+      return candidateMarks.reduce((best, next) => (!best || Math.abs(next.time - at) < Math.abs(best.time - at)) ? next : best, null);
     }
 
-    async function selectTimelineMark(mark) {
-      activeTimelineSelectedMarkId = mark.id;
-      document.querySelectorAll('.xc-mark').forEach(el => {
-        el.dataset.selected = (el.dataset.markId === mark.id) ? 'true' : 'false';
+    function updateTimelineSelectionDOM() {
+      document.querySelectorAll('.xc-mark, .xc-sub-pill, .xc-chronicle-row').forEach(el => {
+        el.dataset.selected = (el.dataset.markId === activeTimelineSelectedMarkId) ? 'true' : 'false';
       });
-      document.querySelectorAll('.xc-lane').forEach(el => {
-        el.dataset.selected = (el.dataset.lane === mark.sessionId) ? 'true' : 'false';
+      document.querySelectorAll('.xc-lane-label, .xc-lane-track').forEach(el => {
+        el.dataset.selected = (el.dataset.lane === activeTimelineSelectedSessionId) ? 'true' : 'false';
       });
+    }
 
-      await selectSession(mark.sessionId);
-      if (mark.turnIdx !== undefined) {
-        replayTurn = mark.turnIdx + 1;
-        if (typeof renderReplayTurns === 'function') renderReplayTurns();
+    async function selectTimelineMark(mark, opts = {}) {
+      if (!mark) return;
+      activeTimelineSelectedMarkId = mark.id;
+      activeTimelineSelectedSessionId = mark.sessionId;
+      updateTimelineSelectionDOM();
+      renderTimelineInspector();
+
+      if (!opts.skipGlobalSelect && typeof selectSession === 'function') {
+        await selectSession(mark.sessionId);
+        if (mark.turnIdx !== undefined) {
+          replayTurn = mark.turnIdx + 1;
+          if (typeof renderReplayTurns === 'function') renderReplayTurns();
+        }
+      }
+    }
+    window.selectTimelineMark = selectTimelineMark;
+
+    function selectTimelineLane(sessionId) {
+      activeTimelineSelectedSessionId = sessionId;
+      activeTimelineSelectedMarkId = null;
+      updateTimelineSelectionDOM();
+      renderTimelineInspector();
+      if (typeof selectSession === 'function') selectSession(sessionId);
+    }
+
+    // -------------------------------------------------------------------------
+    // FLOATING HOVER TELEMETRY HUD
+    // -------------------------------------------------------------------------
+    function showTimelineHoverHud(e, mark, lane) {
+      const hud = document.getElementById('timeline-hover-hud');
+      if (!hud || !mark) return;
+      const agentId = getTimelineAgentId(lane);
+      const clsLabel = mark.cls === 'exchange' ? 'TURN EXCHANGE' : mark.cls === 'tool' ? 'TOOL EXECUTION' : mark.cls === 'root' ? 'MERKLE ROOT ANCHOR' : 'EVENT';
+      const clsColor = mark.cls === 'exchange' ? 'text-purple-300 border-purple-500/50 bg-purple-500/15'
+        : mark.cls === 'tool' ? 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15'
+        : 'text-emerald-300 border-emerald-500/50 bg-emerald-500/15';
+
+      const prevMarkIdx = allTimelineMarks.findIndex(m => m.id === mark.id) - 1;
+      const deltaStr = (prevMarkIdx >= 0 && allTimelineMarks[prevMarkIdx].sessionId === mark.sessionId)
+        ? `+${formatDurationShort(mark.time - allTimelineMarks[prevMarkIdx].time)}`
+        : 'START';
+
+      hud.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <span class="px-1.5 py-0.5 text-[8px] font-bold border ${clsColor}">${clsLabel}</span>
+          <span class="text-[8px] text-slate-400">${escapeHtml(shortStamp(mark.time))}</span>
+        </div>
+        <div class="flex items-center justify-between text-[9px] mb-1">
+          <span class="font-bold text-white uppercase">${escapeHtml(agentId)} · ${escapeHtml((mark.sessionId || '').replace(/^sess_/, '').substring(0, 14))}</span>
+          <span class="text-[#00ffa3] font-bold">${escapeHtml(deltaStr)}</span>
+        </div>
+        <div class="text-[9.5px] text-slate-300 leading-snug break-words max-h-20 overflow-hidden">
+          ${escapeHtml(mark.summary || mark.title || '')}
+        </div>
+        <div class="mt-1.5 pt-1 border-t border-slate-800 flex items-center justify-between text-[8px] text-slate-500">
+          <span>Click: Inspect</span>
+          <span>Right-click: Actions</span>
+        </div>
+      `;
+
+      hud.classList.remove('hidden');
+      positionTimelineHoverHud(e);
+    }
+
+    function positionTimelineHoverHud(e) {
+      const hud = document.getElementById('timeline-hover-hud');
+      if (!hud || hud.classList.contains('hidden')) return;
+      const w = 292;
+      const h = hud.offsetHeight || 120;
+      let x = e.clientX + 16;
+      let y = e.clientY + 14;
+      if (x + w > window.innerWidth - 12) x = Math.max(12, e.clientX - w - 16);
+      if (y + h > window.innerHeight - 12) y = Math.max(12, e.clientY - h - 14);
+      hud.style.left = `${x}px`;
+      hud.style.top = `${y}px`;
+    }
+
+    function hideTimelineHoverHud() {
+      const hud = document.getElementById('timeline-hover-hud');
+      if (hud) hud.classList.add('hidden');
+    }
+
+    // -------------------------------------------------------------------------
+    // DOCKED LIVE TIMELINE INSPECTOR
+    // -------------------------------------------------------------------------
+    window.toggleTimelineInspector = function(forceState) {
+      timelineInspectorOpen = (typeof forceState === 'boolean') ? forceState : !timelineInspectorOpen;
+      const drawer = document.getElementById('timeline-inspector-drawer');
+      const btn = document.getElementById('btn-tl-inspector-toggle');
+      if (drawer) drawer.classList.toggle('hidden', !timelineInspectorOpen);
+      if (btn) {
+        btn.className = timelineInspectorOpen
+          ? 'px-2 py-1 bg-cyan-500/15 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/25 font-bold text-[9px] flex items-center gap-1 cursor-pointer transition-colors'
+          : 'px-2 py-1 bg-[#0b101d] border border-outline-variant/40 text-slate-400 hover:text-white font-bold text-[9px] flex items-center gap-1 cursor-pointer transition-colors';
+      }
+      if (timelineInspectorOpen) renderTimelineInspector();
+    };
+
+    window.copyTimelineText = function(text, label) {
+      if (!text) return;
+      navigator.clipboard?.writeText(text).then(() => {
+        if (typeof window.showToast === 'function') window.showToast(`Copied ${label || 'text'} to clipboard`);
+      });
+    };
+
+    window.tlInspectorAction = function(action, sessionId, turnIdx) {
+      const lane = (timelineSessionsData || []).find(s => s.session_id === sessionId);
+      const mark = allTimelineMarks.find(m => m.id === activeTimelineSelectedMarkId) || null;
+      window.activeTimelineContext = { lane: lane || { session_id: sessionId }, mark };
+      if (action === 'graph' && window.tlCtxJumpToGraph) window.tlCtxJumpToGraph();
+      else if (action === 'flow' && window.activateSessionCausalFlow) window.activateSessionCausalFlow(sessionId);
+      else if (action === 'causal' && window.openCausalAnalysis) window.openCausalAnalysis(sessionId, turnIdx);
+      else if (action === 'rebuild' && window.openSessionRebuilderModal) window.openSessionRebuilderModal(sessionId);
+      else if (action === 'dialogue') {
+        if (typeof switchView === 'function') switchView('dialogue');
+        if (typeof onDialogueSessionChange === 'function') onDialogueSessionChange(sessionId);
+      } else if (action === 'replay') {
+        if (mark && timelineActiveDomain) {
+          const span = Math.max(1, timelineActiveDomain.to - timelineActiveDomain.from);
+          timelineCurrentReplayPct = Math.max(0, Math.min(100, ((mark.time - timelineActiveDomain.from) / span) * 100));
+          applyTimelineReplayPct(timelineCurrentReplayPct);
+        }
+        startTimelineVideoReplay();
+      } else if (action === 'zoom_session' && lane) {
+        zoomToTimelineSession(lane);
+      }
+    };
+
+    function zoomToTimelineSession(lane) {
+      const start = lane.start_time ? new Date(lane.start_time).getTime() : Date.now();
+      const end = lane.end_time ? new Date(lane.end_time).getTime() : (start + 60_000);
+      const pad = Math.max(10_000, (end - start) * 0.1);
+      timelineTimeWindow = { from: start - pad, to: end + pad };
+      timelineActivePreset = 'custom';
+      renderCortexTimeline();
+    }
+
+    function renderTimelineInspector() {
+      const body = document.getElementById('timeline-inspector-body');
+      const headerTitle = document.getElementById('tl-insp-header-title');
+      if (!body) return;
+
+      const selectedMark = activeTimelineSelectedMarkId
+        ? allTimelineMarks.find(m => m.id === activeTimelineSelectedMarkId)
+        : null;
+      const sessionId = selectedMark ? selectedMark.sessionId : activeTimelineSelectedSessionId;
+      const lane = sessionId ? (timelineSessionsData || []).find(s => s.session_id === sessionId) : null;
+
+      if (!selectedMark && !lane) {
+        if (headerTitle) headerTitle.innerText = 'EVENT INSPECTOR';
+        body.innerHTML = `
+          <div class="p-3 bg-[#0b101b] border border-outline-variant/25 space-y-2">
+            <div class="text-cyan-300 font-bold text-[10px]">TEMPORAL COMMAND READY</div>
+            <p class="text-slate-400 text-[9.5px] leading-relaxed">
+              Click any event mark, inline pill, or session lane to inspect prompts, tool invocations, responses, and Merkle provenance in real time.
+            </p>
+          </div>
+          <div class="p-3 bg-[#0a0e17] border border-outline-variant/20 space-y-1.5 text-[9px]">
+            <div class="text-slate-300 font-bold uppercase tracking-wider mb-1">INTERACTION SHORTCUTS</div>
+            <div class="flex justify-between"><span class="text-slate-500">Wheel on axis/grid</span><span class="text-cyan-300">Cursor Zoom</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Drag track / minimap</span><span class="text-cyan-300">Brush Time Window</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Shift + Drag</span><span class="text-cyan-300">Pan Horizontally</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Double-click lane</span><span class="text-cyan-300">Zoom to Session</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Space</span><span class="text-[#00ffa3]">Play / Pause Replay</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">← / →</span><span class="text-[#00ffa3]">Step Prev / Next Event</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">↑ / ↓ · Enter</span><span class="text-[#00ffa3]">Select / Expand Lane</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Esc / 0</span><span class="text-amber-300">Reset Zoom</span></div>
+          </div>
+        `;
+        return;
+      }
+
+      const detail = lane ? timelineSessionDetails.get(lane.session_id) : null;
+      const turns = (detail && detail.turns) ? detail.turns : [];
+      const agentId = getTimelineAgentId(lane);
+      const badgeCls = getTimelineAgentBadgeClass(agentId);
+      const shortId = (sessionId || '').replace(/^sess_/, '');
+
+      if (selectedMark) {
+        const turn = (selectedMark.turnIdx !== undefined && turns[selectedMark.turnIdx]) ? turns[selectedMark.turnIdx] : null;
+        const markIdx = allTimelineMarks.findIndex(m => m.id === selectedMark.id);
+        const clsColor = selectedMark.cls === 'exchange' ? 'text-purple-300 border-purple-500/50 bg-purple-500/15'
+          : selectedMark.cls === 'tool' ? 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15'
+          : 'text-emerald-300 border-emerald-500/50 bg-emerald-500/15';
+        const clsLabel = selectedMark.cls === 'exchange' ? `TURN ${(selectedMark.turnIdx ?? 0) + 1}`
+          : selectedMark.cls === 'tool' ? `TOOL: ${selectedMark.toolName || 'EXEC'}`
+          : 'MERKLE ANCHOR';
+
+        if (headerTitle) headerTitle.innerText = `EVENT ${markIdx + 1} / ${allTimelineMarks.length}`;
+
+        let payloadHtml = '';
+        if (selectedMark.cls === 'tool' && selectedMark.toolCall) {
+          const argsStr = JSON.stringify(selectedMark.toolCall.arguments || {}, null, 2);
+          payloadHtml = `
+            <div class="bg-[#0b111d] border border-cyan-500/30 p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-cyan-300">TOOL INVOCATION</span>
+                <button type="button" onclick="window.copyTimelineText(${JSON.stringify(argsStr)}, 'tool args')" class="text-[8px] text-slate-400 hover:text-white cursor-pointer">COPY JSON</button>
+              </div>
+              <div class="text-white font-bold text-[10.5px]">${escapeHtml(selectedMark.toolCall.name || 'tool_call')}</div>
+              <pre class="text-[9px] text-cyan-100/90 bg-[#060910] p-2 overflow-x-auto max-h-44 border border-slate-800 whitespace-pre-wrap break-all">${escapeHtml(argsStr)}</pre>
+            </div>
+          `;
+        } else if (selectedMark.cls === 'root' && lane) {
+          const rootHash = lane.merkle_root || 'UNANCHORED';
+          payloadHtml = `
+            <div class="bg-[#071512] border border-emerald-500/40 p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[9px] font-bold text-[#00ffa3]">MERKLE STATE ROOT</span>
+                <button type="button" onclick="window.copyTimelineText(${JSON.stringify(rootHash)}, 'merkle root')" class="text-[8px] text-emerald-300 hover:text-white cursor-pointer">COPY HASH</button>
+              </div>
+              <div class="text-[9px] text-emerald-200 break-all bg-[#050d0b] p-2 border border-emerald-500/20">${escapeHtml(rootHash)}</div>
+              <div class="text-[9px] text-slate-400">Session verified across ${turns.length} turn(s) · AIS 1.000</div>
+            </div>
+          `;
+        }
+
+        const turnHtml = turn ? `
+          <div class="bg-[#0b101b] border border-purple-500/30 p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[9px] font-bold text-purple-300">PROMPT (TURN ${(selectedMark.turnIdx ?? 0) + 1})</span>
+              <button type="button" onclick="window.copyTimelineText(${JSON.stringify(turn.prompt_text || '')}, 'prompt')" class="text-[8px] text-slate-400 hover:text-white cursor-pointer">COPY</button>
+            </div>
+            <div class="text-[9.5px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words max-h-40 overflow-y-auto bg-[#060910] p-2 border border-slate-800/80">${escapeHtml(turn.prompt_text || '(empty prompt)')}</div>
+          </div>
+          ${turn.response_text ? `
+          <div class="bg-[#0b101b] border border-slate-700/60 p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[9px] font-bold text-slate-300">MODEL RESPONSE</span>
+              <button type="button" onclick="window.copyTimelineText(${JSON.stringify(turn.response_text || '')}, 'response')" class="text-[8px] text-slate-400 hover:text-white cursor-pointer">COPY</button>
+            </div>
+            <div class="text-[9.5px] text-slate-300 leading-relaxed whitespace-pre-wrap break-words max-h-44 overflow-y-auto bg-[#060910] p-2 border border-slate-800/80">${escapeHtml(turn.response_text)}</div>
+          </div>` : ''}
+          ${turn.turn_hash ? `
+          <div class="flex items-center justify-between px-2 py-1 bg-[#060910] border border-slate-800 text-[8.5px]">
+            <span class="text-slate-500">TURN HASH</span>
+            <span class="text-cyan-300 truncate max-w-[200px]" title="${escapeHtml(turn.turn_hash)}">${escapeHtml(turn.turn_hash)}</span>
+          </div>` : ''}
+        ` : '';
+
+        body.innerHTML = `
+          <div class="space-y-2 pb-2 border-b border-slate-800">
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-1.5 py-0.5 text-[8.5px] font-bold border ${clsColor}">${escapeHtml(clsLabel)}</span>
+              <span class="px-1.5 py-0.5 text-[8.5px] font-bold uppercase ${badgeCls}">${escapeHtml(agentId)}</span>
+            </div>
+            <div class="text-[10px] text-white font-bold truncate" title="${escapeHtml(sessionId)}">${escapeHtml(shortId)}</div>
+            <div class="flex items-center justify-between text-[9px] text-slate-400">
+              <span>${escapeHtml(shortStamp(selectedMark.time))}</span>
+              <button type="button" onclick="window.tlInspectorAction('zoom_session', '${escapeHtml(sessionId)}')" class="text-cyan-300 hover:underline cursor-pointer">ZOOM TO SESSION</button>
+            </div>
+          </div>
+          ${payloadHtml}
+          ${turnHtml}
+          <div class="pt-1 space-y-1.5">
+            <div class="text-[8.5px] text-slate-500 font-bold uppercase tracking-wider">CROSS-VIEW ACTIONS</div>
+            <div class="grid grid-cols-2 gap-1.5 text-[9px] font-bold">
+              <button type="button" onclick="window.tlInspectorAction('graph', '${escapeHtml(sessionId)}', ${selectedMark.turnIdx ?? 'null'})" class="px-2 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">hub</span>3D GRAPH
+              </button>
+              <button type="button" onclick="window.tlInspectorAction('flow', '${escapeHtml(sessionId)}')" class="px-2 py-1.5 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">insights</span>3D FLOW
+              </button>
+              <button type="button" onclick="window.tlInspectorAction('dialogue', '${escapeHtml(sessionId)}')" class="px-2 py-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">forum</span>DIALOGUE
+              </button>
+              <button type="button" onclick="window.tlInspectorAction('replay', '${escapeHtml(sessionId)}')" class="px-2 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">play_circle</span>REPLAY HERE
+              </button>
+              <button type="button" onclick="window.tlInspectorAction('rebuild', '${escapeHtml(sessionId)}')" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">history_edu</span>REBUILD
+              </button>
+              <button type="button" onclick="window.tlInspectorAction('causal', '${escapeHtml(sessionId)}', ${selectedMark.turnIdx ?? 'null'})" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-purple-200 cursor-pointer flex items-center justify-center gap-1">
+                <span class="material-symbols-outlined text-[12px]">account_tree</span>BAYES DAG
+              </button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // Session Overview Mode
+      if (headerTitle) headerTitle.innerText = 'SESSION OVERVIEW';
+      const startMs = lane.start_time ? new Date(lane.start_time).getTime() : Date.now();
+      const endMs = lane.end_time ? new Date(lane.end_time).getTime() : startMs;
+      const durStr = formatDurationShort(endMs - startMs);
+      const sessionMarks = allTimelineMarks.filter(m => m.sessionId === lane.session_id);
+
+      const turnListHtml = turns.slice(0, 40).map((t, idx) => {
+        const markId = `${lane.session_id}_turn_${idx}`;
+        const tStamp = t.created_at ? new Date(t.created_at).toTimeString().substring(0, 8) : `#${idx + 1}`;
+        const toolCount = (t.tool_calls && t.tool_calls.length) || 0;
+        return `
+          <button type="button" onclick="window.jumpToTimelineMarkById('${escapeHtml(markId)}')" class="w-full text-left p-2 bg-[#0b101b] hover:bg-[#131c2e] border border-slate-800/80 hover:border-cyan-500/40 transition-colors cursor-pointer space-y-0.5">
+            <div class="flex items-center justify-between text-[8.5px]">
+              <span class="text-purple-300 font-bold">TURN ${idx + 1}</span>
+              <span class="text-slate-500">${escapeHtml(tStamp)}${toolCount ? ` · <span class="text-cyan-300">${toolCount} tools</span>` : ''}</span>
+            </div>
+            <div class="text-[9px] text-slate-300 truncate">${escapeHtml((t.prompt_text || '(empty)').substring(0, 80))}</div>
+          </button>
+        `;
+      }).join('');
+
+      body.innerHTML = `
+        <div class="space-y-2 pb-2 border-b border-slate-800">
+          <div class="flex items-center justify-between">
+            <span class="px-1.5 py-0.5 text-[8.5px] font-bold uppercase ${badgeCls}">${escapeHtml(agentId)}</span>
+            <span class="text-[8.5px] font-bold ${lane.merkle_root ? 'text-[#00ffa3]' : 'text-amber-300'}">${lane.merkle_root ? 'MERKLE ROOTED' : 'OPEN SESSION'}</span>
+          </div>
+          <div class="text-[10.5px] text-white font-bold break-all">${escapeHtml(lane.session_id)}</div>
+          <div class="grid grid-cols-3 gap-1.5 text-center text-[9px]">
+            <div class="p-1.5 bg-[#0b101b] border border-slate-800"><div class="text-slate-500 text-[8px]">TURNS</div><div class="text-purple-300 font-bold">${lane.turn_count || turns.length}</div></div>
+            <div class="p-1.5 bg-[#0b101b] border border-slate-800"><div class="text-slate-500 text-[8px]">TOOLS</div><div class="text-cyan-300 font-bold">${lane.tool_execution_count || 0}</div></div>
+            <div class="p-1.5 bg-[#0b101b] border border-slate-800"><div class="text-slate-500 text-[8px]">DURATION</div><div class="text-white font-bold">${escapeHtml(durStr)}</div></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 text-[9px] font-bold">
+          <button type="button" onclick="window.tlInspectorAction('zoom_session', '${escapeHtml(lane.session_id)}')" class="px-2 py-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 cursor-pointer">ZOOM TO FIT</button>
+          <button type="button" onclick="window.toggleTimelineLaneExpand('${escapeHtml(lane.session_id)}')" class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white cursor-pointer">${timelineExpandedLanes.has(lane.session_id) ? 'COLLAPSE LANE' : 'EXPAND WATERFALL'}</button>
+          <button type="button" onclick="window.tlInspectorAction('flow', '${escapeHtml(lane.session_id)}')" class="px-2 py-1.5 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/40 text-purple-200 cursor-pointer">3D CAUSAL FLOW</button>
+          <button type="button" onclick="window.tlInspectorAction('dialogue', '${escapeHtml(lane.session_id)}')" class="px-2 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer">OPEN DIALOGUE</button>
+        </div>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+            <span>TURN JUMP LIST (${turns.length})</span>
+            <span>${sessionMarks.length} VISIBLE MARKS</span>
+          </div>
+          <div class="space-y-1 max-h-[340px] overflow-y-auto pr-0.5">
+            ${turnListHtml || '<div class="text-slate-500 italic text-[9px]">No recorded turns in this session.</div>'}
+          </div>
+        </div>
+      `;
+    }
+
+    window.jumpToTimelineMarkById = function(markId) {
+      const m = allTimelineMarks.find(x => x.id === markId);
+      if (m) selectTimelineMark(m);
+    };
+
+    // -------------------------------------------------------------------------
+    // VIEW CONTROLS: MODE, GROUPING, PRESETS, LAYERS, AGENT CHIPS, EXPAND
+    // -------------------------------------------------------------------------
+    window.setTimelineViewMode = function(mode) {
+      timelineViewMode = (mode === 'chronicle') ? 'chronicle' : 'swimlanes';
+      document.querySelectorAll('#timeline-mode-switch button').forEach(btn => {
+        const active = btn.dataset.tlmode === timelineViewMode;
+        btn.className = active
+          ? 'px-2 py-0.5 bg-primary-container text-on-primary-container flex items-center gap-1 cursor-pointer'
+          : 'px-2 py-0.5 text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer';
+      });
+      const swimEl = document.getElementById('timeline-scroll-viewport');
+      const chronEl = document.getElementById('timeline-chronicle-view');
+      if (swimEl) swimEl.classList.toggle('hidden', timelineViewMode !== 'swimlanes');
+      if (chronEl) chronEl.classList.toggle('hidden', timelineViewMode !== 'chronicle');
+      renderCortexTimeline();
+    };
+
+    window.toggleTimelineGroupByAgent = function() {
+      timelineGroupByAgent = !timelineGroupByAgent;
+      const btn = document.getElementById('btn-tl-group-agent');
+      if (btn) {
+        btn.className = timelineGroupByAgent
+          ? 'px-2 py-1 bg-cyan-500/20 border border-cyan-400 text-cyan-200 text-[9px] font-bold flex items-center gap-1 cursor-pointer transition-colors'
+          : 'px-2 py-1 bg-[#0b101d] border border-outline-variant/40 text-slate-300 hover:text-white hover:border-cyan-400/50 text-[9px] font-bold flex items-center gap-1 cursor-pointer transition-colors';
+      }
+      renderCortexTimeline();
+    };
+
+    window.setTimelineRangePreset = function(preset) {
+      timelineActivePreset = preset;
+      const anchorEnd = (timelineFullDomain && timelineFullDomain.to) ? timelineFullDomain.to : Date.now();
+      const HOUR = 3_600_000;
+      if (preset === 'all') {
+        timelineTimeWindow = null;
+      } else if (preset === '1h') {
+        timelineTimeWindow = { from: anchorEnd - HOUR, to: anchorEnd };
+      } else if (preset === '6h') {
+        timelineTimeWindow = { from: anchorEnd - 6 * HOUR, to: anchorEnd };
+      } else if (preset === '24h') {
+        timelineTimeWindow = { from: anchorEnd - 24 * HOUR, to: anchorEnd };
+      } else if (preset === '7d') {
+        timelineTimeWindow = { from: anchorEnd - 7 * 24 * HOUR, to: anchorEnd };
+      }
+      renderCortexTimeline();
+    };
+
+    window.toggleTimelineLayer = function(layer) {
+      if (!(layer in timelineLayers)) return;
+      timelineLayers[layer] = !timelineLayers[layer];
+      document.querySelectorAll('#timeline-layer-toggles button').forEach(btn => {
+        const l = btn.dataset.tlayer;
+        if (!l) return;
+        btn.style.opacity = timelineLayers[l] ? '1' : '0.35';
+      });
+      renderCortexTimeline();
+    };
+
+    window.toggleTimelineAgentChip = function(agentId) {
+      timelineSelectedAgentChip = (timelineSelectedAgentChip === agentId) ? null : agentId;
+      window.timelineCurrentPage = 1;
+      renderCortexTimeline();
+    };
+
+    window.toggleTimelineLaneExpand = function(sessionId) {
+      if (timelineExpandedLanes.has(sessionId)) timelineExpandedLanes.delete(sessionId);
+      else timelineExpandedLanes.add(sessionId);
+      renderCortexTimeline();
+    };
+
+    window.toggleExpandAllTimelineLanes = function() {
+      const btn = document.getElementById('btn-timeline-expand-all');
+      if (timelineExpandedLanes.size > 0) {
+        timelineExpandedLanes.clear();
+        if (btn) btn.innerText = 'EXPAND ALL';
+      } else {
+        document.querySelectorAll('.xc-lane-label[data-lane]').forEach(el => {
+          if (el.dataset.lane) timelineExpandedLanes.add(el.dataset.lane);
+        });
+        if (btn) btn.innerText = 'COLLAPSE ALL';
+      }
+      renderCortexTimeline();
+    };
+
+    window.stepTimelineEvent = function(dir) {
+      pauseTimelineVideoReplay();
+      if (!allTimelineMarks || allTimelineMarks.length === 0) return;
+      const sorted = [...allTimelineMarks].sort((a, b) => a.time - b.time);
+      let idx = sorted.findIndex(m => m.id === activeTimelineSelectedMarkId);
+      if (idx === -1) idx = dir > 0 ? 0 : sorted.length - 1;
+      else idx = Math.max(0, Math.min(sorted.length - 1, idx + dir));
+      const nextMark = sorted[idx];
+      if (!nextMark) return;
+      selectTimelineMark(nextMark);
+      if (timelineActiveDomain) {
+        const span = Math.max(1, timelineActiveDomain.to - timelineActiveDomain.from);
+        const pctPos = Math.max(0, Math.min(100, ((nextMark.time - timelineActiveDomain.from) / span) * 100));
+        timelineCurrentReplayPct = pctPos;
+        updateTimelinePlayheadVisuals(pctPos, nextMark.time);
+      }
+    };
+
+    function updateTimelinePlayheadVisuals(pctPos, timeMs) {
+      const scrubber = document.getElementById('timeline-video-scrubber');
+      const timeLabel = document.getElementById('timeline-video-time-label');
+      const playhead = document.getElementById('cortex-tl-playhead');
+      const miniPlayhead = document.getElementById('timeline-minimap-playhead');
+      if (scrubber) scrubber.value = pctPos;
+      if (playhead) {
+        playhead.classList.remove('hidden');
+        playhead.style.left = `${pctPos}%`;
+      }
+      if (miniPlayhead && timelineFullDomain && timeMs !== undefined) {
+        const fullPct = ((timeMs - timelineFullDomain.from) / Math.max(1, timelineFullDomain.to - timelineFullDomain.from)) * 100;
+        miniPlayhead.classList.remove('hidden');
+        miniPlayhead.style.left = `${Math.max(0, Math.min(100, fullPct))}%`;
+      }
+      if (timeLabel && timeMs !== undefined) {
+        timeLabel.innerText = shortStamp(timeMs);
       }
     }
 
+    // -------------------------------------------------------------------------
+    // MAIN RENDERER (SWIMLANES + CHRONICLE + MINIMAP + AGENT CHIPS)
+    // -------------------------------------------------------------------------
     function renderCortexTimeline() {
       const lanesContainer = document.getElementById('cortex-lanes-container');
       const rulesContainer = document.getElementById('cortex-tl-rules');
@@ -21544,49 +22362,70 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const sessions = timelineSessionsData || [];
       if (sessions.length === 0) {
         lanesContainer.innerHTML = `<div class="p-8 text-neutral-400 font-mono text-xs italic col-span-2 text-center">No agent sessions recorded in the local ledger.</div>`;
+        renderTimelineInspector();
         return;
       }
 
-      // Compute total metrics
+      // Compute KPIs & agent counts
       let totalExchanges = 0;
       let totalAnchors = 0;
+      const agentCounts = new Map();
       sessions.forEach(s => {
         totalExchanges += (s.turn_count || 0);
         if (s.merkle_root) totalAnchors++;
+        const ag = getTimelineAgentId(s);
+        agentCounts.set(ag, (agentCounts.get(ag) || 0) + 1);
       });
 
       const sCountEl = document.getElementById('timeline-sessions-count');
-      if (sCountEl) sCountEl.innerText = `${sessions.length} ACTIVE`;
+      if (sCountEl) sCountEl.innerText = `${sessions.length}`;
       const eCountEl = document.getElementById('timeline-exchanges-count');
-      if (eCountEl) eCountEl.innerText = `${totalExchanges} REIFIED`;
+      if (eCountEl) eCountEl.innerText = `${totalExchanges}`;
       const aCountEl = document.getElementById('timeline-anchors-count');
-      if (aCountEl) aCountEl.innerText = `${totalAnchors} ROOTED`;
+      if (aCountEl) aCountEl.innerText = `${totalAnchors}`;
 
-      // Populate targeted session selector options
+      // Render dynamic Agent Harness Chips
+      const chipsEl = document.getElementById('timeline-agent-chips');
+      if (chipsEl) {
+        const sortedAgents = [...agentCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+        chipsEl.innerHTML = sortedAgents.map(([ag, count]) => {
+          const isSelected = timelineSelectedAgentChip === ag;
+          const activeCls = isSelected
+            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+            : 'bg-[#0b101d] border-outline-variant/30 text-slate-400 hover:text-white';
+          return `<button type="button" onclick="window.toggleTimelineAgentChip('${escapeHtml(ag)}')" class="px-1.5 py-0.5 border uppercase cursor-pointer ${activeCls}">${escapeHtml(ag)} <span class="opacity-65">${count}</span></button>`;
+        }).join('');
+      }
+
+      // Update Range Preset buttons
+      document.querySelectorAll('#timeline-range-presets button').forEach(btn => {
+        const active = btn.dataset.trange === (timelineTimeWindow ? timelineActivePreset : 'all');
+        btn.className = active
+          ? 'px-1.5 py-0.5 bg-primary-container text-on-primary-container cursor-pointer'
+          : 'px-1.5 py-0.5 text-slate-400 hover:text-white cursor-pointer';
+      });
+
+      // Populate targeted session selector
       const sessSelect = document.getElementById('timeline-replay-session-select');
       if (sessSelect) {
         const currentVal = sessSelect.value || (activeSessionId || 'all');
-        const opts = [`<option value="all">⚡ ALL SESSIONS (GLOBAL HORIZON)</option>`];
+        const opts = [`<option value="all">ALL SESSIONS (GLOBAL)</option>`];
         sessions.forEach(s => {
-          const agentId = (s.agent_id && s.agent_id !== 'unknown') ? s.agent_id.toUpperCase() : 'AGENT';
+          const agentId = getTimelineAgentId(s).toUpperCase();
           const shortId = s.session_id.replace(/^sess_/, '').substring(0, 12);
           const turns = s.turn_count || 0;
-          opts.push(`<option value="${escapeHtml(s.session_id)}">[${escapeHtml(agentId)}] ${escapeHtml(shortId)}... (${turns} turns)</option>`);
+          opts.push(`<option value="${escapeHtml(s.session_id)}">[${escapeHtml(agentId)}] ${escapeHtml(shortId)} (${turns}t)</option>`);
         });
         sessSelect.innerHTML = opts.join('');
-        if (activeSessionId) {
-          sessSelect.value = activeSessionId;
-        } else if (currentVal) {
-          sessSelect.value = currentVal;
-        }
+        if (activeSessionId && sessions.some(s => s.session_id === activeSessionId)) sessSelect.value = activeSessionId;
+        else if (currentVal) sessSelect.value = currentVal;
       }
 
       // Determine Full Domain
       let minTime = Infinity;
       let maxTime = -Infinity;
-
       sessions.forEach(s => {
-        const start = s.start_time ? new Date(s.start_time).getTime() : Date.now();
+        const start = s.start_time ? new Date(s.start_time).getTime() : NaN;
         const end = s.end_time ? new Date(s.end_time).getTime() : start;
         if (!isNaN(start)) minTime = Math.min(minTime, start);
         if (!isNaN(end)) maxTime = Math.max(maxTime, end);
@@ -21610,31 +22449,33 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         maxTime = Date.now();
       }
 
-      // Ensure at least a 10-second pad
-      const span = maxTime - minTime;
-      const pad = Math.max(30_000, span * 0.05);
+      const span = Math.max(10_000, maxTime - minTime);
+      const pad = Math.max(20_000, span * 0.04);
       const fullDomain = { from: minTime - pad, to: maxTime + pad };
       const activeDomain = timelineTimeWindow || fullDomain;
+      timelineFullDomain = fullDomain;
+      timelineActiveDomain = activeDomain;
 
       const pct = (t) => ((t - activeDomain.from) / Math.max(1, activeDomain.to - activeDomain.from)) * 100;
       const inDomain = (t) => t >= activeDomain.from && t <= activeDomain.to;
 
-      // Update Sub-Header Domain Caption & Footer
+      // Update captions & zoom controls
       const captionEl = document.getElementById('timeline-domain-caption');
-      if (captionEl) captionEl.innerText = `${shortStamp(activeDomain.from)} → ${shortStamp(activeDomain.to)}`;
+      if (captionEl) captionEl.innerText = `${shortStamp(activeDomain.from)} → ${shortStamp(activeDomain.to)} (${formatDurationShort(activeDomain.to - activeDomain.from)})`;
       const footerSpanEl = document.getElementById('timeline-footer-span');
-      if (footerSpanEl) footerSpanEl.innerText = `${sessions.length} SESSIONS (${shortStamp(activeDomain.from)} → ${shortStamp(activeDomain.to)})`;
+      if (footerSpanEl) footerSpanEl.innerText = `${sessions.length} SESSIONS · ${formatDurationShort(activeDomain.to - activeDomain.from)} WINDOW`;
 
       const resetBtn = document.getElementById('timeline-reset-zoom-btn');
       const allTimeBtn = document.getElementById('btn-timeline-all-time');
+      const zoomBadge = document.getElementById('timeline-zoom-badge');
       if (resetBtn) resetBtn.classList.toggle('hidden', !timelineTimeWindow);
       if (allTimeBtn) allTimeBtn.classList.toggle('hidden', !timelineTimeWindow);
+      if (zoomBadge) zoomBadge.classList.toggle('hidden', !timelineTimeWindow);
 
-      // Render Ticks & Full-Height Rules
+      // Render Ticks & Vertical Rules
       ticksContainer.innerHTML = '';
       rulesContainer.innerHTML = '';
       const ticks = computeTimelineTicks(activeDomain);
-
       ticks.forEach(t => {
         const p = pct(t.at);
         if (p >= 0 && p <= 98) {
@@ -21649,38 +22490,81 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         }
       });
 
-      // Render Density Histogram Mini-Map Bars
+      // Render Stacked Density Histogram in Minimap (64 buckets)
       if (densityBars) {
         densityBars.innerHTML = '';
-        const numBuckets = 32;
-        const buckets = new Array(numBuckets).fill(0);
+        const numBuckets = 64;
+        const turnBuckets = new Array(numBuckets).fill(0);
+        const toolBuckets = new Array(numBuckets).fill(0);
+        const rootBuckets = new Array(numBuckets).fill(0);
+        const fullSpan = Math.max(1, fullDomain.to - fullDomain.from);
+
         sessions.forEach(s => {
           const detail = timelineSessionDetails.get(s.session_id);
           const turns = (detail && detail.turns) ? detail.turns : [];
           turns.forEach(t => {
             const time = t.created_at ? new Date(t.created_at).getTime() : null;
             if (time && time >= fullDomain.from && time <= fullDomain.to) {
-              const bIdx = Math.min(numBuckets - 1, Math.max(0, Math.floor(((time - fullDomain.from) / (fullDomain.to - fullDomain.from)) * numBuckets)));
-              buckets[bIdx]++;
+              const bIdx = Math.min(numBuckets - 1, Math.max(0, Math.floor(((time - fullDomain.from) / fullSpan) * numBuckets)));
+              turnBuckets[bIdx]++;
+              if (t.tool_calls && t.tool_calls.length) toolBuckets[bIdx] += t.tool_calls.length;
             }
           });
-        });
-        const maxBucket = Math.max(1, ...buckets);
-        buckets.forEach(count => {
-          const hPct = Math.round((count / maxBucket) * 85) + 10;
-          const bar = document.createElement('div');
-          bar.className = 'w-full bg-primary-container/40 hover:bg-primary-container transition-all';
-          bar.style.height = `${hPct}%`;
-          densityBars.appendChild(bar);
+          if (s.merkle_root && s.end_time) {
+            const eTime = new Date(s.end_time).getTime();
+            if (eTime >= fullDomain.from && eTime <= fullDomain.to) {
+              const bIdx = Math.min(numBuckets - 1, Math.max(0, Math.floor(((eTime - fullDomain.from) / fullSpan) * numBuckets)));
+              rootBuckets[bIdx]++;
+            }
+          }
         });
 
-        // Update Mini-Map Brush Highlight if zoomed
+        const totals = turnBuckets.map((v, i) => v + toolBuckets[i] + rootBuckets[i]);
+        const maxBucket = Math.max(1, ...totals);
+        for (let i = 0; i < numBuckets; i++) {
+          const col = document.createElement('div');
+          col.className = 'flex-1 h-full flex flex-col justify-end';
+          const total = totals[i];
+          if (total > 0) {
+            const hPct = Math.max(12, Math.round((total / maxBucket) * 92));
+            const stack = document.createElement('div');
+            stack.className = 'w-full flex flex-col justify-end';
+            stack.style.height = `${hPct}%`;
+            if (rootBuckets[i] > 0) {
+              const rSeg = document.createElement('div');
+              rSeg.style.height = `${Math.max(2, Math.round((rootBuckets[i] / total) * 100))}%`;
+              rSeg.style.background = '#00ffa3';
+              stack.appendChild(rSeg);
+            }
+            if (toolBuckets[i] > 0) {
+              const tSeg = document.createElement('div');
+              tSeg.style.height = `${Math.max(2, Math.round((toolBuckets[i] / total) * 100))}%`;
+              tSeg.style.background = '#00f0ff';
+              stack.appendChild(tSeg);
+            }
+            if (turnBuckets[i] > 0) {
+              const eSeg = document.createElement('div');
+              eSeg.style.height = `${Math.max(2, Math.round((turnBuckets[i] / total) * 100))}%`;
+              eSeg.style.background = '#a855f7';
+              stack.appendChild(eSeg);
+            }
+            col.appendChild(stack);
+          } else {
+            const base = document.createElement('div');
+            base.className = 'w-full bg-slate-800/40';
+            base.style.height = '2px';
+            col.appendChild(base);
+          }
+          densityBars.appendChild(col);
+        }
+
+        // Update Interactive Mini-Map Brush Window
         const miniBrush = document.getElementById('timeline-minimap-brush');
         if (miniBrush) {
           if (timelineTimeWindow) {
             miniBrush.classList.remove('hidden');
-            const leftPct = Math.max(0, ((timelineTimeWindow.from - fullDomain.from) / (fullDomain.to - fullDomain.from)) * 100);
-            const rightPct = Math.min(100, ((timelineTimeWindow.to - fullDomain.from) / (fullDomain.to - fullDomain.from)) * 100);
+            const leftPct = Math.max(0, ((timelineTimeWindow.from - fullDomain.from) / fullSpan) * 100);
+            const rightPct = Math.min(100, ((timelineTimeWindow.to - fullDomain.from) / fullSpan) * 100);
             miniBrush.style.left = `${leftPct}%`;
             miniBrush.style.width = `${Math.max(2, rightPct - leftPct)}%`;
           } else {
@@ -21694,38 +22578,51 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         if (timelineFilterType === 'anchored' && !s.merkle_root) return false;
         if (timelineFilterType === 'tools' && !(s.tool_execution_count > 0)) return false;
 
+        const ag = getTimelineAgentId(s);
+        if (timelineSelectedAgentChip && ag !== timelineSelectedAgentChip) return false;
+
         if (activeAgentScopeFilter && activeAgentScopeFilter !== 'all') {
           const target = activeAgentScopeFilter.replace(/^agent:/, '').toLowerCase();
-          const sessAgent = (s.agent_id || '').toLowerCase();
           const sessId = (s.session_id || '').toLowerCase();
-          if (sessAgent !== target && !sessId.includes(target)) {
-            return false;
-          }
+          if (ag !== target && !sessId.includes(target)) return false;
         }
         return true;
       });
 
-      // Filter by search query if present
       if (window.timelineSearchQuery) {
         const q = window.timelineSearchQuery.toLowerCase();
         filteredSessions = filteredSessions.filter(s => {
           const sid = (s.session_id || '').toLowerCase();
-          const ag = (s.agent_id || '').toLowerCase();
+          const ag = getTimelineAgentId(s);
           const detail = timelineSessionDetails.get(s.session_id);
-          const firstPrompt = (detail && detail.turns && detail.turns[0]?.prompt_text || '').toLowerCase();
-          return sid.includes(q) || ag.includes(q) || firstPrompt.includes(q);
+          const turns = (detail && detail.turns) ? detail.turns : [];
+          const matchesTurn = turns.some(t =>
+            (t.prompt_text || '').toLowerCase().includes(q) ||
+            (t.response_text || '').toLowerCase().includes(q) ||
+            (t.tool_calls || []).some(tc => (tc.name || '').toLowerCase().includes(q))
+          );
+          return sid.includes(q) || ag.includes(q) || matchesTurn;
         });
       }
 
-      // Pagination calculation to prevent DOM bloat and main thread freezing
+      // Sort: grouped by agent or reverse-chronological
+      if (timelineGroupByAgent) {
+        filteredSessions.sort((a, b) => {
+          const agCmp = getTimelineAgentId(a).localeCompare(getTimelineAgentId(b));
+          if (agCmp !== 0) return agCmp;
+          return new Date(b.end_time || b.start_time || 0) - new Date(a.end_time || a.start_time || 0);
+        });
+      }
+
+      // Pagination
       const totalMatching = filteredSessions.length;
-      const pageSize = window.timelinePageSize === 'all' ? totalMatching : parseInt(window.timelinePageSize || 25, 10);
+      const pageSize = window.timelinePageSize === 'all' ? Math.max(1, totalMatching) : parseInt(window.timelinePageSize || 25, 10);
       const totalPages = Math.max(1, Math.ceil(totalMatching / Math.max(1, pageSize)));
       if (window.timelineCurrentPage > totalPages) window.timelineCurrentPage = totalPages;
       if (window.timelineCurrentPage < 1) window.timelineCurrentPage = 1;
 
       const pageInfoEl = document.getElementById('timeline-page-info');
-      if (pageInfoEl) pageInfoEl.innerText = `PAGE ${window.timelineCurrentPage} / ${totalPages} (${totalMatching} TOTAL)`;
+      if (pageInfoEl) pageInfoEl.innerText = `PAGE ${window.timelineCurrentPage}/${totalPages} (${totalMatching})`;
       const prevBtn = document.getElementById('btn-tl-prev');
       const nextBtn = document.getElementById('btn-tl-next');
       if (prevBtn) prevBtn.disabled = (window.timelineCurrentPage <= 1);
@@ -21735,66 +22632,163 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const paginatedSessions = window.timelinePageSize === 'all' ? filteredSessions : filteredSessions.slice(startOffset, startOffset + pageSize);
 
       allTimelineMarks = [];
-      const trackWidth = grid ? Math.max(300, grid.clientWidth - 240) : 800;
+      const trackWidth = grid ? Math.max(320, grid.clientWidth - 272) : 800;
 
-      // Render Session Lanes
+      // Render Swimlanes
       lanesContainer.innerHTML = '';
-      paginatedSessions.forEach((lane, lIdx) => {
+      let lastRenderedAgentGroup = null;
+
+      paginatedSessions.forEach((lane) => {
+        const agentId = getTimelineAgentId(lane);
+        const badgeColor = getTimelineAgentBadgeClass(agentId);
+
+        if (timelineGroupByAgent && agentId !== lastRenderedAgentGroup) {
+          lastRenderedAgentGroup = agentId;
+          const groupCount = paginatedSessions.filter(s => getTimelineAgentId(s) === agentId).length;
+          const isCollapsed = timelineCollapsedAgentGroups.has(agentId);
+          const grpRow = document.createElement('div');
+          grpRow.className = 'xc-agent-group-row';
+          grpRow.onclick = () => {
+            if (timelineCollapsedAgentGroups.has(agentId)) timelineCollapsedAgentGroups.delete(agentId);
+            else timelineCollapsedAgentGroups.add(agentId);
+            renderCortexTimeline();
+          };
+          grpRow.innerHTML = `
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[13px] text-cyan-400">${isCollapsed ? 'chevron_right' : 'expand_more'}</span>
+              <span class="px-1.5 py-0.5 text-[9px] uppercase ${badgeColor}">${escapeHtml(agentId)}</span>
+              <span class="text-slate-400">${groupCount} session${groupCount === 1 ? '' : 's'}</span>
+            </div>
+            <span class="text-[8.5px] text-slate-500">${isCollapsed ? 'CLICK TO EXPAND GROUP' : 'AGENT HARNESS GROUP'}</span>
+          `;
+          lanesContainer.appendChild(grpRow);
+        }
+
+        if (timelineGroupByAgent && timelineCollapsedAgentGroups.has(agentId)) {
+          return;
+        }
+
         const detail = timelineSessionDetails.get(lane.session_id);
         const turns = (detail && detail.turns) ? detail.turns : [];
 
         const start = lane.start_time ? new Date(lane.start_time).getTime() : activeDomain.from;
         const end = lane.end_time ? new Date(lane.end_time).getTime() : (start + 60_000);
         const isOpen = !lane.end_time;
+        const isExpanded = timelineExpandedLanes.has(lane.session_id);
 
         const leftPct = Math.max(0, pct(start));
         const rightPct = Math.min(100, pct(end));
-        const spanWidth = Math.max(1, rightPct - leftPct);
-
-        const durationMin = Math.max(1, Math.round((end - start) / 60_000));
-        const durationStr = durationMin >= 60 ? `${Math.floor(durationMin / 60)}h ${durationMin % 60}m` : `${durationMin}m`;
+        const spanWidth = Math.max(0.8, rightPct - leftPct);
+        const durationStr = formatDurationShort(end - start);
         const shortId = lane.session_id.replace(/^sess_/, '');
 
-        // Determine Agent Harness Tag & Styling
-        const agentId = (lane.agent_id && lane.agent_id !== 'unknown') ? lane.agent_id : (lane.session_id.split('_')[1] || 'agent');
-        let badgeColor = 'text-outline bg-surface-container-high border border-outline-variant/30';
-        if (agentId === 'hermes' || agentId === 'quant') badgeColor = 'text-secondary-container bg-secondary-container/15 border border-secondary-container/30';
-        else if (agentId === 'agy') badgeColor = 'text-primary-container bg-primary-container/15 border border-primary-container/30';
-        else if (agentId === 'claude') badgeColor = 'text-[#ddb7ff] bg-purple-500/15 border border-purple-500/30';
-        else if (agentId === 'cortex') badgeColor = 'text-emerald-400 bg-emerald-500/15 border border-emerald-500/30';
-        else if (agentId === 'cursor') badgeColor = 'text-[#38bdf8] bg-sky-500/15 border border-sky-500/30';
-        else if (agentId === 'shield') badgeColor = 'text-rose-400 bg-rose-500/15 border border-rose-500/30';
-        else if (agentId === 'deepseek') badgeColor = 'text-amber-300 bg-amber-500/15 border border-amber-500/30';
+        // Collect lane marks respecting active layer toggles
+        const laneMarks = [];
+        turns.forEach((turn, tIdx) => {
+          const tTime = turn.created_at ? new Date(turn.created_at).getTime() : (start + tIdx * 10_000);
+          if (inDomain(tTime)) {
+            if (timelineLayers.exchange) {
+              laneMarks.push({
+                id: `${lane.session_id}_turn_${tIdx}`,
+                cls: 'exchange',
+                time: tTime,
+                summary: (turn.prompt_text || `Turn ${tIdx + 1}`).substring(0, 110),
+                shortLabel: `T${tIdx + 1}: ${(turn.prompt_text || 'Turn').substring(0, 22)}`,
+                title: `Turn ${tIdx + 1} · ${shortStamp(tTime)}\n${(turn.prompt_text || '').substring(0, 70)}`,
+                sessionId: lane.session_id,
+                agentId,
+                turnIdx: tIdx
+              });
+            }
+            if (timelineLayers.tool && turn.tool_calls && turn.tool_calls.length > 0) {
+              turn.tool_calls.forEach((tc, tcIdx) => {
+                const toolTime = tTime + (tcIdx + 1) * 1500;
+                if (inDomain(toolTime)) {
+                  laneMarks.push({
+                    id: `${lane.session_id}_tool_${tIdx}_${tcIdx}`,
+                    cls: 'tool',
+                    time: toolTime,
+                    toolName: tc.name || 'tool',
+                    toolCall: tc,
+                    summary: `${tc.name || 'tool'}(${JSON.stringify(tc.arguments || {}).substring(0, 80)})`,
+                    shortLabel: tc.name || 'tool',
+                    title: `Tool: ${tc.name || 'execution'} · ${shortStamp(toolTime)}`,
+                    sessionId: lane.session_id,
+                    agentId,
+                    turnIdx: tIdx
+                  });
+                }
+              });
+            }
+          }
+        });
+
+        if (timelineLayers.root && lane.merkle_root && inDomain(end)) {
+          laneMarks.push({
+            id: `${lane.session_id}_root`,
+            cls: 'root',
+            time: end,
+            summary: `Merkle Root 0x${lane.merkle_root.substring(0, 24)}... (AIS 1.000)`,
+            shortLabel: `ROOT 0x${lane.merkle_root.substring(0, 8)}`,
+            title: `Merkle Root Anchor: 0x${lane.merkle_root.substring(0, 20)}...`,
+            sessionId: lane.session_id,
+            agentId
+          });
+        }
+
+        laneMarks.sort((a, b) => a.time - b.time);
+        allTimelineMarks.push(...laneMarks);
 
         // 1. Lane Label (Left Column)
-        const labelBtn = document.createElement('button');
-        labelBtn.type = 'button';
+        const labelBtn = document.createElement('div');
         labelBtn.className = 'xc-lane-label group';
         labelBtn.dataset.lane = lane.session_id;
-        labelBtn.onclick = () => selectSession(lane.session_id);
+        labelBtn.dataset.selected = (activeTimelineSelectedSessionId === lane.session_id) ? 'true' : 'false';
+        labelBtn.onclick = () => selectTimelineLane(lane.session_id);
+        labelBtn.ondblclick = (e) => {
+          e.stopPropagation();
+          zoomToTimelineSession(lane);
+        };
+        labelBtn.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          window.openTimelineContextMenu(e.clientX, e.clientY, lane, null);
+        };
         labelBtn.innerHTML = `
           <div class="flex items-center justify-between gap-1">
-            <div class="flex items-center gap-1.5 truncate">
-              <span class="text-[8px] font-bold px-1 rounded-none uppercase tracking-wider ${badgeColor}">${escapeHtml(agentId)}</span>
+            <div class="flex items-center gap-1 min-w-0">
+              <button type="button" class="w-4 h-4 flex items-center justify-center text-slate-400 hover:text-cyan-300 shrink-0 cursor-pointer" title="${isExpanded ? 'Collapse inline waterfall' : 'Expand inline waterfall'}">
+                <span class="material-symbols-outlined text-[13px]">${isExpanded ? 'expand_more' : 'chevron_right'}</span>
+              </button>
+              <span class="text-[8px] font-bold px-1 uppercase tracking-wider shrink-0 ${badgeColor}">${escapeHtml(agentId)}</span>
               <b class="truncate" title="${escapeHtml(lane.session_id)}">${escapeHtml(shortId)}</b>
             </div>
             <div class="flex items-center gap-1 shrink-0">
-              <button type="button" onclick="event.stopPropagation(); window.activateSessionCausalFlow('${lane.session_id}')" class="px-1.5 py-0.2 rounded-none bg-purple-500/20 hover:bg-purple-500/40 border border-purple-500/40 text-purple-300 font-bold text-[8px] flex items-center gap-0.5 cursor-pointer transition-colors shadow-sm" title="Launch 3D Causal Flow Stream">⚡ FLOW</button>
-              <span class="text-[8px] text-secondary-container bg-secondary-container/10 px-1 rounded-none font-bold">${isOpen ? 'OPEN' : 'ROOTED'}</span>
+              <button type="button" onclick="event.stopPropagation(); window.activateSessionCausalFlow('${escapeHtml(lane.session_id)}')" class="px-1 py-0.2 bg-purple-500/20 hover:bg-purple-500/40 border border-purple-500/40 text-purple-200 font-bold text-[7.5px] cursor-pointer" title="Launch 3D Causal Flow Stream">FLOW</button>
+              <span class="text-[7.5px] ${isOpen ? 'text-amber-300 bg-amber-500/15' : 'text-[#00ffa3] bg-[#00ffa3]/10'} px-1 font-bold">${isOpen ? 'OPEN' : 'ROOT'}</span>
             </div>
           </div>
-          <span class="text-[9px] text-outline truncate">${lane.turn_count || turns.length} exchanges · ${lane.tool_execution_count || 0} tools · ${durationStr}</span>
+          <div class="pl-5 flex items-center justify-between text-[8.5px] text-slate-400">
+            <span class="truncate">${lane.turn_count || turns.length}t · ${lane.tool_execution_count || 0} tools · ${escapeHtml(durationStr)}</span>
+          </div>
         `;
+        const expandTrigger = labelBtn.querySelector('button');
+        if (expandTrigger) {
+          expandTrigger.onclick = (e) => {
+            e.stopPropagation();
+            window.toggleTimelineLaneExpand(lane.session_id);
+          };
+        }
         lanesContainer.appendChild(labelBtn);
 
         // 2. Lane Track (Right Column)
         const trackDiv = document.createElement('div');
         trackDiv.className = 'xc-lane-track relative overflow-hidden cursor-pointer';
         trackDiv.dataset.lane = lane.session_id;
-        trackDiv.onclick = (e) => {
-          if (!e.target.closest('.xc-mark')) {
-            selectSession(lane.session_id);
-          }
+        trackDiv.dataset.selected = (activeTimelineSelectedSessionId === lane.session_id) ? 'true' : 'false';
+        trackDiv.ondblclick = (e) => {
+          e.stopPropagation();
+          zoomToTimelineSession(lane);
         };
         trackDiv.oncontextmenu = (e) => {
           e.preventDefault();
@@ -21804,13 +22798,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           const mark = markId ? allTimelineMarks.find(m => m.id === markId) : null;
           window.openTimelineContextMenu(e.clientX, e.clientY, lane, mark);
         };
-        labelBtn.oncontextmenu = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          window.openTimelineContextMenu(e.clientX, e.clientY, lane, null);
-        };
 
-        // Session Duration Span Bar
         if (spanWidth > 0 && rightPct > 0 && leftPct < 100) {
           const spanBar = document.createElement('i');
           spanBar.className = 'xc-lane-span';
@@ -21820,81 +22808,32 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           trackDiv.appendChild(spanBar);
         }
 
-        // Collect marks for this session
-        const laneMarks = [];
-
-        // Turns marks
-        turns.forEach((turn, tIdx) => {
-          const tTime = turn.created_at ? new Date(turn.created_at).getTime() : (start + tIdx * 10_000);
-          if (inDomain(tTime)) {
-            laneMarks.push({
-              id: `${lane.session_id}_turn_${tIdx}`,
-              cls: 'exchange',
-              time: tTime,
-              title: `Turn ${tIdx + 1} (${turn.exchange_id || 'turn'}) · ${shortStamp(tTime)}\n"${(turn.prompt_text || '').substring(0, 50)}..."`,
-              sessionId: lane.session_id,
-              turnIdx: tIdx
-            });
-
-            // Tools Marks
-            if (turn.tool_calls && turn.tool_calls.length > 0) {
-              turn.tool_calls.forEach((tc, tcIdx) => {
-                const toolTime = tTime + (tcIdx + 1) * 1500;
-                if (inDomain(toolTime)) {
-                  laneMarks.push({
-                    id: `${lane.session_id}_tool_${tIdx}_${tcIdx}`,
-                    cls: 'tool',
-                    time: toolTime,
-                    title: `Tool: ${tc.name || 'execution'} · Args: ${JSON.stringify(tc.arguments || {})}`,
-                    sessionId: lane.session_id,
-                    turnIdx: tIdx
-                  });
-                }
-              });
-            }
-          }
-        });
-
-        // Merkle Root State Anchor Diamond Mark
-        if (lane.merkle_root && inDomain(end)) {
-          laneMarks.push({
-            id: `${lane.session_id}_root`,
-            cls: 'root',
-            time: end,
-            title: `Merkle Root Anchor: 0x${lane.merkle_root.substring(0, 20)}...\nCryptographically verified (AIS: 1.000)`,
-            sessionId: lane.session_id
-          });
-        }
-
-        // Sort lane marks chronologically
-        laneMarks.sort((a, b) => a.time - b.time);
-        allTimelineMarks.push(...laneMarks);
-
-        // Calculate multi-row vertical stacking offsets
         const pixelPositions = laneMarks.map(m => (pct(m.time) / 100) * trackWidth);
         const rows = markRows(pixelPositions, 12, 5);
 
-        // Render Causal Flow Trajectory Path connecting timeline marks
-        if (laneMarks.length >= 2) {
+        // Valid SVG Causal Spline Path (fixed: numeric viewBox coordinates, no %)
+        if (timelineLayers.causal && laneMarks.length >= 2) {
           const svgCausal = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svgCausal.setAttribute('class', 'absolute inset-0 w-full h-full pointer-events-none overflow-visible');
-          svgCausal.style.zIndex = '1';
+          svgCausal.setAttribute('class', 'absolute inset-0 w-full h-full pointer-events-none');
+          svgCausal.setAttribute('viewBox', '0 0 1000 52');
+          svgCausal.setAttribute('preserveAspectRatio', 'none');
+          svgCausal.style.zIndex = '2';
 
+          const rowYMap = [26, 15, 37, 7, 45];
           let pathD = '';
           laneMarks.forEach((m, idx) => {
-            const x = pct(m.time);
-            const y = (rows[idx] + 0.5) * 12 + 6;
-            pathD += (idx === 0) ? `M ${x}% ${y}` : ` L ${x}% ${y}`;
+            const x = (pct(m.time) * 10).toFixed(1);
+            const y = rowYMap[rows[idx] || 0] ?? 26;
+            pathD += (idx === 0) ? `M ${x} ${y}` : ` L ${x} ${y}`;
           });
 
           const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
           pathEl.setAttribute('d', pathD);
           pathEl.setAttribute('fill', 'none');
           pathEl.setAttribute('stroke', '#a855f7');
-          pathEl.setAttribute('stroke-width', '1.8');
-          pathEl.setAttribute('stroke-dasharray', '6 3');
-          pathEl.setAttribute('stroke-opacity', '0.75');
-          pathEl.setAttribute('class', 'xc-causal-flow-anim');
+          pathEl.setAttribute('stroke-width', '1.4');
+          pathEl.setAttribute('stroke-dasharray', '5 3');
+          pathEl.setAttribute('stroke-opacity', '0.55');
           svgCausal.appendChild(pathEl);
           trackDiv.appendChild(svgCausal);
         }
@@ -21907,115 +22846,358 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           markBtn.dataset.row = rows[mIdx];
           markBtn.dataset.markId = m.id;
           markBtn.dataset.sessionId = m.sessionId;
-          if (activeTimelineSelectedMarkId === m.id) {
-            markBtn.dataset.selected = 'true';
-          }
+          if (activeTimelineSelectedMarkId === m.id) markBtn.dataset.selected = 'true';
           markBtn.style.left = `${pct(m.time)}%`;
-          markBtn.title = m.title;
           markBtn.onclick = (e) => {
             e.stopPropagation();
             selectTimelineMark(m);
           };
+          markBtn.onmouseenter = (e) => showTimelineHoverHud(e, m, lane);
+          markBtn.onmousemove = (e) => positionTimelineHoverHud(e);
+          markBtn.onmouseleave = () => hideTimelineHoverHud();
           trackDiv.appendChild(markBtn);
         });
 
         lanesContainer.appendChild(trackDiv);
+
+        // 3. Inline Expanded Waterfall Sub-Tracks (Accordion)
+        if (isExpanded) {
+          const turnMarks = laneMarks.filter(m => m.cls === 'exchange');
+          const toolMarks = laneMarks.filter(m => m.cls === 'tool');
+          const rootMarks = laneMarks.filter(m => m.cls === 'root');
+
+          const subLabel = document.createElement('div');
+          subLabel.className = 'xc-lane-expanded-label';
+          subLabel.innerHTML = `
+            <div class="xc-subtrack-title"><span class="text-purple-300">↳ TURNS</span><span>${turnMarks.length}</span></div>
+            <div class="xc-subtrack-title"><span class="text-cyan-300">↳ TOOLS</span><span>${toolMarks.length}</span></div>
+            <div class="xc-subtrack-title"><span class="text-emerald-300">↳ ANCHORS</span><span>${rootMarks.length}</span></div>
+          `;
+          lanesContainer.appendChild(subLabel);
+
+          const subTrack = document.createElement('div');
+          subTrack.className = 'xc-lane-expanded-track';
+
+          const buildSubRow = (marks) => {
+            const row = document.createElement('div');
+            row.className = 'xc-subtrack-row';
+            marks.forEach(m => {
+              const pill = document.createElement('button');
+              pill.type = 'button';
+              pill.className = 'xc-sub-pill';
+              pill.dataset.cls = m.cls;
+              pill.dataset.markId = m.id;
+              if (activeTimelineSelectedMarkId === m.id) pill.dataset.selected = 'true';
+              pill.style.left = `${Math.min(92, Math.max(0, pct(m.time)))}%`;
+              pill.innerText = m.shortLabel || m.cls.toUpperCase();
+              pill.onclick = (e) => {
+                e.stopPropagation();
+                selectTimelineMark(m);
+              };
+              pill.onmouseenter = (e) => showTimelineHoverHud(e, m, lane);
+              pill.onmousemove = (e) => positionTimelineHoverHud(e);
+              pill.onmouseleave = () => hideTimelineHoverHud();
+              row.appendChild(pill);
+            });
+            return row;
+          };
+
+          subTrack.appendChild(buildSubRow(turnMarks));
+          subTrack.appendChild(buildSubRow(toolMarks));
+          subTrack.appendChild(buildSubRow(rootMarks));
+          lanesContainer.appendChild(subTrack);
+        }
       });
 
-      // Attach Time Scrubbing & Brushing Listeners
-      initTimelineInteraction(activeDomain);
+      // Render Chronicle Event Stream (if active)
+      if (timelineViewMode === 'chronicle') {
+        renderTimelineChronicle();
+      }
+
+      // Bind interactive gestures once
+      ensureTimelineInteractionsBound();
+      renderTimelineInspector();
     }
 
-    function initTimelineInteraction(activeDomain) {
-      const grid = document.getElementById('cortex-timeline-grid');
-      const brushEl = document.getElementById('cortex-tl-brush');
-      const cursorEl = document.getElementById('cortex-tl-cursor');
-      const timestampEl = document.getElementById('timeline-cursor-timestamp');
-      if (!grid || !brushEl || !cursorEl) return;
+    function renderTimelineChronicle() {
+      const listEl = document.getElementById('timeline-chronicle-list');
+      if (!listEl) return;
+      const sorted = [...allTimelineMarks].sort((a, b) => b.time - a.time);
+      if (sorted.length === 0) {
+        listEl.innerHTML = `<div class="p-8 text-center font-mono text-xs text-slate-500">No events match the current time window and filters.</div>`;
+        return;
+      }
 
-      const getTrackOffset = (clientX) => {
+      listEl.innerHTML = '';
+      sorted.slice(0, 300).forEach((m, idx) => {
+        const nextOlder = sorted[idx + 1];
+        const deltaStr = nextOlder ? `+${formatDurationShort(m.time - nextOlder.time)}` : '—';
+        const clsColor = m.cls === 'exchange' ? 'text-purple-300 bg-purple-500/15 border-purple-500/40'
+          : m.cls === 'tool' ? 'text-cyan-300 bg-cyan-500/15 border-cyan-500/40'
+          : 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40';
+        const row = document.createElement('div');
+        row.className = 'xc-chronicle-row';
+        row.dataset.markId = m.id;
+        row.dataset.selected = (activeTimelineSelectedMarkId === m.id) ? 'true' : 'false';
+        row.onclick = () => selectTimelineMark(m);
+        row.innerHTML = `
+          <span class="text-slate-400 truncate">${escapeHtml(shortStamp(m.time))}</span>
+          <span class="text-[#00ffa3] font-bold">${escapeHtml(deltaStr)}</span>
+          <span class="px-1.5 py-0.5 text-[8.5px] font-bold border text-center uppercase ${clsColor}">${escapeHtml(m.cls)}</span>
+          <span class="text-slate-300 truncate">${escapeHtml((m.agentId || 'agent').toUpperCase())} · ${escapeHtml((m.sessionId || '').replace(/^sess_/, '').substring(0, 8))}</span>
+          <span class="text-slate-200 truncate">${escapeHtml(m.summary || '')}</span>
+          <button type="button" class="text-right text-cyan-300 hover:text-white font-bold text-[9px] cursor-pointer">SWIMLANE →</button>
+        `;
+        const jumpBtn = row.querySelector('button');
+        if (jumpBtn) {
+          jumpBtn.onclick = (e) => {
+            e.stopPropagation();
+            activeTimelineSelectedMarkId = m.id;
+            activeTimelineSelectedSessionId = m.sessionId;
+            timelineExpandedLanes.add(m.sessionId);
+            window.setTimelineViewMode('swimlanes');
+          };
+        }
+        listEl.appendChild(row);
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // DIRECT CANVAS & MINIMAP GESTURES (ZOOM, PAN, BRUSH, SCRUB)
+    // -------------------------------------------------------------------------
+    function ensureTimelineInteractionsBound() {
+      if (timelineInteractionBound) return;
+      timelineInteractionBound = true;
+
+      const getGridOffset = (clientX) => {
+        const grid = document.getElementById('cortex-timeline-grid');
+        if (!grid || !timelineActiveDomain) return null;
         const rect = grid.getBoundingClientRect();
-        const labelWidth = 240; // var(--tl-label)
+        const labelWidth = 272;
         const trackLeft = rect.left + labelWidth;
         const trackWidth = rect.width - labelWidth;
         if (trackWidth <= 0) return null;
         const relX = Math.max(0, Math.min(trackWidth, clientX - trackLeft));
         const fraction = relX / trackWidth;
-        const timeMs = Math.round(activeDomain.from + fraction * (activeDomain.to - activeDomain.from));
-        const pctPos = fraction * 100;
-        return { relX, pctPos, timeMs, trackWidth };
+        const timeMs = Math.round(timelineActiveDomain.from + fraction * (timelineActiveDomain.to - timelineActiveDomain.from));
+        return { relX, fraction, pctPos: fraction * 100, timeMs, trackWidth };
       };
 
-      grid.onpointerdown = (e) => {
-        if (e.target.closest('button')) return;
-        const offset = getTrackOffset(e.clientX);
-        if (!offset) return;
-        const targetLane = e.target.closest('.xc-lane-track')?.dataset.lane;
-        timelineGesture = {
-          startX: e.clientX,
-          startMs: offset.timeMs,
-          startPct: offset.pctPos,
-          laneId: targetLane,
-          moved: false
-        };
-        brushEl.classList.remove('hidden');
-        brushEl.style.left = `${offset.pctPos}%`;
-        brushEl.style.width = `0%`;
+      const getMinimapFraction = (clientX) => {
+        const mini = document.getElementById('timeline-minimap-container');
+        if (!mini || !timelineFullDomain) return null;
+        const rect = mini.getBoundingClientRect();
+        if (rect.width <= 0) return null;
+        const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const timeMs = Math.round(timelineFullDomain.from + frac * (timelineFullDomain.to - timelineFullDomain.from));
+        return { frac, timeMs };
       };
 
-      window.onpointermove = (e) => {
-        const offset = getTrackOffset(e.clientX);
+      // 1. Main Grid: Wheel Zoom, Brush-to-Zoom, Shift+Drag Pan
+      const grid = document.getElementById('cortex-timeline-grid');
+      if (grid) {
+        grid.addEventListener('wheel', (e) => {
+          if (!timelineActiveDomain || !timelineFullDomain) return;
+          const offset = getGridOffset(e.clientX);
+          if (!offset) return;
+          // Zoom when holding Ctrl/Meta/Alt OR scrolling over the time ticks header
+          const overTicks = Boolean(e.target.closest('#cortex-tl-ticks'));
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !overTicks) return;
+
+          e.preventDefault();
+          const span = timelineActiveDomain.to - timelineActiveDomain.from;
+          const fullSpan = timelineFullDomain.to - timelineFullDomain.from;
+          const zoomFactor = e.deltaY > 0 ? 1.25 : 0.78;
+          const newSpan = Math.max(5_000, Math.min(fullSpan, span * zoomFactor));
+          if (newSpan >= fullSpan * 0.99) {
+            timelineTimeWindow = null;
+            timelineActivePreset = 'all';
+          } else {
+            let newFrom = offset.timeMs - offset.fraction * newSpan;
+            let newTo = newFrom + newSpan;
+            if (newFrom < timelineFullDomain.from) { newFrom = timelineFullDomain.from; newTo = newFrom + newSpan; }
+            if (newTo > timelineFullDomain.to) { newTo = timelineFullDomain.to; newFrom = newTo - newSpan; }
+            timelineTimeWindow = { from: Math.round(newFrom), to: Math.round(newTo) };
+            timelineActivePreset = 'custom';
+          }
+          renderCortexTimeline();
+        }, { passive: false });
+
+        grid.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 && e.button !== 1) return;
+          if (e.target.closest('button') || e.target.closest('.xc-lane-label') || e.target.closest('.xc-agent-group-row')) return;
+          const offset = getGridOffset(e.clientX);
+          if (!offset) return;
+
+          const isPan = e.shiftKey || e.button === 1;
+          const targetLane = e.target.closest('.xc-lane-track')?.dataset.lane;
+          timelineGesture = {
+            mode: isPan ? 'pan' : 'brush',
+            startX: e.clientX,
+            startMs: offset.timeMs,
+            startPct: offset.pctPos,
+            origDomain: { ...timelineActiveDomain },
+            laneId: targetLane,
+            moved: false
+          };
+          if (!isPan) {
+            const brushEl = document.getElementById('cortex-tl-brush');
+            if (brushEl) {
+              brushEl.classList.remove('hidden');
+              brushEl.style.left = `${offset.pctPos}%`;
+              brushEl.style.width = '0%';
+            }
+          }
+        });
+
+        grid.addEventListener('mouseleave', () => {
+          if (!timelineGesture && !timelineReplayPlaying) {
+            const cursorEl = document.getElementById('cortex-tl-cursor');
+            const timestampEl = document.getElementById('timeline-cursor-timestamp');
+            if (cursorEl) cursorEl.classList.add('hidden');
+            if (timestampEl) timestampEl.classList.add('hidden');
+          }
+        });
+      }
+
+      // 2. Interactive Minimap: Brush, Pan Brush, Resize Handles, Double-click Reset
+      const minimap = document.getElementById('timeline-minimap-container');
+      if (minimap) {
+        minimap.addEventListener('dblclick', () => resetTimelineZoom());
+        minimap.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || !timelineFullDomain) return;
+          const pt = getMinimapFraction(e.clientX);
+          if (!pt) return;
+          const handle = e.target.closest('.xc-mini-handle')?.dataset.miniHandle;
+          const onBrush = Boolean(e.target.closest('#timeline-minimap-brush')) && !handle;
+
+          if (handle && timelineTimeWindow) {
+            timelineMinimapGesture = { mode: handle === 'left' ? 'resize-l' : 'resize-r', orig: { ...timelineTimeWindow } };
+          } else if (onBrush && timelineTimeWindow) {
+            timelineMinimapGesture = { mode: 'pan', startMs: pt.timeMs, orig: { ...timelineTimeWindow } };
+          } else {
+            timelineMinimapGesture = { mode: 'brush', startMs: pt.timeMs };
+          }
+        });
+      }
+
+      // 3. Scoped Window Pointermove & Pointerup
+      window.addEventListener('pointermove', (e) => {
+        const viewEl = document.getElementById('view-timeline');
+        if (!viewEl || viewEl.classList.contains('hidden')) return;
+
+        // Handle Minimap drag
+        if (timelineMinimapGesture && timelineFullDomain) {
+          const pt = getMinimapFraction(e.clientX);
+          if (!pt) return;
+          const full = timelineFullDomain;
+          if (timelineMinimapGesture.mode === 'brush') {
+            const from = Math.min(timelineMinimapGesture.startMs, pt.timeMs);
+            const to = Math.max(timelineMinimapGesture.startMs, pt.timeMs);
+            if (to - from >= 5_000) {
+              timelineTimeWindow = { from, to };
+              timelineActivePreset = 'custom';
+              renderCortexTimeline();
+            }
+          } else if (timelineMinimapGesture.mode === 'pan') {
+            const delta = pt.timeMs - timelineMinimapGesture.startMs;
+            const span = timelineMinimapGesture.orig.to - timelineMinimapGesture.orig.from;
+            let from = timelineMinimapGesture.orig.from + delta;
+            let to = from + span;
+            if (from < full.from) { from = full.from; to = from + span; }
+            if (to > full.to) { to = full.to; from = to - span; }
+            timelineTimeWindow = { from: Math.round(from), to: Math.round(to) };
+            timelineActivePreset = 'custom';
+            renderCortexTimeline();
+          } else if (timelineMinimapGesture.mode === 'resize-l') {
+            const from = Math.min(timelineMinimapGesture.orig.to - 5_000, Math.max(full.from, pt.timeMs));
+            timelineTimeWindow = { from: Math.round(from), to: timelineMinimapGesture.orig.to };
+            timelineActivePreset = 'custom';
+            renderCortexTimeline();
+          } else if (timelineMinimapGesture.mode === 'resize-r') {
+            const to = Math.max(timelineMinimapGesture.orig.from + 5_000, Math.min(full.to, pt.timeMs));
+            timelineTimeWindow = { from: timelineMinimapGesture.orig.from, to: Math.round(to) };
+            timelineActivePreset = 'custom';
+            renderCortexTimeline();
+          }
+          return;
+        }
+
+        const offset = getGridOffset(e.clientX);
         if (!offset) return;
 
-        // Move vertical cursor indicator
-        cursorEl.classList.remove('hidden');
-        cursorEl.style.left = `${offset.pctPos}%`;
-        if (timestampEl) {
-          timestampEl.classList.remove('hidden');
-          timestampEl.innerText = `SCRUB: ${shortStamp(offset.timeMs)}`;
+        // Move floating laser cursor + timestamp pill
+        const gridEl = document.getElementById('cortex-timeline-grid');
+        const overGrid = gridEl && e.target.closest && e.target.closest('#cortex-timeline-grid');
+        const cursorEl = document.getElementById('cortex-tl-cursor');
+        const cursorPill = document.getElementById('cortex-tl-cursor-pill');
+        const timestampEl = document.getElementById('timeline-cursor-timestamp');
+
+        if ((overGrid || timelineGesture) && cursorEl) {
+          cursorEl.classList.remove('hidden');
+          cursorEl.style.left = `${offset.pctPos}%`;
+          if (cursorPill) cursorPill.innerText = new Date(offset.timeMs).toTimeString().substring(0, 8);
+          if (timestampEl) {
+            timestampEl.classList.remove('hidden');
+            timestampEl.innerText = `CURSOR: ${shortStamp(offset.timeMs)}`;
+          }
         }
 
         if (timelineGesture) {
-          const dx = Math.abs(e.clientX - timelineGesture.startX);
-          if (dx > 4) timelineGesture.moved = true;
-          const leftPct = Math.min(timelineGesture.startPct, offset.pctPos);
-          const widthPct = Math.abs(offset.pctPos - timelineGesture.startPct);
-          brushEl.style.left = `${leftPct}%`;
-          brushEl.style.width = `${widthPct}%`;
-        }
-      };
+          const dx = e.clientX - timelineGesture.startX;
+          if (Math.abs(dx) > 4) timelineGesture.moved = true;
 
-      window.onpointerup = (e) => {
+          if (timelineGesture.mode === 'pan' && timelineFullDomain) {
+            const origSpan = timelineGesture.origDomain.to - timelineGesture.origDomain.from;
+            const msDelta = -(dx / Math.max(1, offset.trackWidth)) * origSpan;
+            let from = timelineGesture.origDomain.from + msDelta;
+            let to = from + origSpan;
+            if (from < timelineFullDomain.from) { from = timelineFullDomain.from; to = from + origSpan; }
+            if (to > timelineFullDomain.to) { to = timelineFullDomain.to; from = to - origSpan; }
+            timelineTimeWindow = { from: Math.round(from), to: Math.round(to) };
+            timelineActivePreset = 'custom';
+            renderCortexTimeline();
+          } else {
+            const brushEl = document.getElementById('cortex-tl-brush');
+            const brushPill = document.getElementById('cortex-tl-brush-pill');
+            if (brushEl) {
+              const leftPct = Math.min(timelineGesture.startPct, offset.pctPos);
+              const widthPct = Math.abs(offset.pctPos - timelineGesture.startPct);
+              brushEl.style.left = `${leftPct}%`;
+              brushEl.style.width = `${widthPct}%`;
+              if (brushPill) brushPill.innerText = `Δ ${formatDurationShort(Math.abs(offset.timeMs - timelineGesture.startMs))}`;
+            }
+          }
+        }
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (timelineMinimapGesture) {
+          timelineMinimapGesture = null;
+          return;
+        }
         if (!timelineGesture) return;
-        const offset = getTrackOffset(e.clientX);
-        if (timelineGesture.moved && offset) {
+        const offset = getGridOffset(e.clientX);
+        if (timelineGesture.mode === 'brush' && timelineGesture.moved && offset) {
           const from = Math.min(timelineGesture.startMs, offset.timeMs);
           const to = Math.max(timelineGesture.startMs, offset.timeMs);
           if (to - from >= 5_000) {
             timelineTimeWindow = { from, to };
+            timelineActivePreset = 'custom';
             renderCortexTimeline();
           }
-        } else if (offset) {
-          // Single click on track: select nearest mark
+        } else if (!timelineGesture.moved && offset) {
           const nearest = findNearestTimelineMark(offset.timeMs, timelineGesture.laneId);
-          if (nearest) {
-            selectTimelineMark(nearest);
-          }
+          if (nearest) selectTimelineMark(nearest);
         }
         timelineGesture = null;
-        brushEl.classList.add('hidden');
-      };
-
-      grid.onmouseleave = () => {
-        if (!timelineGesture && !timelineReplayPlaying) {
-          cursorEl.classList.add('hidden');
-          if (timestampEl) timestampEl.classList.add('hidden');
-        }
-      };
+        const brushEl = document.getElementById('cortex-tl-brush');
+        if (brushEl) brushEl.classList.add('hidden');
+      });
     }
 
     // -------------------------------------------------------------------------
-    // TIMELINE VIDEO REPLAY CONTROLLER
+    // TIMELINE VIDEO REPLAY CONTROLLER (WITH LIVE INSPECTOR SYNC)
     // -------------------------------------------------------------------------
     let timelineReplayPlaying = false;
     let timelineReplayTimer = null;
@@ -22023,11 +23205,8 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     let timelineCurrentReplayPct = 0;
 
     function toggleTimelineVideoReplay() {
-      if (timelineReplayPlaying) {
-        pauseTimelineVideoReplay();
-      } else {
-        startTimelineVideoReplay();
-      }
+      if (timelineReplayPlaying) pauseTimelineVideoReplay();
+      else startTimelineVideoReplay();
     }
     window.toggleTimelineVideoReplay = toggleTimelineVideoReplay;
 
@@ -22038,20 +23217,17 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const playText = document.getElementById('timeline-replay-play-text');
       const banner = document.getElementById('timeline-live-banner');
 
-      if (playBtn) playBtn.className = "h-6 flex items-center gap-1.5 px-2.5 bg-secondary-container text-[#00363a] font-bold rounded-none shadow-lg animate-pulse transition-all";
+      if (playBtn) playBtn.className = "h-6 flex items-center gap-1 px-2.5 bg-[#00ffa3] text-[#041310] font-bold text-[9px] transition-all cursor-pointer";
       if (playIcon) playIcon.innerText = "pause";
-      if (playText) playText.innerText = "PAUSE VIDEO";
+      if (playText) playText.innerText = "PAUSE";
       if (banner) banner.classList.remove('hidden');
 
-      if (timelineCurrentReplayPct >= 100) {
-        timelineCurrentReplayPct = 0;
-      }
+      if (timelineCurrentReplayPct >= 100) timelineCurrentReplayPct = 0;
 
       clearInterval(timelineReplayTimer);
       timelineReplayTimer = setInterval(() => {
         if (timelineCurrentReplayPct < 100) {
-          timelineCurrentReplayPct += (0.5 * timelineReplaySpeed);
-          if (timelineCurrentReplayPct > 100) timelineCurrentReplayPct = 100;
+          timelineCurrentReplayPct = Math.min(100, timelineCurrentReplayPct + 0.45 * timelineReplaySpeed);
           applyTimelineReplayPct(timelineCurrentReplayPct);
         } else {
           pauseTimelineVideoReplay();
@@ -22068,9 +23244,9 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const playText = document.getElementById('timeline-replay-play-text');
       const banner = document.getElementById('timeline-live-banner');
 
-      if (playBtn) playBtn.className = "h-6 flex items-center gap-1.5 px-2.5 bg-primary-container text-on-primary-container font-bold rounded-none shadow hover:opacity-90 transition-all";
+      if (playBtn) playBtn.className = "h-6 flex items-center gap-1 px-2.5 bg-primary-container text-on-primary-container font-bold text-[9px] hover:opacity-90 transition-all cursor-pointer";
       if (playIcon) playIcon.innerText = "play_arrow";
-      if (playText) playText.innerText = "RESUME VIDEO";
+      if (playText) playText.innerText = "PLAY";
       if (banner) banner.classList.add('hidden');
     }
     window.pauseTimelineVideoReplay = pauseTimelineVideoReplay;
@@ -22078,14 +23254,13 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     function rewindTimelineVideoReplay() {
       pauseTimelineVideoReplay();
       timelineCurrentReplayPct = 0;
+      timelineLastReplayMarkId = null;
       applyTimelineReplayPct(0);
     }
     window.rewindTimelineVideoReplay = rewindTimelineVideoReplay;
 
     function stepTimelineVideoReplay(dir) {
-      pauseTimelineVideoReplay();
-      timelineCurrentReplayPct = Math.max(0, Math.min(100, timelineCurrentReplayPct + dir * 5));
-      applyTimelineReplayPct(timelineCurrentReplayPct);
+      window.stepTimelineEvent(dir);
     }
     window.stepTimelineVideoReplay = stepTimelineVideoReplay;
 
@@ -22101,118 +23276,154 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       [0.5, 1, 2, 5].forEach(s => {
         const btn = document.getElementById(`btn-tl-speed-${s == 0.5 ? '05' : s}`);
         if (btn) {
-          if (s === spd) {
-            btn.className = "h-6 px-2 rounded-none flex items-center justify-center bg-primary-container text-on-primary-container font-bold text-[10px] cursor-pointer";
-          } else {
-            btn.className = "h-6 px-2 rounded-none flex items-center justify-center hover:bg-surface-container-high text-on-surface text-[10px] cursor-pointer";
-          }
+          btn.className = (s === spd)
+            ? "h-5 px-1.5 bg-primary-container text-on-primary-container font-bold cursor-pointer"
+            : "h-5 px-1.5 hover:bg-surface-container-high text-slate-400 cursor-pointer";
         }
       });
-      if (timelineReplayPlaying) {
-        startTimelineVideoReplay();
-      }
+      if (timelineReplayPlaying) startTimelineVideoReplay();
     }
     window.setTimelineReplaySpeed = setTimelineReplaySpeed;
 
     function onTimelineReplaySessionSelect(sessionId) {
       if (!sessionId || sessionId === 'all') {
         activeSessionId = null;
+        activeTimelineSelectedSessionId = null;
         timelineTimeWindow = null;
-        document.querySelectorAll('.xc-lane-label, .xc-lane-track').forEach(el => {
-          el.dataset.selected = 'false';
-        });
-        const liveText = document.getElementById('timeline-live-text');
-        if (liveText) liveText.innerText = "Replaying temporal stream...";
+        timelineActivePreset = 'all';
         renderCortexTimeline();
         rewindTimelineVideoReplay();
         return;
       }
-
-      // Select this session in state & lanes
-      selectSession(sessionId);
-
-      // Find session data to zoom timeline directly into this session's time window
+      selectTimelineLane(sessionId);
       const s = (timelineSessionsData || []).find(x => x.session_id === sessionId);
-      if (s) {
-        const start = s.start_time ? new Date(s.start_time).getTime() : Date.now();
-        const end = s.end_time ? new Date(s.end_time).getTime() : (start + 60_000);
-        const pad = Math.max(10_000, (end - start) * 0.08);
-        timelineTimeWindow = { from: start - pad, to: end + pad };
-        renderCortexTimeline();
-      }
-
-      // Reset playhead to start of this session and update readout
+      if (s) zoomToTimelineSession(s);
       rewindTimelineVideoReplay();
-      const liveText = document.getElementById('timeline-live-text');
-      if (liveText) liveText.innerText = `TARGETED: Session ${sessionId.substring(0, 16)}...`;
     }
     window.onTimelineReplaySessionSelect = onTimelineReplaySessionSelect;
 
-    function applyTimelineReplayPct(pct) {
-      const scrubber = document.getElementById('timeline-video-scrubber');
-      const timeLabel = document.getElementById('timeline-video-time-label');
-      const cursor = document.getElementById('cortex-tl-cursor');
+    function applyTimelineReplayPct(pctPos) {
       const liveText = document.getElementById('timeline-live-text');
+      const currentMs = timelineActiveDomain
+        ? Math.round(timelineActiveDomain.from + (pctPos / 100) * (timelineActiveDomain.to - timelineActiveDomain.from))
+        : Date.now();
 
-      if (scrubber) scrubber.value = pct;
+      updateTimelinePlayheadVisuals(pctPos, currentMs);
 
-      // Position timeline cursor line
-      if (cursor) {
-        cursor.classList.remove('hidden');
-        cursor.style.left = `${pct}%`;
-      }
+      let latestPassedMark = null;
+      document.querySelectorAll('.xc-mark').forEach(markEl => {
+        const markSessionId = markEl.dataset.sessionId;
+        const isTargeted = !activeSessionId || (markSessionId === activeSessionId);
+        const markLeftPct = parseFloat(markEl.style.left);
 
-      // Check marks passing under the playhead
-      let latestEvent = activeSessionId ? `Session ${activeSessionId.substring(0, 12)}... playback` : "Replaying temporal stream...";
-      let foundTargeted = false;
-
-      document.querySelectorAll('.xc-mark').forEach(mark => {
-        const markSessionId = mark.dataset.sessionId;
-        const isTargetedSession = !activeSessionId || (markSessionId === activeSessionId);
-        const markLeftPct = parseFloat(mark.style.left);
-
-        if (markLeftPct <= pct) {
-          mark.style.opacity = isTargetedSession ? '1' : '0.2';
-          if (Math.abs(markLeftPct - pct) < 3.0) {
-            mark.style.transform = isTargetedSession ? 'scale(1.8)' : 'scale(1.2)';
-            if (isTargetedSession && mark.title) {
-              latestEvent = mark.title.split('\n')[0];
-              foundTargeted = true;
-            } else if (!foundTargeted && mark.title) {
-              latestEvent = mark.title.split('\n')[0];
+        if (markLeftPct <= pctPos) {
+          markEl.style.opacity = isTargeted ? '1' : '0.2';
+          if (Math.abs(markLeftPct - pctPos) < 2.2) {
+            markEl.style.transform = isTargeted ? 'scale(1.65)' : 'scale(1.15)';
+            if (isTargeted) {
+              const found = allTimelineMarks.find(m => m.id === markEl.dataset.markId);
+              if (found) latestPassedMark = found;
             }
           } else {
-            mark.style.transform = '';
+            markEl.style.transform = '';
           }
         } else {
-          mark.style.opacity = isTargetedSession ? '0.25' : '0.08';
-          mark.style.transform = '';
+          markEl.style.opacity = isTargeted ? '0.25' : '0.08';
+          markEl.style.transform = '';
         }
       });
 
-      if (liveText) liveText.innerText = latestEvent;
-      if (timeLabel) timeLabel.innerText = `${Math.round(pct)}% OF HORIZON`;
+      if (latestPassedMark && latestPassedMark.id !== timelineLastReplayMarkId) {
+        timelineLastReplayMarkId = latestPassedMark.id;
+        activeTimelineSelectedMarkId = latestPassedMark.id;
+        activeTimelineSelectedSessionId = latestPassedMark.sessionId;
+        updateTimelineSelectionDOM();
+        if (timelineInspectorOpen) renderTimelineInspector();
+        if (liveText) liveText.innerText = latestPassedMark.summary || latestPassedMark.title || 'Event';
+      } else if (liveText && !latestPassedMark) {
+        liveText.innerText = `Sweeping ${shortStamp(currentMs)}`;
+      }
     }
 
     function resetTimelineZoom() {
       timelineTimeWindow = null;
+      timelineActivePreset = 'all';
       renderCortexTimeline();
     }
     window.resetTimelineZoom = resetTimelineZoom;
 
     function filterTimelineLanes(filterType) {
       timelineFilterType = filterType;
-      const pills = document.querySelectorAll('#timeline-filter-pills button');
-      pills.forEach(p => {
-        if (p.dataset.tfilter === filterType) {
-          p.className = "px-2 py-0.5 bg-primary-container text-on-primary-container rounded-none";
-        } else {
-          p.className = "px-2 py-0.5 text-on-surface-variant hover:text-on-surface";
-        }
+      window.timelineCurrentPage = 1;
+      document.querySelectorAll('#timeline-filter-pills button').forEach(p => {
+        p.className = (p.dataset.tfilter === filterType)
+          ? "px-2 py-0.5 bg-primary-container text-on-primary-container cursor-pointer"
+          : "px-2 py-0.5 text-slate-400 hover:text-white cursor-pointer";
       });
       renderCortexTimeline();
     }
     window.filterTimelineLanes = filterTimelineLanes;
+
+    // Keyboard-first Timeline Controls (active only when #view-timeline is visible)
+    document.addEventListener('keydown', (e) => {
+      const viewTl = document.getElementById('view-timeline');
+      if (!viewTl || viewTl.classList.contains('hidden')) return;
+      if (e.target.matches('input, textarea, select')) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        toggleTimelineVideoReplay();
+      } else if (e.key === 'ArrowRight' || e.key === ']') {
+        e.preventDefault();
+        window.stepTimelineEvent(1);
+      } else if (e.key === 'ArrowLeft' || e.key === '[') {
+        e.preventDefault();
+        window.stepTimelineEvent(-1);
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        if (timelineActiveDomain && timelineFullDomain) {
+          const mid = (timelineActiveDomain.from + timelineActiveDomain.to) / 2;
+          const half = Math.max(2500, (timelineActiveDomain.to - timelineActiveDomain.from) * 0.35);
+          timelineTimeWindow = { from: Math.round(mid - half), to: Math.round(mid + half) };
+          timelineActivePreset = 'custom';
+          renderCortexTimeline();
+        }
+      } else if (e.key === '-') {
+        e.preventDefault();
+        if (timelineActiveDomain && timelineFullDomain) {
+          const mid = (timelineActiveDomain.from + timelineActiveDomain.to) / 2;
+          const half = (timelineActiveDomain.to - timelineActiveDomain.from) * 0.7;
+          const fullSpan = timelineFullDomain.to - timelineFullDomain.from;
+          if (half * 2 >= fullSpan * 0.98) resetTimelineZoom();
+          else {
+            timelineTimeWindow = {
+              from: Math.max(timelineFullDomain.from, Math.round(mid - half)),
+              to: Math.min(timelineFullDomain.to, Math.round(mid + half))
+            };
+            timelineActivePreset = 'custom';
+            renderCortexTimeline();
+          }
+        }
+      } else if (e.key === '0' || e.key === 'Escape') {
+        if (timelineTimeWindow) resetTimelineZoom();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const laneEls = [...document.querySelectorAll('.xc-lane-label[data-lane]')];
+        if (laneEls.length === 0) return;
+        e.preventDefault();
+        const curIdx = laneEls.findIndex(el => el.dataset.lane === activeTimelineSelectedSessionId);
+        const nextIdx = e.key === 'ArrowDown'
+          ? (curIdx < laneEls.length - 1 ? curIdx + 1 : 0)
+          : (curIdx > 0 ? curIdx - 1 : laneEls.length - 1);
+        const nextId = laneEls[nextIdx]?.dataset.lane;
+        if (nextId) {
+          selectTimelineLane(nextId);
+          laneEls[nextIdx].scrollIntoView({ block: 'nearest' });
+        }
+      } else if (e.key === 'Enter' && activeTimelineSelectedSessionId) {
+        e.preventDefault();
+        window.toggleTimelineLaneExpand(activeTimelineSelectedSessionId);
+      }
+    });
 
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
