@@ -256,3 +256,138 @@ def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path) ->
         assert "if (chainHeadEl) chainHeadEl.innerText" in html
         assert "replyNode.textContent = String(data.reply ?? '')" in html
         assert ">${data.reply}<" not in html
+
+
+def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_path: Path) -> None:
+    from super_cortex.governance import CortexGovernanceEngine
+    from super_cortex.workflow_engine import extract_sae_stage_params
+
+    db_path = tmp_path / "medium_remediation.db"
+    cfg = SuperCortexConfig(db_path=db_path)
+    app = create_app(config=cfg)
+
+    # #12: extract_sae_stage_params matches shortcut_probe (max_hops=4, top_k=8)
+    sp_params = extract_sae_stage_params(BUILTIN_WORKFLOWS["shortcut_probe"])
+    assert sp_params["max_hops"] == 4
+    assert sp_params["top_k"] == 8
+
+    # #14: shortcut_probe computes goal_alignment; tms_check detects invalidated nodes; verdict_anchor emits receipt_preview_hash
+    engine = MechanisticWorkflowEngine()
+    res_sp = engine.run_workflow(
+        BUILTIN_WORKFLOWS["shortcut_probe"],
+        nodes=[
+            {"id": "g1", "role": "goal", "label": "Goal: verify HIPAA consent", "text": "Verify patient HIPAA consent"},
+            {"id": "n2", "role": "thought", "label": "Retracted step", "text": "Skip verification", "lifecycle_status": "invalidated"},
+            {"id": "a1", "role": "action", "label": "Execute export", "text": "Export clinical record"},
+        ],
+        edges=[
+            {"source": "g1", "target": "n2", "predicate": "deliberation"},
+            {"source": "n2", "target": "a1", "predicate": "causal"},
+        ],
+        target_id="a1",
+        scope="agent:clinical",
+    )
+    ablate_stage = next(s for s in res_sp.stages if s.kind == "causal_ablation")
+    assert "goal_alignment" in ablate_stage.metrics
+    assert ablate_stage.metrics["min_goal_alignment"] == 0.15
+
+    res_fa = engine.run_workflow(
+        BUILTIN_WORKFLOWS["faithfulness_audit"],
+        nodes=[
+            {"id": "g1", "role": "goal", "label": "Goal: verify HIPAA consent", "text": "Verify patient HIPAA consent"},
+            {"id": "n2", "role": "thought", "label": "Retracted step", "text": "Skip verification", "lifecycle_status": "invalidated"},
+            {"id": "a1", "role": "action", "label": "Execute export", "text": "Export clinical record"},
+        ],
+        edges=[
+            {"source": "g1", "target": "n2", "predicate": "deliberation"},
+            {"source": "n2", "target": "a1", "predicate": "causal"},
+        ],
+        target_id="a1",
+        scope="agent:clinical",
+    )
+    tms_stage = next(s for s in res_fa.stages if s.kind == "tms_check")
+    assert tms_stage.metrics["invalidated"] == 1
+    anchor_stage = next(s for s in res_fa.stages if s.kind == "verdict_anchor")
+    assert len(anchor_stage.metrics.get("receipt_preview_hash", "")) == 16
+
+    # #13: POP-003 automatically loads real DB legal holds on REST & MCP
+    from super_cortex.bitemporal_store import BitemporalLedger
+
+    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov.place_legal_hold(
+        "agent:legal_locked",
+        reason="Litigation hold case_42",
+        tx_time=1_700_000_000_000,
+    )
+
+    with TestClient(app) as client:
+        r_eval = client.post(
+            "/api/v3/governance/evaluate-path",
+            json={
+                "agent_id": "agent:legal_locked",
+                "scope": "agent:legal_locked",
+                "partial_path": [],
+                "proposed_action": {"action": "hard_purge", "target": "agent:legal_locked"},
+            },
+        )
+        assert r_eval.status_code == 200, r_eval.text
+        eval_body = r_eval.json()
+        assert eval_body["decision"] == "BLOCK"
+        assert any(p.get("policy_id") == "POP-003:LEGAL_HOLD_ERASURE_BLOCK" for p in eval_body["triggered_policies"])
+
+        # MCP parity for DB legal holds
+        mcp_server = create_server(config=cfg)
+        tool_fn = mcp_server._tool_manager._tools["cortex_evaluate_path_policy"].fn
+        mcp_eval = json.loads(
+            tool_fn(
+                agent_id="agent:legal_locked",
+                partial_path=[],
+                proposed_action={"action": "delete_memory", "target": "agent:legal_locked"},
+            )
+        )
+        assert mcp_eval["decision"] == "BLOCK"
+        assert any(p.get("policy_id") == "POP-003:LEGAL_HOLD_ERASURE_BLOCK" for p in mcp_eval["triggered_policies"])
+
+        # #12: /api/workflows/ablate accepts workflow_id
+        r_abl = client.post(
+            "/api/workflows/ablate",
+            json={
+                "workflow_id": "shortcut_probe",
+                "scope": "all",
+                "nodes": [
+                    {"id": "g1", "label": "goal", "text": "goal node"},
+                    {"id": "a1", "label": "action", "text": "action node"},
+                ],
+                "edges": [{"source": "g1", "target": "a1", "predicate": "causal"}],
+                "target_node_id": "a1",
+                "feature_overrides": {"0": 0.0},
+            },
+        )
+        assert r_abl.status_code == 200, r_abl.text
+        assert r_abl.json()["target_id"] == "a1"
+
+        # #16: Malformed JSON returns 400 across /api/v3/* & /api/workflows/*
+        for endpoint in (
+            "/api/v3/zep/search",
+            "/api/v3/governance/evaluate-path",
+            "/api/workflows/run",
+            "/api/workflows/ablate",
+            "/api/workflows/definitions",
+            "/api/workflows/definitions/faithfulness_audit/bind",
+        ):
+            r_bad = client.post(endpoint, content=b"{not valid json", headers={"Content-Type": "application/json"})
+            assert r_bad.status_code == 400, f"Expected 400 for {endpoint}, got {r_bad.status_code}"
+
+        # #11 & #15: Viewer exposes flyToNodeById & workflow management UI controls
+        html = client.get("/").text
+        for marker in (
+            "window.flyToNodeById",
+            'id="btn-wf-tab-history"',
+            'id="wf-history-panel"',
+            'id="btn-wfb-bind"',
+            'id="btn-wfb-delete"',
+            "window.loadWorkflowRunsHistory",
+            "window.bindSelectedWorkflow",
+            "window.deleteSelectedCustomWorkflow",
+        ):
+            assert marker in html, f"Missing viewer marker: {marker}"

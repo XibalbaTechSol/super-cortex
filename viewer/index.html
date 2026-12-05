@@ -1884,6 +1884,7 @@
             <div class="flex items-center border border-slate-700 text-[8px] font-bold">
               <button type="button" id="btn-wf-tab-runner" onclick="window.switchWorkflowPopoverTab('runner')" class="px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200 cursor-pointer">RUNNER</button>
               <button type="button" id="btn-wf-tab-builder" onclick="window.switchWorkflowPopoverTab('builder')" class="px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer">BUILDER</button>
+              <button type="button" id="btn-wf-tab-history" onclick="window.switchWorkflowPopoverTab('history')" class="px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer">RUNS</button>
             </div>
             <button type="button" onclick="window.clearWorkflowCircuitOverlay()" class="text-[8.5px] text-slate-400 hover:text-amber-300 underline cursor-pointer">CLEAR 3D</button>
             <button type="button" onclick="window.toggleWorkflowRunnerPopover(null, false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
@@ -1991,7 +1992,22 @@
           </div>
           <div class="flex items-center justify-between gap-2 pt-1">
             <span id="wfb-status" class="text-[8.5px] text-cyan-300 truncate"></span>
-            <button type="button" id="btn-wfb-save" onclick="window.saveCustomWorkflow()" class="px-3 py-1 bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-cyan-100 font-bold cursor-pointer whitespace-nowrap">SAVE &amp; BIND DAG</button>
+            <div class="flex items-center gap-1">
+              <button type="button" id="btn-wfb-bind" onclick="window.bindSelectedWorkflow()" class="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 font-bold cursor-pointer whitespace-nowrap" title="Bind currently selected playbook to these scopes & enforcement mode">BIND ACTIVE</button>
+              <button type="button" id="btn-wfb-delete" onclick="window.deleteSelectedCustomWorkflow()" class="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 font-bold cursor-pointer whitespace-nowrap" title="Delete selected custom workflow">DELETE</button>
+              <button type="button" id="btn-wfb-save" onclick="window.saveCustomWorkflow()" class="px-3 py-1 bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-cyan-100 font-bold cursor-pointer whitespace-nowrap">SAVE &amp; BIND DAG</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- AUDIT RUN HISTORY PANEL -->
+        <div id="wf-history-panel" class="hidden space-y-2 text-[9px]">
+          <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
+            <span>RECENT MECHANISTIC AUDIT RUNS</span>
+            <button type="button" onclick="window.loadWorkflowRunsHistory()" class="text-cyan-300 hover:text-white underline cursor-pointer">REFRESH</button>
+          </div>
+          <div id="wf-history-list" class="space-y-1 max-h-56 overflow-y-auto scrollbar-thin">
+            <div class="text-slate-500 text-[8.5px] py-2">Loading recent runs...</div>
           </div>
         </div>
       </div>
@@ -11317,6 +11333,23 @@
       if (typeof window.updateZoomHud === 'function') window.updateZoomHud();
     };
     window.flyToNode = window.focusNode;
+
+    window.flyToNodeById = function(nodeId) {
+      if (!nodeId) return;
+      const nid = String(nodeId);
+      const mesh = (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes))
+        ? cubeMeshes.find(m => m.userData && (String(m.userData.id) === nid || String(m.userData.data?.id) === nid))
+        : null;
+      if (mesh && mesh.userData && mesh.userData.data) {
+        window.focusNode(mesh.userData.data);
+        return;
+      }
+      const nodesArr = (typeof nodes !== 'undefined' && Array.isArray(nodes)) ? nodes : (window.graphNodes || []);
+      const found = nodesArr.find(n => String(n.id) === nid);
+      if (found) {
+        window.focusNode(found);
+      }
+    };
 
     function select3DEdge(edge, sourceNode, targetNode, dist) {
       if (!sourceNode || !targetNode) return;
@@ -26279,11 +26312,13 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     window.ablateNodeFeature = async function(featureId, multiplier) {
       const targetId = window.lastWorkflowRunResult ? window.lastWorkflowRunResult.target_id : null;
+      const workflowId = window.lastWorkflowRunResult ? window.lastWorkflowRunResult.workflow_id : null;
       const scope = _resolveActiveWorkflowScope();
       const res = await fetch('/api/workflows/ablate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          workflow_id: workflowId,
           scope,
           target_node_id: targetId,
           feature_overrides: { [String(featureId)]: Number(multiplier) }
@@ -26368,16 +26403,114 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     };
 
     window.switchWorkflowPopoverTab = function(tab) {
-      const isBuilder = tab === 'builder';
+      const mode = (tab === 'builder' || tab === 'history') ? tab : 'runner';
       const rp = document.getElementById('wf-runner-panel');
       const bp = document.getElementById('wf-builder-panel');
+      const hp = document.getElementById('wf-history-panel');
       const br = document.getElementById('btn-wf-tab-runner');
       const bb = document.getElementById('btn-wf-tab-builder');
-      if (rp) rp.classList.toggle('hidden', isBuilder);
-      if (bp) bp.classList.toggle('hidden', !isBuilder);
-      if (br) br.className = !isBuilder ? 'px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
-      if (bb) bb.className = isBuilder ? 'px-1.5 py-0.5 bg-cyan-500/25 text-cyan-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
-      if (isBuilder) window.renderBuilderStages();
+      const bh = document.getElementById('btn-wf-tab-history');
+      if (rp) rp.classList.toggle('hidden', mode !== 'runner');
+      if (bp) bp.classList.toggle('hidden', mode !== 'builder');
+      if (hp) hp.classList.toggle('hidden', mode !== 'history');
+      if (br) br.className = mode === 'runner' ? 'px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
+      if (bb) bb.className = mode === 'builder' ? 'px-1.5 py-0.5 bg-cyan-500/25 text-cyan-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
+      if (bh) bh.className = mode === 'history' ? 'px-1.5 py-0.5 bg-purple-500/25 text-purple-200 cursor-pointer' : 'px-1.5 py-0.5 bg-slate-900 text-slate-400 hover:text-white cursor-pointer';
+      if (mode === 'builder') window.renderBuilderStages();
+      if (mode === 'history') window.loadWorkflowRunsHistory();
+    };
+
+    window.loadWorkflowRunsHistory = async function() {
+      const list = document.getElementById('wf-history-list');
+      if (!list) return [];
+      try {
+        const res = await fetch('/api/workflows/runs?limit=25');
+        const data = await res.json();
+        if (!res.ok) {
+          list.innerHTML = `<div class="text-rose-400 text-[8.5px]">Failed to load runs (${res.status})</div>`;
+          return [];
+        }
+        const runs = Array.isArray(data.runs) ? data.runs : [];
+        if (!runs.length) {
+          list.innerHTML = '<div class="text-slate-500 text-[8.5px] py-2">No workflow audit runs recorded yet.</div>';
+          return [];
+        }
+        list.innerHTML = '';
+        runs.forEach(r => {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 bg-[#0b101d] border border-slate-800 px-2 py-1 text-[8.5px]';
+          const left = document.createElement('div');
+          left.className = 'min-w-0 truncate';
+          const title = document.createElement('div');
+          title.className = 'text-slate-200 font-bold truncate';
+          title.textContent = `${r.workflow_id || 'workflow'} · ${r.verdict || 'UNKNOWN'}`;
+          const meta = document.createElement('div');
+          meta.className = 'text-[7.5px] text-slate-400 truncate';
+          meta.textContent = `scope=${r.scope || 'all'} · CIE=${Number(r.cie_score || 0).toFixed(3)} · ${String(r.receipt_hash || '').slice(0, 10)}`;
+          left.appendChild(title);
+          left.appendChild(meta);
+          const badge = document.createElement('span');
+          const dec = String(r.governance_decision || 'ALLOW');
+          badge.className = dec === 'ALLOW'
+            ? 'px-1.5 py-0.5 text-[7.5px] font-bold border border-emerald-400/50 text-emerald-200 shrink-0'
+            : (dec === 'ESCALATE'
+              ? 'px-1.5 py-0.5 text-[7.5px] font-bold border border-amber-400/50 text-amber-200 shrink-0'
+              : 'px-1.5 py-0.5 text-[7.5px] font-bold border border-rose-500/60 text-rose-300 shrink-0');
+          badge.textContent = dec;
+          row.appendChild(left);
+          row.appendChild(badge);
+          list.appendChild(row);
+        });
+        return runs;
+      } catch (err) {
+        list.innerHTML = '<div class="text-rose-400 text-[8.5px]">Error fetching workflow runs.</div>';
+        return [];
+      }
+    };
+
+    window.bindSelectedWorkflow = async function() {
+      const sel = document.getElementById('wf-playbook-select');
+      const idEl = document.getElementById('wfb-id');
+      const scopesEl = document.getElementById('wfb-scopes');
+      const enfEl = document.getElementById('wfb-enforcement');
+      const statusEl = document.getElementById('wfb-status');
+      const wfId = (idEl && idEl.value.trim()) || (sel && sel.value) || 'faithfulness_audit';
+      const boundScopes = (scopesEl && scopesEl.value)
+        ? scopesEl.value.split(',').map(s => s.trim()).filter(Boolean)
+        : [];
+      const enforcement = enfEl ? enfEl.value : 'escalate';
+      const res = await fetch(`/api/workflows/definitions/${encodeURIComponent(wfId)}/bind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bound_scopes: boundScopes, enforcement_mode: enforcement })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.innerText = `Bind error: ${data.error || res.status}`;
+        return data;
+      }
+      if (statusEl) statusEl.innerText = `Bound '${wfId}' (${enforcement})`;
+      await window.loadWorkflowCatalog();
+      return data;
+    };
+
+    window.deleteSelectedCustomWorkflow = async function() {
+      const sel = document.getElementById('wf-playbook-select');
+      const idEl = document.getElementById('wfb-id');
+      const statusEl = document.getElementById('wfb-status');
+      const wfId = (idEl && idEl.value.trim()) || (sel && sel.value) || '';
+      if (!wfId) return null;
+      const res = await fetch(`/api/workflows/definitions/${encodeURIComponent(wfId)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.innerText = `Delete error: ${data.error || res.status}`;
+        return data;
+      }
+      if (statusEl) statusEl.innerText = `Deleted '${wfId}'`;
+      await window.loadWorkflowCatalog();
+      return data;
     };
 
     window.saveCustomWorkflow = async function() {

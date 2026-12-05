@@ -800,21 +800,22 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     ) -> str:
         """Evaluate path-dependent runtime governance policies (arXiv:2603.16586v1) and scope-bound mechanistic workflows, returning violation_probability and ALLOW/ESCALATE/BLOCK verdict."""
         from .path_governance import PathGovernanceEngine
-        from .workflow_engine import evaluate_scope_bound_workflows
+        from .workflow_engine import enrich_org_state_with_legal_holds, evaluate_scope_bound_workflows
 
         resolved_scope = str(
             scope
             or (proposed_action.get("scope") if isinstance(proposed_action, dict) else None)
             or agent_id
         )
-        verdict = PathGovernanceEngine().evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
+        enriched_org_state = enrich_org_state_with_legal_holds(cfg.db_path, resolved_scope, org_state)
+        verdict = PathGovernanceEngine().evaluate(agent_id, partial_path, proposed_action, org_state=enriched_org_state)
         effective_decision, bound_verdicts = evaluate_scope_bound_workflows(
             cortex.store,
             scope=resolved_scope,
             agent_id=agent_id,
             partial_path=partial_path,
             proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
-            org_state=org_state,
+            org_state=enriched_org_state,
             base_decision=verdict.decision,
         )
         return json.dumps({

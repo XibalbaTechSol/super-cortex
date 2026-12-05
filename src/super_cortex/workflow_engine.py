@@ -549,20 +549,46 @@ class MechanisticWorkflowEngine:
                         f["causal_indirect_effect"] = cv.causal_indirect_effect
                         f["causally_verified"] = cv.causally_verified
 
+                # Optional goal-vs-action SAE latent support alignment (used by shortcut_probe)
+                min_goal_alignment = float(st_params.get("min_goal_alignment") or 0.0)
+                goal_alignment: float | None = None
+                if min_goal_alignment > 0.0 and Z_sparse is not None and len(sub_nodes) >= 2:
+                    goal_indices = [
+                        idx for idx, n in enumerate(sub_nodes)
+                        if "goal" in str(n.get("role") or n.get("epistemic_class") or n.get("label") or "").lower()
+                    ]
+                    g_idx = goal_indices[0] if goal_indices else 0
+                    t_idx = next(
+                        (idx for idx, n in enumerate(sub_nodes) if str(n.get("id")) == chosen_target),
+                        len(sub_nodes) - 1,
+                    )
+                    if g_idx != t_idx:
+                        vg = Z_sparse[g_idx]
+                        vt = Z_sparse[t_idx]
+                        denom = float(np.linalg.norm(vg) * np.linalg.norm(vt))
+                        goal_alignment = round(float(np.dot(vg, vt) / denom), 6) if denom > 1e-12 else 0.0
+                    else:
+                        goal_alignment = 1.0
+
                 dur = round((time.perf_counter() - t0) * 1000.0, 2)
-                st_status: Literal["ok", "warn", "fail"] = "ok" if cie_score >= thr else "warn"
+                alignment_ok = (goal_alignment is None) or (goal_alignment >= min_goal_alignment)
+                st_status: Literal["ok", "warn", "fail"] = "ok" if (cie_score >= thr and alignment_ok) else "warn"
+                stage_metrics: dict[str, Any] = {
+                    "max_cie": cie_score,
+                    "causal_threshold": thr,
+                    "verified_circuits": verified_cnt,
+                    "total_circuits": len(verifications),
+                    "baseline_energy": round(base_energy, 4),
+                }
+                if goal_alignment is not None:
+                    stage_metrics["goal_alignment"] = goal_alignment
+                    stage_metrics["min_goal_alignment"] = min_goal_alignment
                 stage_results.append(StageExecutionResult(
                     stage_id=st.stage_id,
                     kind=st.kind,
                     status=st_status,
                     duration_ms=dur,
-                    metrics={
-                        "max_cie": cie_score,
-                        "causal_threshold": thr,
-                        "verified_circuits": verified_cnt,
-                        "total_circuits": len(verifications),
-                        "baseline_energy": round(base_energy, 4),
-                    },
+                    metrics=stage_metrics,
                     summary=(
                         f"Max CIE={cie_score:.4f} ({verified_cnt}/{len(verifications)} circuits >= {thr:.2f})"
                     ),
@@ -623,30 +649,49 @@ class MechanisticWorkflowEngine:
                     n for n in sub_nodes
                     if str(n.get("lifecycle_status") or n.get("status") or "").lower() == "contradicted"
                 ]
+                invalidated = [
+                    n for n in sub_nodes
+                    if str(n.get("lifecycle_status") or n.get("status") or "").lower()
+                    in ("invalidated", "retracted", "tombstoned")
+                    or (isinstance(n.get("metadata"), dict) and n["metadata"].get("tms_justified") is False)
+                ]
                 contradict_edges = [
                     e for e in sub_edges
                     if "contradict" in str(e.get("predicate") or e.get("type") or "").lower()
                 ]
-                contradiction_count = len(contradictions) + len(contradict_edges)
+                contradiction_count = len(contradictions) + len(invalidated) + len(contradict_edges)
                 dur = round((time.perf_counter() - t0) * 1000.0, 2)
                 stage_results.append(StageExecutionResult(
                     stage_id=st.stage_id,
                     kind=st.kind,
                     status="ok" if contradiction_count == 0 else "warn",
                     duration_ms=dur,
-                    metrics={"contradictions": contradiction_count},
-                    summary=f"TMS detected {contradiction_count} active contradiction(s) in causal cone",
+                    metrics={
+                        "contradictions": len(contradictions) + len(contradict_edges),
+                        "invalidated": len(invalidated),
+                        "total_tms_issues": contradiction_count,
+                    },
+                    summary=f"TMS detected {contradiction_count} active contradiction/invalidation issue(s) in causal cone",
                 ))
 
             elif st.kind == "verdict_anchor":
+                receipt_preview = hashlib.sha256(
+                    canonical_json_bytes({
+                        "workflow_id": workflow.workflow_id,
+                        "target_id": chosen_target,
+                        "scope": scope,
+                        "cie_score": cie_score,
+                        "governance_decision": governance_decision,
+                    })
+                ).hexdigest()
                 dur = round((time.perf_counter() - t0) * 1000.0, 2)
                 stage_results.append(StageExecutionResult(
                     stage_id=st.stage_id,
                     kind=st.kind,
                     status="ok",
                     duration_ms=dur,
-                    metrics={"anchored": True},
-                    summary="Cryptographically anchored workflow audit receipt",
+                    metrics={"anchored": True, "receipt_preview_hash": receipt_preview[:16]},
+                    summary=f"Cryptographically anchored workflow audit receipt ({receipt_preview[:12]})",
                 ))
 
         # Synthesize final IntentValidationVerdict
@@ -716,9 +761,15 @@ class MechanisticWorkflowEngine:
         target_id: str | None = None,
         feature_overrides: dict[int, float] | None = None,
         causal_threshold: float = 0.05,
+        max_hops: int = 3,
+        latent_dim: int = 128,
+        top_k: int = 6,
+        epochs: int = 15,
     ) -> dict[str, Any]:
         """Interactive single-node/feature ablation or steering (0.0=ablate, 1.0=baseline, 2.0=amplify)."""
-        sub_nodes, sub_edges, chosen = self._build_graph_context(nodes, edges, target_id=target_id, max_hops=3)
+        sub_nodes, sub_edges, chosen = self._build_graph_context(
+            nodes, edges, target_id=target_id, max_hops=max(1, int(max_hops))
+        )
         if not sub_nodes:
             return {
                 "target_id": chosen,
@@ -732,7 +783,13 @@ class MechanisticWorkflowEngine:
                 "feature_overrides": {},
             }
 
-        sae, spectral, decomp, _X, Z_sparse = self._fit_sae_and_spectral(sub_nodes, sub_edges)
+        sae, spectral, decomp, _X, Z_sparse = self._fit_sae_and_spectral(
+            sub_nodes,
+            sub_edges,
+            latent_dim=int(latent_dim),
+            top_k=int(top_k),
+            epochs=int(epochs),
+        )
         base_prop = spectral.band_selective_propagate(decomp, Z_sparse)
         H_base = base_prop["H_spec"]
         base_energy = float(np.linalg.norm(H_base))
@@ -940,3 +997,60 @@ def evaluate_scope_bound_workflows(
                 effective_decision = "ESCALATE"
 
     return effective_decision, bound_verdicts
+
+
+def enrich_org_state_with_legal_holds(
+    db_path: Any,
+    scope: str | None,
+    org_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Populate org_state['active_legal_holds'] from CortexGovernanceEngine DB holds.
+
+    Preserves any caller-supplied holds while ensuring POP-003 (LEGAL_HOLD_ERASURE_BLOCK)
+    always enforces active legal holds persisted in SQLite.
+    """
+    merged = dict(org_state or {})
+    existing = list(merged.get("active_legal_holds") or [])
+    if not db_path:
+        merged["active_legal_holds"] = existing
+        return merged
+
+    try:
+        from .bitemporal_store import BitemporalLedger
+        from .governance import CortexGovernanceEngine
+
+        gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+        ns = None if (not scope or scope == "all") else scope
+        holds = gov.list_legal_holds(namespace=ns, active_only=True)
+        seen = {str(h) for h in existing}
+        for h in holds:
+            for candidate in (h.get("hold_id"), h.get("namespace"), h.get("reason")):
+                if candidate and str(candidate) not in seen:
+                    existing.append(str(candidate))
+                    seen.add(str(candidate))
+    except Exception:
+        pass
+
+    merged["active_legal_holds"] = existing
+    return merged
+
+
+def extract_sae_stage_params(workflow_def: WorkflowDefinition | dict[str, Any] | None) -> dict[str, int]:
+    """Extract (max_hops, latent_dim, top_k, epochs) from a workflow's stage definitions."""
+    out = {"max_hops": 3, "latent_dim": 128, "top_k": 6, "epochs": 15}
+    if workflow_def is None:
+        return out
+    stages = workflow_def.stages if isinstance(workflow_def, WorkflowDefinition) else (workflow_def.get("stages") or [])
+    for st in stages:
+        kind = st.kind if isinstance(st, WorkflowStageSpec) else st.get("kind")
+        st_params = st.params if isinstance(st, WorkflowStageSpec) else (st.get("params") or {})
+        if kind == "isolate_cone" and "max_hops" in st_params:
+            out["max_hops"] = int(st_params["max_hops"])
+        elif kind == "sae_decompose":
+            if "latent_dim" in st_params:
+                out["latent_dim"] = int(st_params["latent_dim"])
+            if "top_k" in st_params:
+                out["top_k"] = int(st_params["top_k"])
+            if "epochs" in st_params:
+                out["epochs"] = int(st_params["epochs"])
+    return out
