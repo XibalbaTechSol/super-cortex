@@ -1213,9 +1213,12 @@ def create_app(
                 n["size_reason"] = f"Importance {int(imp*100)}% (PR {pr:.2f}, {deg} links)"
             n["size"] = computed_size
 
-            # Meaningful multi-mode colors
-            role_key = ntype if ntype in semantic_role_colors else (ep if ep in semantic_role_colors else "fact")
-            role_color = semantic_role_colors.get(role_key, 0x38bdf8)
+            # Meaningful multi-mode colors (preserve distinct image media color)
+            if n.get("is_image"):
+                role_color = 0xf43f5e
+            else:
+                role_key = ntype if ntype in semantic_role_colors else (ep if ep in semantic_role_colors else "fact")
+                role_color = semantic_role_colors.get(role_key, 0x38bdf8)
             para_color = para_palette.get(n.get("para_category") or "area", 0x64748b)
             safety_color = 0xf43f5e if is_redacted else (0xfb923c if has_contra else 0x00ffa3)
             heat_color = _importance_heat_color(imp)
