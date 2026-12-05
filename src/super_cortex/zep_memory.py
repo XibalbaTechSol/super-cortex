@@ -149,21 +149,34 @@ class ZepTemporalMemory:
                 )
                 invalidated_ids.append(superseded_old)
             else:
-                rec = self.ledger.insert_fact(
-                    namespace=namespace,
-                    subject_id=subj,
-                    predicate=pred,
-                    object_id=obj,
-                    claim_data=claim_payload,
-                    valid_from=valid_time,
-                    tx_from=tx_time + idx + 1,
-                    extractor_version="zep-sop-v3",
-                    source_doc_hash=redacted.redaction_digest,
-                    tier="SEMANTIC",
-                    salience_score=0.80,
-                    actor_id=actor_id,
-                    purpose_tag="zep_sop_edge",
-                )
+                from .crypto_v2 import compute_fact_id
+
+                expected_fid = compute_fact_id(namespace, subj, pred, obj, valid_time, tx_time + idx + 1)
+                existing_exact = self.ledger.get_fact(expected_fid)
+                if existing_exact is not None:
+                    with self.ledger._get_conn() as conn:
+                        conn.execute(
+                            "UPDATE cortex_fact_telemetry SET corroboration_count = corroboration_count + 1 WHERE fact_id = ?",
+                            (expected_fid,),
+                        )
+                        conn.commit()
+                    rec = existing_exact
+                else:
+                    rec = self.ledger.insert_fact(
+                        namespace=namespace,
+                        subject_id=subj,
+                        predicate=pred,
+                        object_id=obj,
+                        claim_data=claim_payload,
+                        valid_from=valid_time,
+                        tx_from=tx_time + idx + 1,
+                        extractor_version="zep-sop-v3",
+                        source_doc_hash=redacted.redaction_digest,
+                        tier="SEMANTIC",
+                        salience_score=0.80,
+                        actor_id=actor_id,
+                        purpose_tag="zep_sop_edge",
+                    )
 
             sop_vec = deterministic_text_embedding(f"{subj} {pred} {obj}", dim=self.embedding_dim)
             self.vector_index.upsert_vector(namespace, rec["fact_id"], sop_vec.tolist(), vector_version=1)

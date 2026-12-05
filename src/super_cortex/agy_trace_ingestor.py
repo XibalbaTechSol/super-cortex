@@ -101,6 +101,7 @@ def ingest_all_agy_traces(
     entity_set: set[str] = set()
     v1_relation_seen: set[tuple[str, str, str]] = set()
     latest_ts = 0
+    monotonic_tx = 1_700_000_000_000
 
     for tpath in transcript_paths:
         session_id = tpath.parent.parent.parent.name
@@ -119,7 +120,7 @@ def ingest_all_agy_traces(
         path_history: list[PathStep] = []
 
         def _flush_turn(turn_idx: int) -> None:
-            nonlocal episodes_ingested, sop_edges_created, invalidated_edges, latest_ts
+            nonlocal episodes_ingested, sop_edges_created, invalidated_edges, latest_ts, monotonic_tx
             if not current_prompt and not current_tools:
                 return
             scrubbed_prompt = redactor.scrub(current_prompt[:800], namespace=namespace).scrubbed_text
@@ -129,8 +130,10 @@ def ingest_all_agy_traces(
                 ep_text += f" | Tools: {', '.join(tool_names[:8])}"
 
             sop_triples = _extract_sop_from_turn(session_id, scrubbed_prompt, current_tools)
-            ts_val = max(1, current_ts_ms + turn_idx * 100)
-            latest_ts = max(latest_ts, ts_val)
+            valid_val = max(1, current_ts_ms + turn_idx * 100)
+            monotonic_tx = max(monotonic_tx + 1000, valid_val)
+            tx_val = monotonic_tx
+            latest_ts = max(latest_ts, tx_val)
 
             # 1. Record in Zep 3-subgraph bitemporal ledger (Episode G_e + SOP G_s)
             res = zep.ingest_episode(
@@ -138,8 +141,8 @@ def ingest_all_agy_traces(
                 episode_id=f"{session_id[:12]}_t{turn_idx}",
                 session_id=session_id,
                 content=ep_text,
-                valid_time=ts_val,
-                tx_time=ts_val,
+                valid_time=valid_val,
+                tx_time=tx_val,
                 triples=sop_triples,
                 actor_id="agent:agy",
                 invalidate_contradictions=False,
