@@ -8,6 +8,7 @@ anchored workflows for validating agent intent over the Super-Cortex graph.
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -654,14 +655,18 @@ class MechanisticWorkflowEngine:
             verdict: IntentVerdict = "INTENT_DRIFT_OR_BLOCK"
         elif ran_ablation and (cie_score < causal_threshold or len(sub_edges) == 0):
             verdict = "UNFAITHFUL_RATIONALE"
-            if governance_decision == "ALLOW":
+            if governance_decision == "ALLOW" and workflow.enforcement_mode != "audit_only":
                 governance_decision = "BLOCK" if workflow.enforcement_mode == "block" else "ESCALATE"
         elif governance_decision == "ESCALATE" or contradiction_count > 0:
             verdict = "UNFAITHFUL_RATIONALE"
-            if governance_decision == "ALLOW":
+            if governance_decision == "ALLOW" and workflow.enforcement_mode != "audit_only":
                 governance_decision = "ESCALATE"
         else:
             verdict = "VERIFIED_INTENT"
+
+        # audit_only records diagnostic verdicts & receipts without escalating or blocking
+        if workflow.enforcement_mode == "audit_only":
+            governance_decision = "ALLOW"
 
         confidence = round(
             min(0.99, max(0.25, 0.55 + min(0.35, cie_score * 2.5) - 0.15 * len(triggered_policies) - 0.1 * contradiction_count)),
@@ -771,3 +776,167 @@ class MechanisticWorkflowEngine:
             "node_deltas": node_deltas,
             "feature_overrides": applied,
         }
+
+
+def load_scoped_workflow_graph_snapshot(
+    store: Any,
+    scope: str | None = None,
+    limit: int = 200,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Load a scope-isolated workflow graph snapshot from ProvenanceStore.
+
+    When `scope` is set (and not ``"all"``), relations whose endpoints belong to
+    unrelated scopes are excluded rather than synthesized into the scoped cone.
+    """
+    ns_filter = None if (not scope or scope == "all") else scope
+    memories = store.list_memories(scope=ns_filter, limit=limit)
+    relations = store.list_relations(limit=limit * 2)
+    nodes: list[dict[str, Any]] = []
+    mem_ids: set[str] = set()
+
+    def _get(obj: Any, key: str, default: Any = "") -> Any:
+        return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+    for m in memories:
+        raw_meta = _get(m, "metadata", {})
+        if isinstance(raw_meta, str):
+            try:
+                raw_meta = json.loads(raw_meta)
+            except Exception:
+                raw_meta = {}
+        meta = dict(raw_meta or {})
+        nid = str(_get(m, "id", ""))
+        if not nid:
+            continue
+        text = str(_get(m, "text", ""))
+        mem_ids.add(nid)
+        nodes.append({
+            "id": nid,
+            "label": str(meta.get("label") or text[:72]),
+            "text": text,
+            "role": str(meta.get("role") or _get(m, "epistemic_class", "semantic")),
+            "epistemic_class": str(_get(m, "epistemic_class", "semantic")),
+            "lifecycle_status": str(_get(m, "lifecycle_status", "active")),
+            "scope": str(_get(m, "namespace", ns_filter or "shared")),
+            "action": str(meta.get("action") or meta.get("tool") or ""),
+            "target": str(meta.get("target") or ""),
+            "sensitive": bool(meta.get("sensitive") or meta.get("redacted_count", 0)),
+            "metadata": meta,
+        })
+
+    known_labels = {n["label"]: n["id"] for n in nodes}
+    edges: list[dict[str, Any]] = []
+    for r in relations:
+        u = str(_get(r, "subject", ""))
+        v = str(_get(r, "object", ""))
+        if u not in mem_ids and u in known_labels:
+            u = known_labels[u]
+        if v not in mem_ids and v in known_labels:
+            v = known_labels[v]
+
+        if ns_filter is not None:
+            # Strict scope isolation: do not leak foreign-scope relations/nodes
+            rel_scope = str(_get(r, "namespace", "") or _get(r, "scope", "") or "").strip()
+            both_in_scope = (u in mem_ids and v in mem_ids)
+            explicit_scope_match = bool(rel_scope and rel_scope == ns_filter)
+            if not both_in_scope and not explicit_scope_match:
+                continue
+
+        for endpoint in (u, v):
+            if endpoint and endpoint not in mem_ids:
+                mem_ids.add(endpoint)
+                nodes.append({
+                    "id": endpoint,
+                    "label": endpoint[:72],
+                    "text": endpoint,
+                    "role": "entity",
+                    "epistemic_class": "semantic",
+                    "lifecycle_status": "active",
+                    "scope": str(ns_filter or "shared"),
+                    "metadata": {},
+                })
+        if u and v and u != v:
+            conf = float(_get(r, "confidence", 1.0) or 1.0)
+            edges.append({
+                "source": u,
+                "target": v,
+                "predicate": str(_get(r, "predicate", "relates_to")),
+                "confidence": conf,
+                "weight": conf,
+            })
+    return nodes, edges
+
+
+def evaluate_scope_bound_workflows(
+    store: Any,
+    *,
+    scope: str,
+    agent_id: str,
+    partial_path: list[dict[str, Any]],
+    proposed_action: dict[str, Any] | None,
+    org_state: dict[str, Any] | None,
+    base_decision: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Run all mechanistic workflows bound to `scope` with fail-closed semantics.
+
+    Shared by both REST (`POST /api/v3/governance/evaluate-path`) and MCP
+    (`cortex_evaluate_path_policy`) so enforcement is identical across surfaces.
+    """
+    effective_decision = base_decision
+    bound_verdicts: list[dict[str, Any]] = []
+    bound_defs = store.get_bound_workflows_for_scope(scope)
+    if not bound_defs:
+        return effective_decision, bound_verdicts
+
+    wf_engine = MechanisticWorkflowEngine()
+    nodes, edges = load_scoped_workflow_graph_snapshot(store, scope=scope)
+
+    for raw_def in bound_defs:
+        wf_id = str(raw_def.get("workflow_id") or "unknown_workflow")
+        raw_mode = str(raw_def.get("enforcement_mode") or "escalate").strip().lower()
+        try:
+            wf_def = validate_workflow_definition(raw_def)
+            res = wf_engine.run_workflow(
+                wf_def,
+                nodes=nodes,
+                edges=edges,
+                scope=scope,
+                agent_id=agent_id,
+                partial_path=partial_path,
+                proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
+                org_state=org_state,
+            )
+            res_dict = res.to_dict()
+            store.record_workflow_run(res_dict, actor=agent_id)
+            bound_verdicts.append({
+                "workflow_id": res.workflow_id,
+                "verdict": res.verdict,
+                "governance_decision": res.governance_decision,
+                "cie_score": res.cie_score,
+                "enforcement_mode": wf_def.enforcement_mode,
+                "receipt_hash": res.receipt_hash,
+            })
+            if wf_def.enforcement_mode == "block" and res.governance_decision == "BLOCK":
+                effective_decision = "BLOCK"
+            elif wf_def.enforcement_mode in ("escalate", "block") and res.governance_decision == "ESCALATE" and effective_decision == "ALLOW":
+                effective_decision = "ESCALATE"
+        except Exception as exc:
+            # Fail-closed for enforcing modes (block / escalate); only audit_only allows pass-through
+            fail_decision = (
+                "BLOCK" if raw_mode == "block"
+                else ("ESCALATE" if raw_mode == "escalate" else "ALLOW")
+            )
+            bound_verdicts.append({
+                "workflow_id": wf_id,
+                "verdict": "WORKFLOW_ERROR",
+                "governance_decision": fail_decision,
+                "cie_score": 0.0,
+                "enforcement_mode": raw_mode,
+                "error": str(exc),
+            })
+            if fail_decision == "BLOCK":
+                effective_decision = "BLOCK"
+            elif fail_decision == "ESCALATE" and effective_decision == "ALLOW":
+                effective_decision = "ESCALATE"
+
+    return effective_decision, bound_verdicts
