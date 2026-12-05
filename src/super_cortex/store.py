@@ -247,6 +247,32 @@ class ProvenanceStore:
                     FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS workflow_definitions (
+                    workflow_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    definition_json TEXT NOT NULL,
+                    bound_scopes_json TEXT NOT NULL DEFAULT '[]',
+                    enforcement_mode TEXT NOT NULL DEFAULT 'escalate',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS workflow_runs (
+                    run_id TEXT PRIMARY KEY,
+                    workflow_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    verdict TEXT NOT NULL,
+                    cie_score REAL NOT NULL,
+                    governance_decision TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    receipt_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_workflow_runs_scope ON workflow_runs(scope);
+                CREATE INDEX IF NOT EXISTS idx_workflow_runs_created ON workflow_runs(created_at);
                 CREATE INDEX IF NOT EXISTS idx_scopes_type ON scopes(scope_type);
                 CREATE INDEX IF NOT EXISTS idx_scopes_agent ON scopes(agent_id);
                 CREATE INDEX IF NOT EXISTS idx_providers_active ON providers(is_active);
@@ -2142,6 +2168,153 @@ class ProvenanceStore:
                 "scopes": scopes,
                 "rate_limit_rpm": r["rate_limit_rpm"],
             }
+
+    # ------------------------------------------------------------------
+    # Mechanistic Intent Validation Workflows Persistence
+    # ------------------------------------------------------------------
+
+    def save_workflow_definition(self, defn: dict[str, Any]) -> dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
+        wf_id = str(defn["workflow_id"])
+        name = str(defn.get("name") or wf_id)
+        description = str(defn.get("description") or "")
+        bound_scopes = list(defn.get("bound_scopes") or [])
+        enforcement_mode = str(defn.get("enforcement_mode") or "escalate")
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO workflow_definitions (
+                    workflow_id, name, description, definition_json,
+                    bound_scopes_json, enforcement_mode, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workflow_id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    definition_json = excluded.definition_json,
+                    bound_scopes_json = excluded.bound_scopes_json,
+                    enforcement_mode = excluded.enforcement_mode,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    wf_id,
+                    name,
+                    description,
+                    json.dumps(defn, sort_keys=True),
+                    json.dumps(bound_scopes),
+                    enforcement_mode,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return defn
+
+    def list_workflow_definitions(self) -> list[dict[str, Any]]:
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT definition_json FROM workflow_definitions ORDER BY updated_at DESC"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                out.append(json.loads(r["definition_json"]))
+            except Exception:
+                continue
+        return out
+
+    def get_workflow_definition(self, workflow_id: str) -> dict[str, Any] | None:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT definition_json FROM workflow_definitions WHERE workflow_id = ?",
+                (workflow_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(row["definition_json"])
+        except Exception:
+            return None
+
+    def delete_workflow_definition(self, workflow_id: str) -> bool:
+        with self._get_conn() as conn:
+            cur = conn.execute(
+                "DELETE FROM workflow_definitions WHERE workflow_id = ?",
+                (workflow_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def record_workflow_run(self, result: dict[str, Any], *, actor: str = "workflow_engine") -> dict[str, Any]:
+        run_id = str(result["run_id"])
+        wf_id = str(result["workflow_id"])
+        target_id = str(result.get("target_id") or "")
+        scope = str(result.get("scope") or "shared")
+        verdict = str(result.get("verdict") or "VERIFIED_INTENT")
+        cie_score = float(result.get("cie_score") or 0.0)
+        gov = str(result.get("governance_decision") or "ALLOW")
+        receipt_hash = str(result.get("receipt_hash") or "")
+        created_at = str(result.get("created_at") or datetime.now(timezone.utc).isoformat())
+
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO workflow_runs (
+                    run_id, workflow_id, target_id, scope, verdict,
+                    cie_score, governance_decision, result_json, receipt_hash, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    wf_id,
+                    target_id,
+                    scope,
+                    verdict,
+                    cie_score,
+                    gov,
+                    json.dumps(result, sort_keys=True),
+                    receipt_hash,
+                    created_at,
+                ),
+            )
+            conn.commit()
+
+        # Anchor immutable provenance chain event
+        self.append_event(
+            actor=actor,
+            transition="workflow_intent_audit",
+            payload={
+                "run_id": run_id,
+                "workflow_id": wf_id,
+                "target_id": target_id,
+                "scope": scope,
+                "verdict": verdict,
+                "cie_score": cie_score,
+                "governance_decision": gov,
+                "receipt_hash": receipt_hash,
+            },
+            timestamp=created_at,
+        )
+        return result
+
+    def list_workflow_runs(self, *, limit: int = 50, scope: str | None = None) -> list[dict[str, Any]]:
+        with self._get_conn() as conn:
+            if scope and scope != "all":
+                rows = conn.execute(
+                    "SELECT result_json FROM workflow_runs WHERE scope = ? ORDER BY created_at DESC LIMIT ?",
+                    (scope, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT result_json FROM workflow_runs ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                out.append(json.loads(r["result_json"]))
+            except Exception:
+                continue
+        return out
 
 
 # Convenient alias

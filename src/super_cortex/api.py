@@ -5176,6 +5176,170 @@ em {{ color: #94a3b8; }}
         limit = int(request.query_params.get("limit") or 250)
         return JSONResponse(build_action_manifold(cfg.db_path, namespace=ns, limit=limit))
 
+    # ------------------------------------------------------------------
+    # Mechanistic Interpretability Intent Validation Workflows (Phase 1)
+    # ------------------------------------------------------------------
+
+    def _load_workflow_graph_snapshot(scope: str | None = None, limit: int = 200) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        ns_filter = None if (not scope or scope == "all") else scope
+        memories = cortex.store.list_memories(scope=ns_filter, limit=limit)
+        relations = cortex.store.list_relations(limit=limit * 2)
+        nodes: list[dict[str, Any]] = []
+        mem_ids: set[str] = set()
+        def _get(obj: Any, key: str, default: Any = "") -> Any:
+            return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+        for m in memories:
+            raw_meta = _get(m, "metadata", {})
+            if isinstance(raw_meta, str):
+                try:
+                    raw_meta = json.loads(raw_meta)
+                except Exception:
+                    raw_meta = {}
+            meta = dict(raw_meta or {})
+            nid = str(_get(m, "id", ""))
+            if not nid:
+                continue
+            text = str(_get(m, "text", ""))
+            mem_ids.add(nid)
+            nodes.append({
+                "id": nid,
+                "label": str(meta.get("label") or text[:72]),
+                "text": text,
+                "role": str(meta.get("role") or _get(m, "epistemic_class", "semantic")),
+                "epistemic_class": str(_get(m, "epistemic_class", "semantic")),
+                "lifecycle_status": str(_get(m, "lifecycle_status", "active")),
+                "scope": str(_get(m, "namespace", ns_filter or "shared")),
+                "action": str(meta.get("action") or meta.get("tool") or ""),
+                "target": str(meta.get("target") or ""),
+                "sensitive": bool(meta.get("sensitive") or meta.get("redacted_count", 0)),
+                "metadata": meta,
+            })
+
+        # Ensure relation endpoints are represented if referenced by label/id
+        known_labels = {n["label"]: n["id"] for n in nodes}
+        edges: list[dict[str, Any]] = []
+        for r in relations:
+            u = str(_get(r, "subject", ""))
+            v = str(_get(r, "object", ""))
+            if u not in mem_ids and u in known_labels:
+                u = known_labels[u]
+            if v not in mem_ids and v in known_labels:
+                v = known_labels[v]
+            for endpoint in (u, v):
+                if endpoint and endpoint not in mem_ids:
+                    mem_ids.add(endpoint)
+                    nodes.append({
+                        "id": endpoint,
+                        "label": endpoint[:72],
+                        "text": endpoint,
+                        "role": "entity",
+                        "epistemic_class": "semantic",
+                        "lifecycle_status": "active",
+                        "scope": str(ns_filter or "shared"),
+                        "metadata": {},
+                    })
+            if u and v and u != v:
+                conf = float(_get(r, "confidence", 1.0) or 1.0)
+                edges.append({
+                    "source": u,
+                    "target": v,
+                    "predicate": str(_get(r, "predicate", "relates_to")),
+                    "confidence": conf,
+                    "weight": conf,
+                })
+        return nodes, edges
+
+    async def api_workflows_catalog(request: Request) -> JSONResponse:
+        from .workflow_engine import BUILTIN_WORKFLOWS
+
+        builtins = [wf.to_dict() for wf in BUILTIN_WORKFLOWS.values()]
+        customs = cortex.store.list_workflow_definitions()
+        by_id = {wf["workflow_id"]: wf for wf in builtins}
+        for c in customs:
+            by_id[str(c["workflow_id"])] = c
+        return JSONResponse({
+            "workflows": list(by_id.values()),
+            "builtin_count": len(builtins),
+            "custom_count": len(customs),
+        })
+
+    async def api_workflows_run(request: Request) -> JSONResponse:
+        from .workflow_engine import (
+            BUILTIN_WORKFLOWS,
+            MechanisticWorkflowEngine,
+            validate_workflow_definition,
+        )
+
+        body = await request.json()
+        wf_id = str(body.get("workflow_id") or "faithfulness_audit").strip()
+        scope = str(body.get("scope") or "all").strip()
+        target_id = body.get("target_node_id") or body.get("target_id")
+        agent_id = str(body.get("agent_id") or (scope if scope.startswith("agent:") else "agent:agy"))
+        params = dict(body.get("params") or {})
+
+        wf_def = BUILTIN_WORKFLOWS.get(wf_id)
+        if wf_def is None:
+            stored = cortex.store.get_workflow_definition(wf_id)
+            if stored is None:
+                return JSONResponse({"error": f"Unknown workflow_id '{wf_id}'"}, status_code=404)
+            wf_def = validate_workflow_definition(stored)
+
+        if isinstance(body.get("nodes"), list) and body["nodes"]:
+            nodes = body["nodes"]
+            edges = list(body.get("edges") or [])
+        else:
+            nodes, edges = _load_workflow_graph_snapshot(scope=scope)
+
+        engine = MechanisticWorkflowEngine()
+        result = engine.run_workflow(
+            wf_def,
+            nodes=nodes,
+            edges=edges,
+            target_id=str(target_id) if target_id else None,
+            scope=scope,
+            agent_id=agent_id,
+            params=params,
+            partial_path=body.get("partial_path"),
+            proposed_action=body.get("proposed_action"),
+            org_state=body.get("org_state"),
+        )
+        res_dict = result.to_dict()
+        cortex.store.record_workflow_run(res_dict, actor=agent_id)
+        return JSONResponse(res_dict)
+
+    async def api_workflows_ablate(request: Request) -> JSONResponse:
+        from .workflow_engine import MechanisticWorkflowEngine
+
+        body = await request.json()
+        scope = str(body.get("scope") or "all").strip()
+        target_id = body.get("target_node_id") or body.get("target_id")
+        raw_overrides = body.get("feature_overrides") or {}
+        overrides = {int(k): float(v) for k, v in raw_overrides.items()}
+        causal_threshold = float(body.get("causal_threshold") or 0.05)
+
+        if isinstance(body.get("nodes"), list) and body["nodes"]:
+            nodes = body["nodes"]
+            edges = list(body.get("edges") or [])
+        else:
+            nodes, edges = _load_workflow_graph_snapshot(scope=scope)
+
+        engine = MechanisticWorkflowEngine()
+        res = engine.ablate_or_steer(
+            nodes=nodes,
+            edges=edges,
+            target_id=str(target_id) if target_id else None,
+            feature_overrides=overrides,
+            causal_threshold=causal_threshold,
+        )
+        return JSONResponse(res)
+
+    async def api_workflows_runs(request: Request) -> JSONResponse:
+        scope = request.query_params.get("scope")
+        limit = int(request.query_params.get("limit") or 30)
+        runs = cortex.store.list_workflow_runs(limit=limit, scope=scope)
+        return JSONResponse({"runs": runs, "count": len(runs)})
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -5408,6 +5572,10 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/action-manifold", api_v3_action_manifold, methods=["GET"]),
         Route("/api/demo/seed", api_demo_seed, methods=["POST"]),
         Route("/api/feedback", api_hitl_feedback, methods=["POST"]),
+        Route("/api/workflows/catalog", api_workflows_catalog, methods=["GET"]),
+        Route("/api/workflows/run", api_workflows_run, methods=["POST"]),
+        Route("/api/workflows/ablate", api_workflows_ablate, methods=["POST"]),
+        Route("/api/workflows/runs", api_workflows_runs, methods=["GET"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
