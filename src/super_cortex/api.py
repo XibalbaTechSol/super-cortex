@@ -4832,6 +4832,14 @@ em {{ color: #94a3b8; }}
             "path_policy_hash": verdict.path_policy_hash,
         })
 
+    async def api_v3_graph_lens(request: Request) -> JSONResponse:
+        from .graph_lenses import project_graph_lens
+
+        lens = request.query_params.get("lens") or "zep_sop"
+        ns = request.query_params.get("namespace") or "agent:agy"
+        limit = int(request.query_params.get("limit") or 250)
+        return JSONResponse(project_graph_lens(cfg.db_path, lens=lens, namespace=ns, limit=limit))
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
@@ -5060,6 +5068,7 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/spectral/reason", api_v3_spectral_reason, methods=["GET"]),
         Route("/api/v3/zep/search", api_v3_zep_search, methods=["POST"]),
         Route("/api/v3/governance/evaluate-path", api_v3_evaluate_path, methods=["POST"]),
+        Route("/api/v3/graph/lens", api_v3_graph_lens, methods=["GET"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
