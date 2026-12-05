@@ -52,6 +52,21 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.applyCanvasQuickTheme",
             "window.updateCanvasStudioSetting",
             "window.resetCanvasStudio",
+            'id="cad-triad-hud"',
+            'id="cad-triad-canvas"',
+            'id="cad-view-orientation-bar"',
+            'data-ctheme="solidworks"',
+            'data-ctheme="sw_dark"',
+            "window.setCadCameraView",
+            "window.renderCadTriad",
+            'id="canvas-studio-grid-section"',
+            'id="cs-grid-stems-toggle"',
+            'id="btn-cs-snap-3d"',
+            'id="btn-cs-snap-xz"',
+            "window.rebuildCartesianGrid",
+            "window.refreshGridDropLines",
+            "window.snapAllNodesToGrid",
+            "window.snapNodesToGroundPlane",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"

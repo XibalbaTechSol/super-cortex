@@ -1612,7 +1612,7 @@
       <div id="threejs-container" class="absolute inset-0 w-full h-full cursor-grab"></div>
 
       <!-- ACTION SPACE, AGENT GOALS & DATA CATEGORIZATION HUD (Top-Left) -->
-      <div id="graph-action-space-hud" class="absolute top-3 left-3 z-30 w-68 bg-[#070b14]/92 backdrop-blur-xl border border-cyan-500/35 font-mono text-[9.5px] select-none shadow-2xl">
+      <div id="graph-action-space-hud" style="background:rgba(7,11,20,0.93)" class="absolute top-3 left-3 z-30 w-68 backdrop-blur-xl border border-cyan-500/35 font-mono text-[9.5px] select-none shadow-2xl">
         <div class="px-2.5 py-1.5 bg-[#0a101d] border-b border-slate-800 flex items-center justify-between">
           <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
             <span class="material-symbols-outlined text-[13px] text-[#00ffa3]">north_east</span>
@@ -1620,7 +1620,7 @@
           </span>
           <button type="button" onclick="window.toggleActionSpaceHudBody()" id="btn-toggle-ashud" class="text-slate-400 hover:text-white cursor-pointer text-[10px]" title="Collapse / Expand Action Space HUD">▾</button>
         </div>
-        <div id="graph-action-space-hud-body" class="p-2.5 space-y-2.5 max-h-[74vh] overflow-y-auto scrollbar-thin">
+        <div id="graph-action-space-hud-body" style="max-height:calc(100vh - 205px)" class="p-2.5 space-y-2.5 overflow-y-auto scrollbar-thin">
           <!-- "Why Did It Do That?" Diagnostic Quick-Question Pills -->
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
@@ -1866,7 +1866,7 @@
       </div>
 
       <!-- FLOATING CANVAS & APPEARANCE STUDIO POPOVER (Works even with side panels hidden) -->
-      <div id="canvas-studio-popover" class="hidden absolute bottom-14 left-1/2 -translate-x-1/2 z-[65] w-[360px] bg-[#080d18]/97 backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
+      <div id="canvas-studio-popover" style="background:rgba(8,13,24,0.96)" class="hidden absolute bottom-14 left-1/2 -translate-x-1/2 z-[65] w-[360px] backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
         <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
           <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
             <span class="material-symbols-outlined text-[14px]">palette</span>
@@ -1878,16 +1878,16 @@
           </div>
         </div>
 
-        <!-- 6 Executive Canvas Theme Presets -->
+        <!-- 6 Executive & CAD Canvas Theme Presets -->
         <div class="space-y-1">
           <div class="text-[8.5px] text-slate-400 font-bold uppercase">CANVAS THEME PRESETS</div>
           <div id="canvas-studio-presets" class="grid grid-cols-3 gap-1 text-[8.5px] font-bold">
+            <button type="button" onclick="window.applyCanvasQuickTheme('solidworks')" data-ctheme="solidworks" class="py-1 px-1.5 bg-gradient-to-b from-[#a9c1dc] to-[#eef3f9] border border-slate-400 text-slate-900 cursor-pointer">SOLIDWORKS</button>
+            <button type="button" onclick="window.applyCanvasQuickTheme('sw_dark')" data-ctheme="sw_dark" class="py-1 px-1.5 bg-gradient-to-b from-[#161d27] to-[#263244] border border-slate-600 text-slate-100 cursor-pointer">SW DARK</button>
             <button type="button" onclick="window.applyCanvasQuickTheme('void')" data-ctheme="void" class="py-1 px-1.5 bg-[#070a11] border border-cyan-400/60 text-cyan-200 cursor-pointer">VOID</button>
             <button type="button" onclick="window.applyCanvasQuickTheme('slate')" data-ctheme="slate" class="py-1 px-1.5 bg-[#0f172a] border border-slate-700 hover:border-cyan-400 text-slate-200 cursor-pointer">SLATE</button>
             <button type="button" onclick="window.applyCanvasQuickTheme('emerald')" data-ctheme="emerald" class="py-1 px-1.5 bg-[#051410] border border-emerald-700/60 hover:border-emerald-400 text-emerald-200 cursor-pointer">EMERALD</button>
             <button type="button" onclick="window.applyCanvasQuickTheme('blueprint')" data-ctheme="blueprint" class="py-1 px-1.5 bg-[#081529] border border-sky-700/60 hover:border-sky-400 text-sky-200 cursor-pointer">BLUEPRINT</button>
-            <button type="button" onclick="window.applyCanvasQuickTheme('light')" data-ctheme="light" class="py-1 px-1.5 bg-[#e2e8f0] border border-slate-400 text-slate-900 cursor-pointer">DAYLIGHT</button>
-            <button type="button" onclick="window.applyCanvasQuickTheme('obsidian')" data-ctheme="obsidian" class="py-1 px-1.5 bg-[#020408] border border-slate-800 hover:border-white text-slate-300 cursor-pointer">OBSIDIAN</button>
           </div>
         </div>
 
@@ -1922,6 +1922,27 @@
           </div>
         </div>
 
+        <!-- 3D CAD Reference Grid & Snap Controls -->
+        <div id="canvas-studio-grid-section" class="space-y-1.5 pt-1 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <span class="text-[8.5px] text-slate-400 font-bold uppercase">3D CAD GRID &amp; SNAP LATTICE</span>
+            <label class="flex items-center gap-1.5 text-[8.5px] text-slate-300 cursor-pointer">
+              <input type="checkbox" id="cs-grid-stems-toggle" checked onchange="window.updateCanvasStudioSetting('gridStemsVisible', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
+              <span>Elevation Stems</span>
+            </label>
+          </div>
+          <div class="grid grid-cols-4 gap-1 text-[8.5px] font-bold">
+            <button type="button" onclick="window.setGridSnapStep(20)" data-gstep="20" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">20u</button>
+            <button type="button" onclick="window.setGridSnapStep(40)" data-gstep="40" class="py-1 bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 cursor-pointer">40u</button>
+            <button type="button" onclick="window.setGridSnapStep(60)" data-gstep="60" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">60u</button>
+            <button type="button" onclick="window.setGridSnapStep(80)" data-gstep="80" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">80u</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 text-[8.5px] font-bold">
+            <button type="button" id="btn-cs-snap-3d" onclick="window.toggleGridSnap(true)" class="py-1 bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/60 text-cyan-200 cursor-pointer">SNAP TO 3D GRID</button>
+            <button type="button" id="btn-cs-snap-xz" onclick="window.snapNodesToGroundPlane()" class="py-1 bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 cursor-pointer">FLATTEN XZ (Y=0)</button>
+          </div>
+        </div>
+
         <!-- Node Geometry & Edge Style -->
         <div class="space-y-1 pt-1 border-t border-slate-800/80">
           <div class="text-[8.5px] text-slate-400 font-bold uppercase">NODE SHAPE &amp; EDGE STYLE</div>
@@ -1931,6 +1952,17 @@
             <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'sphere')" data-cshape="sphere" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">SPHERES</button>
             <button type="button" onclick="window.updateCanvasStudioSetting('nodeShape', 'octahedron')" data-cshape="octahedron" class="py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer">DIAMOND</button>
           </div>
+        </div>
+      </div>
+
+      <!-- SOLIDWORKS CAD REFERENCE TRIAD & STANDARD VIEW ORIENTATION BAR (Bottom-Left) -->
+      <div id="cad-triad-hud" class="absolute bottom-3 left-3 z-30 flex items-end gap-2 pointer-events-auto select-none font-mono">
+        <canvas id="cad-triad-canvas" width="76" height="76" class="block pointer-events-none" title="3D CAD Reference Triad (X/Y/Z)"></canvas>
+        <div id="cad-view-orientation-bar" class="flex items-center gap-0.5 bg-[#0a0f18]/90 border border-slate-700/80 p-0.5 text-[8.5px] font-bold shadow-lg backdrop-blur-md">
+          <button type="button" onclick="window.setCadCameraView('iso')" class="px-1.5 py-0.5 text-cyan-300 hover:bg-slate-800 cursor-pointer" title="Isometric View">ISO</button>
+          <button type="button" onclick="window.setCadCameraView('top')" class="px-1.5 py-0.5 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer" title="Top Plan View">TOP</button>
+          <button type="button" onclick="window.setCadCameraView('front')" class="px-1.5 py-0.5 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer" title="Front Elevation View">FRONT</button>
+          <button type="button" onclick="window.setCadCameraView('right')" class="px-1.5 py-0.5 text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer" title="Right Side View">RIGHT</button>
         </div>
       </div>
 
@@ -8603,55 +8635,189 @@
     scene.add(graphGroup);
 
     // -------------------------------------------------------------------------
-    // 3D HOLOGRAPHIC CARTESIAN COORDINATE SYSTEM & SNAP LATTICE
+    // 3D SOLIDWORKS CAD REFERENCE GRID & SNAP LATTICE ENGINE
     // -------------------------------------------------------------------------
     const cartesianGridGroup = new THREE.Group();
     graphGroup.add(cartesianGridGroup);
 
-    // Primary XZ Ground Plane Grid (1200x1200 with 40-unit cells)
-    const cartesianXZ = new THREE.GridHelper(1200, 30, 0x00f0ff, 0x1e293b);
-    cartesianXZ.material.transparent = true;
-    cartesianXZ.material.opacity = 0.35;
-    cartesianGridGroup.add(cartesianXZ);
+    const gridDropLinesGroup = new THREE.Group();
+    cartesianGridGroup.add(gridDropLinesGroup);
 
-    // Elevated 3D Reference Grids at Y = -80 and Y = +80
-    const cartesianYNeg = new THREE.GridHelper(1200, 15, 0x38bdf8, 0x0f172a);
-    cartesianYNeg.position.y = -80;
-    cartesianYNeg.material.transparent = true;
-    cartesianYNeg.material.opacity = 0.12;
-    cartesianGridGroup.add(cartesianYNeg);
-
-    const cartesianYPos = new THREE.GridHelper(1200, 15, 0x38bdf8, 0x0f172a);
-    cartesianYPos.position.y = 80;
-    cartesianYPos.material.transparent = true;
-    cartesianYPos.material.opacity = 0.12;
-    cartesianGridGroup.add(cartesianYPos);
-
-    // 3D Principal Axis Rays (X = Red/Cyan, Y = Emerald Green, Z = Blue)
-    const axisGroup = new THREE.Group();
-    // X-Axis (-600 to +600)
-    const xGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-600, 0, 0), new THREE.Vector3(600, 0, 0)]);
-    const xMat = new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.85, linewidth: 2 });
-    axisGroup.add(new THREE.Line(xGeo, xMat));
-
-    // Y-Axis (-400 to +400)
-    const yGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -400, 0), new THREE.Vector3(0, 400, 0)]);
-    const yMat = new THREE.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.85, linewidth: 2 });
-    axisGroup.add(new THREE.Line(yGeo, yMat));
-
-    // Z-Axis (-600 to +600)
-    const zGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -600), new THREE.Vector3(0, 0, 600)]);
-    const zMat = new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.85, linewidth: 2 });
-    axisGroup.add(new THREE.Line(zGeo, zMat));
-
-    // Cartesian Origin Marker Beacon (Sphere & Crosshair)
-    const originGeo = new THREE.SphereGeometry(3.5, 16, 16);
-    const originMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, wireframe: true });
-    axisGroup.add(new THREE.Mesh(originGeo, originMat));
-
-    cartesianGridGroup.add(axisGroup);
-    cartesianGridGroup.visible = false; // Toggled by grid snap button
+    window.gridSnapStep = 40.0;
+    window.gridStemsVisible = true;
     window.cartesianGridGroup = cartesianGridGroup;
+    window.gridDropLinesGroup = gridDropLinesGroup;
+
+    window.rebuildCartesianGrid = function(step, isLightTheme) {
+      const s = Math.max(10, Number(step || window.gridSnapStep || 40.0));
+      window.gridSnapStep = s;
+      const light = isLightTheme !== undefined
+        ? Boolean(isLightTheme)
+        : (typeof window.getCanvasStudioState === 'function' && window.getCanvasStudioState().theme === 'solidworks');
+
+      // Dispose previous grid children except gridDropLinesGroup
+      for (let i = cartesianGridGroup.children.length - 1; i >= 0; i--) {
+        const ch = cartesianGridGroup.children[i];
+        if (ch === gridDropLinesGroup) continue;
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) {
+          if (Array.isArray(ch.material)) ch.material.forEach(m => m.dispose());
+          else ch.material.dispose();
+        }
+        cartesianGridGroup.remove(ch);
+      }
+
+      // Compute clean CAD datum extent as a multiple of 4*s (around 480u half-width)
+      const majorStep = s * 4;
+      const halfExtent = Math.max(majorStep * 2, Math.round(480 / majorStep) * majorStep);
+
+      const minorPts = [];
+      const majorPts = [];
+      for (let v = -halfExtent; v <= halfExtent; v += s) {
+        const isMajor = (Math.abs(v) % majorStep === 0);
+        if (v === 0) continue; // Origin axes rendered separately in X/Y/Z colors
+        const target = isMajor ? majorPts : minorPts;
+        target.push(-halfExtent, 0, v, halfExtent, 0, v);
+        target.push(v, 0, -halfExtent, v, 0, halfExtent);
+      }
+
+      // Minor engineering grid lines
+      const minorGeo = new THREE.BufferGeometry();
+      minorGeo.setAttribute('position', new THREE.Float32BufferAttribute(minorPts, 3));
+      const minorMat = new THREE.LineBasicMaterial({
+        color: light ? 0x7c93ad : 0x1e293b,
+        transparent: true,
+        opacity: light ? 0.34 : 0.42
+      });
+      cartesianGridGroup.add(new THREE.LineSegments(minorGeo, minorMat));
+
+      // Major engineering grid lines (every 4 cells)
+      const majorGeo = new THREE.BufferGeometry();
+      majorGeo.setAttribute('position', new THREE.Float32BufferAttribute(majorPts, 3));
+      const majorMat = new THREE.LineBasicMaterial({
+        color: light ? 0x3b526b : 0x38bdf8,
+        transparent: true,
+        opacity: light ? 0.56 : 0.44
+      });
+      cartesianGridGroup.add(new THREE.LineSegments(majorGeo, majorMat));
+
+      // Outer Datum Plane Frame Border
+      const borderPts = [
+        -halfExtent, 0, -halfExtent,  halfExtent, 0, -halfExtent,
+         halfExtent, 0, -halfExtent,  halfExtent, 0,  halfExtent,
+         halfExtent, 0,  halfExtent, -halfExtent, 0,  halfExtent,
+        -halfExtent, 0,  halfExtent, -halfExtent, 0, -halfExtent
+      ];
+      const borderGeo = new THREE.BufferGeometry();
+      borderGeo.setAttribute('position', new THREE.Float32BufferAttribute(borderPts, 3));
+      const borderMat = new THREE.LineBasicMaterial({
+        color: light ? 0x2563eb : 0x0ea5e9,
+        transparent: true,
+        opacity: light ? 0.65 : 0.55
+      });
+      cartesianGridGroup.add(new THREE.LineSegments(borderGeo, borderMat));
+
+      // Principal CAD Origin Axes (X = Red, Y = Green, Z = Blue)
+      const xGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-halfExtent, 0, 0),
+        new THREE.Vector3(halfExtent, 0, 0)
+      ]);
+      cartesianGridGroup.add(new THREE.Line(xGeo, new THREE.LineBasicMaterial({
+        color: light ? 0xdc2626 : 0xef4444, transparent: true, opacity: 0.85
+      })));
+
+      const yGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, -240, 0),
+        new THREE.Vector3(0, 240, 0)
+      ]);
+      cartesianGridGroup.add(new THREE.Line(yGeo, new THREE.LineBasicMaterial({
+        color: light ? 0x16a34a : 0x22c55e, transparent: true, opacity: 0.72
+      })));
+
+      const zGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, -halfExtent),
+        new THREE.Vector3(0, 0, halfExtent)
+      ]);
+      cartesianGridGroup.add(new THREE.Line(zGeo, new THREE.LineBasicMaterial({
+        color: light ? 0x2563eb : 0x3b82f6, transparent: true, opacity: 0.85
+      })));
+
+      // Crisp CAD Origin Diamond Marker at (0, 0, 0)
+      const oSize = 7;
+      const originPts = [
+        -oSize, 0.2, 0,  0, 0.2, -oSize,
+         0, 0.2, -oSize, oSize, 0.2, 0,
+         oSize, 0.2, 0,  0, 0.2, oSize,
+         0, 0.2, oSize, -oSize, 0.2, 0
+      ];
+      const originGeo = new THREE.BufferGeometry();
+      originGeo.setAttribute('position', new THREE.Float32BufferAttribute(originPts, 3));
+      cartesianGridGroup.add(new THREE.LineSegments(originGeo, new THREE.LineBasicMaterial({
+        color: light ? 0x0f172a : 0x00f0ff, transparent: true, opacity: 0.92
+      })));
+
+      if (typeof window.refreshGridDropLines === 'function') {
+        window.refreshGridDropLines(light);
+      }
+    };
+
+    window.refreshGridDropLines = function(isLightTheme) {
+      while (gridDropLinesGroup.children.length > 0) {
+        const ch = gridDropLinesGroup.children[0];
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) ch.material.dispose();
+        gridDropLinesGroup.remove(ch);
+      }
+      let meshes = null;
+      try {
+        if (Array.isArray(cubeMeshes)) meshes = cubeMeshes;
+      } catch (_) {
+        return;
+      }
+      if (!window.gridStemsVisible || !meshes || meshes.length === 0) return;
+
+      const light = isLightTheme !== undefined
+        ? Boolean(isLightTheme)
+        : (typeof window.getCanvasStudioState === 'function' && window.getCanvasStudioState().theme === 'solidworks');
+
+      const stemPts = [];
+      const footPts = [];
+      const fSize = 3.2;
+
+      meshes.forEach(mesh => {
+        if (!mesh.visible) return;
+        const p = (mesh.userData && mesh.userData.targetBase) ? mesh.userData.targetBase : [mesh.position.x, mesh.position.y, mesh.position.z];
+        const x = p[0], y = p[1], z = p[2];
+        if (Math.abs(y) > 1.5) {
+          stemPts.push(x, y, z, x, 0, z);
+        }
+        // Small CAD "+" footprint marker on the XZ datum plane
+        footPts.push(x - fSize, 0.15, z, x + fSize, 0.15, z);
+        footPts.push(x, 0.15, z - fSize, x, 0.15, z + fSize);
+      });
+
+      if (stemPts.length > 0) {
+        const stemGeo = new THREE.BufferGeometry();
+        stemGeo.setAttribute('position', new THREE.Float32BufferAttribute(stemPts, 3));
+        gridDropLinesGroup.add(new THREE.LineSegments(stemGeo, new THREE.LineBasicMaterial({
+          color: light ? 0x475569 : 0x38bdf8,
+          transparent: true,
+          opacity: light ? 0.42 : 0.34
+        })));
+      }
+      if (footPts.length > 0) {
+        const footGeo = new THREE.BufferGeometry();
+        footGeo.setAttribute('position', new THREE.Float32BufferAttribute(footPts, 3));
+        gridDropLinesGroup.add(new THREE.LineSegments(footGeo, new THREE.LineBasicMaterial({
+          color: light ? 0x1e293b : 0x00f0ff,
+          transparent: true,
+          opacity: light ? 0.72 : 0.68
+        })));
+      }
+    };
+
+    window.rebuildCartesianGrid(40.0, true);
+    cartesianGridGroup.visible = true; // Active by default in SolidWorks CAD mode
 
     // Empty orbitalGroup placeholder (extraneous decorative rings & sun wireframe cage removed)
     const orbitalGroup = new THREE.Group();
@@ -11659,8 +11825,8 @@
       }
     };
 
-    window.gridSnapStep = 40.0;
-    window.cartesianGridVisible = false;
+    window.gridSnapStep = window.gridSnapStep || 40.0;
+    window.cartesianGridVisible = true;
 
     window.toggleGridSnap = function(enable) {
       if (enable === undefined) {
@@ -11697,8 +11863,13 @@
         railBtn.classList.toggle('text-cyan-400', gridSnapEnabled);
         railBtn.classList.toggle('text-slate-400', !gridSnapEnabled);
       }
+      const csToggle = document.getElementById('cs-grid-toggle');
+      if (csToggle) csToggle.checked = gridSnapEnabled;
 
       if (gridSnapEnabled) {
+        if (typeof window.rebuildCartesianGrid === 'function') {
+          window.rebuildCartesianGrid(window.gridSnapStep || 40.0);
+        }
         window.snapAllNodesToGrid(window.gridSnapStep || 40.0);
       } else {
         window.applyGraphLayout(currentLayout);
@@ -11706,41 +11877,109 @@
     };
 
     window.setGridSnapStep = function(step) {
-      window.gridSnapStep = Number(step) || 40.0;
+      window.gridSnapStep = Math.max(10, Number(step) || 40.0);
       const stepLabel = document.getElementById('grid-snap-step-label');
       if (stepLabel) stepLabel.innerText = `${window.gridSnapStep}u`;
+      document.querySelectorAll('#canvas-studio-grid-section [data-gstep]').forEach(btn => {
+        const active = Number(btn.dataset.gstep) === window.gridSnapStep;
+        btn.className = active
+          ? 'py-1 bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 cursor-pointer'
+          : 'py-1 bg-slate-900 border border-slate-700 text-slate-300 hover:text-white cursor-pointer';
+      });
+      if (typeof window.rebuildCartesianGrid === 'function') {
+        window.rebuildCartesianGrid(window.gridSnapStep);
+      }
       if (gridSnapEnabled) {
         window.snapAllNodesToGrid(window.gridSnapStep);
+      } else if (typeof window.refreshGridDropLines === 'function') {
+        window.refreshGridDropLines();
       }
+      return window.gridSnapStep;
     };
 
-    window.snapAllNodesToGrid = function(step = 40.0) {
+    // Exact collision-free discrete 3D lattice snap (guarantees every node lands on an exact step multiple)
+    window.snapAllNodesToGrid = function(step) {
+      const s = Math.max(10, Number(step || window.gridSnapStep || 40.0));
+      window.gridSnapStep = s;
+      const occupied = new Set();
+
+      const findNearestFreeLattice = (ix, iy, iz) => {
+        const key0 = `${ix},${iy},${iz}`;
+        if (!occupied.has(key0)) return [ix, iy, iz];
+        for (let r = 1; r <= 8; r++) {
+          for (let dx = -r; dx <= r; dx++) {
+            for (let dz = -r; dz <= r; dz++) {
+              for (let dy = -r; dy <= r; dy++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== r) continue;
+                const k = `${ix + dx},${iy + dy},${iz + dz}`;
+                if (!occupied.has(k)) return [ix + dx, iy + dy, iz + dz];
+              }
+            }
+          }
+        }
+        return [ix, iy, iz];
+      };
+
       cubeMeshes.forEach(mesh => {
         const tgt = mesh.userData.targetBase;
-        tgt[0] = Math.round(tgt[0] / step) * step;
-        tgt[1] = Math.round(tgt[1] / step) * step;
-        tgt[2] = Math.round(tgt[2] / step) * step;
+        const ix0 = Math.round(tgt[0] / s);
+        const iy0 = Math.round(tgt[1] / s);
+        const iz0 = Math.round(tgt[2] / s);
+        const [fx, fy, fz] = findNearestFreeLattice(ix0, iy0, iz0);
+        occupied.add(`${fx},${fy},${fz}`);
+        tgt[0] = fx * s;
+        tgt[1] = fy * s;
+        tgt[2] = fz * s;
       });
-      resolveNodeCollisions3D(cubeMeshes, 18.0);
-      // Visual feedback pulse on the 3D Cartesian Grid
-      if (window.cartesianGridGroup) {
-        window.cartesianGridGroup.children.forEach(child => {
-          if (child.material) child.material.opacity = Math.min(1.0, child.material.opacity * 2.5);
-        });
-        setTimeout(() => {
-          if (window.cartesianGridGroup) {
-            window.cartesianGridGroup.children.forEach(child => {
-              if (child.material) child.material.opacity = 0.35;
-            });
-          }
-        }, 320);
+
+      if (typeof window.refreshGridDropLines === 'function') {
+        window.refreshGridDropLines();
       }
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Snapped ${cubeMeshes.length} nodes to ${s}u 3D CAD lattice`);
+      }
+      return { snapped: cubeMeshes.length, step: s };
     };
 
     window.snapNodesToGroundPlane = function() {
+      const s = Math.max(10, Number(window.gridSnapStep || 40.0));
+      const occupied = new Set();
+      if (window.cartesianGridGroup) window.cartesianGridGroup.visible = true;
+      gridSnapEnabled = true;
+      window.cartesianGridVisible = true;
+      const csToggle = document.getElementById('cs-grid-toggle');
+      if (csToggle) csToggle.checked = true;
+
       cubeMeshes.forEach(mesh => {
-        mesh.userData.targetBase[1] = 0.0;
+        const tgt = mesh.userData.targetBase;
+        let ix = Math.round(tgt[0] / s);
+        let iz = Math.round(tgt[2] / s);
+        if (occupied.has(`${ix},${iz}`)) {
+          let found = false;
+          for (let r = 1; r <= 10 && !found; r++) {
+            for (let dx = -r; dx <= r && !found; dx++) {
+              for (let dz = -r; dz <= r && !found; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+                if (!occupied.has(`${ix + dx},${iz + dz}`)) {
+                  ix += dx; iz += dz; found = true;
+                }
+              }
+            }
+          }
+        }
+        occupied.add(`${ix},${iz}`);
+        tgt[0] = ix * s;
+        tgt[1] = 0.0;
+        tgt[2] = iz * s;
       });
+
+      if (typeof window.refreshGridDropLines === 'function') {
+        window.refreshGridDropLines();
+      }
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Flattened ${cubeMeshes.length} nodes onto XZ datum (Y=0, ${s}u grid)`);
+      }
+      return { flattened: cubeMeshes.length, step: s };
     };
 
     window.toggleAutoRotate = function() {
@@ -24705,24 +24944,43 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     setTimeout(() => window.maybeAutoStartOnboardingTour(), 900);
 
     // =========================================================================
-    // FLOATING CANVAS & APPEARANCE STUDIO CONTROLLER
+    // FLOATING CANVAS & SOLIDWORKS CAD APPEARANCE STUDIO CONTROLLER
     // =========================================================================
-    const CANVAS_STUDIO_STORAGE_KEY = 'super_cortex_canvas_studio_v2';
+    const CANVAS_STUDIO_STORAGE_KEY = 'super_cortex_canvas_studio_v3';
     window.CANVAS_QUICK_THEMES = {
-      void: { bgColor: '#0a0e15', fogDensity: 0.0022, brightness: 1.8, gridVisible: false },
-      slate: { bgColor: '#0f172a', fogDensity: 0.0016, brightness: 2.0, gridVisible: false },
-      emerald: { bgColor: '#051410', fogDensity: 0.0018, brightness: 1.9, gridVisible: false },
-      blueprint: { bgColor: '#081529', fogDensity: 0.0014, brightness: 2.1, gridVisible: true },
-      light: { bgColor: '#e2e8f0', fogDensity: 0.0004, brightness: 2.4, gridVisible: false },
-      obsidian: { bgColor: '#020408', fogDensity: 0.0028, brightness: 1.6, gridVisible: false }
+      solidworks: {
+        bgColor: '#dce6f2',
+        bgGradient: 'linear-gradient(180deg, #8aa9cc 0%, #c8d8ea 48%, #f1f5fa 100%)',
+        fogDensity: 0.0,
+        brightness: 1.35,
+        gridVisible: true,
+        gridStemsVisible: true,
+        cadShadedEdges: true,
+        edgeCreaseHex: 0x1e293b,
+        emissiveIntensity: 0.03,
+        linkColorHex: 0x334155
+      },
+      sw_dark: {
+        bgColor: '#1e2734',
+        bgGradient: 'linear-gradient(180deg, #131922 0%, #243040 52%, #11161f 100%)',
+        fogDensity: 0.0,
+        brightness: 1.45,
+        gridVisible: true,
+        gridStemsVisible: true,
+        cadShadedEdges: true,
+        edgeCreaseHex: 0x94a3b8,
+        emissiveIntensity: 0.10,
+        linkColorHex: 0x64748b
+      },
+      void: { bgColor: '#0a0e15', bgGradient: '', fogDensity: 0.0022, brightness: 1.8, gridVisible: false, cadShadedEdges: false },
+      slate: { bgColor: '#0f172a', bgGradient: '', fogDensity: 0.0016, brightness: 2.0, gridVisible: false, cadShadedEdges: false },
+      emerald: { bgColor: '#051410', bgGradient: '', fogDensity: 0.0018, brightness: 1.9, gridVisible: false, cadShadedEdges: false },
+      blueprint: { bgColor: '#081529', bgGradient: '', fogDensity: 0.0014, brightness: 2.1, gridVisible: true, cadShadedEdges: false }
     };
     const DEFAULT_CANVAS_STUDIO = {
-      theme: 'void',
-      bgColor: '#0a0e15',
-      gridVisible: false,
+      theme: 'solidworks',
+      ...window.CANVAS_QUICK_THEMES.solidworks,
       nodeScale: 1.0,
-      fogDensity: 0.0022,
-      brightness: 1.8,
       nodeShape: 'by_scope'
     };
 
@@ -24736,46 +24994,100 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     window.applyCanvasStudioState = function(state) {
       const cfg = state || window.getCanvasStudioState();
-      if (typeof renderer !== 'undefined' && renderer) {
-        renderer.setClearColor(cfg.bgColor || '#0a0e15', 1);
-      }
       const viewGraph = document.getElementById('view-graph');
-      if (viewGraph) viewGraph.style.backgroundColor = cfg.bgColor || '#0a0e15';
+      const threeContainer = document.getElementById('threejs-container');
+      const hasGrad = Boolean(cfg.bgGradient);
+      const bgVal = hasGrad ? cfg.bgGradient : (cfg.bgColor || '#0a0e15');
+
+      if (viewGraph) {
+        viewGraph.style.background = bgVal;
+      }
+      if (threeContainer) {
+        threeContainer.style.background = bgVal;
+      }
+      if (typeof renderer !== 'undefined' && renderer) {
+        // Transparent WebGL clear lets the SolidWorks studio gradient show through crisply
+        renderer.setClearColor(cfg.bgColor || '#0a0e15', hasGrad ? 0 : 1);
+      }
 
       if (typeof scene !== 'undefined' && scene && scene.fog) {
         scene.fog.color.set(cfg.bgColor || '#0a0e15');
-        scene.fog.density = typeof cfg.fogDensity === 'number' ? cfg.fogDensity : 0.0022;
+        scene.fog.density = typeof cfg.fogDensity === 'number' ? cfg.fogDensity : 0.0;
       }
 
+      const isLightCad = cfg.theme === 'solidworks';
+      window.gridStemsVisible = cfg.gridStemsVisible !== undefined ? Boolean(cfg.gridStemsVisible) : true;
+      if (typeof window.rebuildCartesianGrid === 'function') {
+        window.rebuildCartesianGrid(window.gridSnapStep || 40.0, isLightCad);
+      }
       if (typeof cartesianGridGroup !== 'undefined' && cartesianGridGroup) {
         cartesianGridGroup.visible = Boolean(cfg.gridVisible);
         if (typeof gridSnapEnabled !== 'undefined') gridSnapEnabled = Boolean(cfg.gridVisible);
+        window.cartesianGridVisible = Boolean(cfg.gridVisible);
+      }
+      if (typeof lineMesh !== 'undefined' && lineMesh && lineMesh.material) {
+        if (isLightCad) {
+          lineMesh.material.color.setHex(cfg.linkColorHex || 0x334155);
+          lineMesh.material.opacity = 0.45;
+        } else {
+          lineMesh.material.color.setHex(0xffffff);
+          lineMesh.material.opacity = 0.25;
+        }
+        lineMesh.material.needsUpdate = true;
       }
 
       if (typeof cubeMeshes !== 'undefined' && Array.isArray(cubeMeshes)) {
         const sc = typeof cfg.nodeScale === 'number' ? cfg.nodeScale : 1.0;
-        cubeMeshes.forEach(m => m.scale.setScalar(sc));
+        cubeMeshes.forEach(m => {
+          m.scale.setScalar(sc);
+          const ud = m.userData || {};
+          if (ud.boxMat) {
+            ud.boxMat.opacity = cfg.cadShadedEdges ? 0.96 : 0.85;
+            if (typeof ud.boxMat.emissiveIntensity === 'number') {
+              ud.boxMat.emissiveIntensity = cfg.cadShadedEdges ? (cfg.emissiveIntensity ?? 0.06) : 0.35;
+            }
+          }
+          if (ud.edgeMat) {
+            if (cfg.cadShadedEdges && cfg.edgeCreaseHex !== undefined) {
+              ud.edgeMat.color.setHex(cfg.edgeCreaseHex);
+              ud.edgeMat.opacity = 0.85;
+            } else if (ud.data && ud.data.color) {
+              ud.edgeMat.color.setHex(ud.data.color);
+              ud.edgeMat.opacity = 0.9;
+            }
+          }
+        });
       }
 
-      const br = typeof cfg.brightness === 'number' ? cfg.brightness : 1.8;
-      if (typeof ambientLight !== 'undefined' && ambientLight) ambientLight.intensity = Math.max(0.35, br * 0.45);
-      if (typeof dirLight1 !== 'undefined' && dirLight1) dirLight1.intensity = br;
-      if (typeof dirLight2 !== 'undefined' && dirLight2) dirLight2.intensity = br * 0.72;
-      if (typeof dirLight3 !== 'undefined' && dirLight3) dirLight3.intensity = br * 0.64;
+      const br = typeof cfg.brightness === 'number' ? cfg.brightness : 1.35;
+      if (typeof ambientLight !== 'undefined' && ambientLight) ambientLight.intensity = cfg.cadShadedEdges ? Math.max(0.55, br * 0.48) : Math.max(0.35, br * 0.45);
+      if (typeof dirLight1 !== 'undefined' && dirLight1) {
+        dirLight1.color.setHex(cfg.cadShadedEdges ? 0xffffff : 0x00f0ff);
+        dirLight1.intensity = br;
+      }
+      if (typeof dirLight2 !== 'undefined' && dirLight2) {
+        dirLight2.color.setHex(cfg.cadShadedEdges ? 0xdbeafe : 0x00ffa3);
+        dirLight2.intensity = cfg.cadShadedEdges ? br * 0.48 : br * 0.72;
+      }
+      if (typeof dirLight3 !== 'undefined' && dirLight3) {
+        dirLight3.color.setHex(cfg.cadShadedEdges ? 0xe2e8f0 : 0xf59e0b);
+        dirLight3.intensity = cfg.cadShadedEdges ? br * 0.35 : br * 0.55;
+      }
 
       // Sync UI controls
       const el = (id) => document.getElementById(id);
-      if (el('cs-bg-color')) el('cs-bg-color').value = cfg.bgColor || '#0a0e15';
+      if (el('cs-bg-color')) el('cs-bg-color').value = cfg.bgColor || '#dce6f2';
       if (el('cs-grid-toggle')) el('cs-grid-toggle').checked = Boolean(cfg.gridVisible);
+      if (el('cs-grid-stems-toggle')) el('cs-grid-stems-toggle').checked = window.gridStemsVisible;
       if (el('cs-node-scale')) el('cs-node-scale').value = cfg.nodeScale ?? 1.0;
       if (el('cs-node-scale-val')) el('cs-node-scale-val').innerText = `${Number(cfg.nodeScale ?? 1.0).toFixed(1)}x`;
-      if (el('cs-fog-density')) el('cs-fog-density').value = cfg.fogDensity ?? 0.0022;
-      if (el('cs-fog-density-val')) el('cs-fog-density-val').innerText = `${((cfg.fogDensity ?? 0.0022) * 1000).toFixed(1)}`;
+      if (el('cs-fog-density')) el('cs-fog-density').value = cfg.fogDensity ?? 0.0;
+      if (el('cs-fog-density-val')) el('cs-fog-density-val').innerText = `${((cfg.fogDensity ?? 0.0) * 1000).toFixed(1)}`;
       if (el('cs-brightness')) el('cs-brightness').value = br;
       if (el('cs-brightness-val')) el('cs-brightness-val').innerText = br.toFixed(1);
 
       document.querySelectorAll('#canvas-studio-presets button').forEach(btn => {
-        btn.style.outline = btn.dataset.ctheme === cfg.theme ? '1.5px solid #00ffa3' : 'none';
+        btn.style.outline = btn.dataset.ctheme === cfg.theme ? '2px solid #00ffa3' : 'none';
       });
       document.querySelectorAll('#canvas-studio-popover [data-cshape]').forEach(btn => {
         const active = btn.dataset.cshape === (cfg.nodeShape || 'by_scope');
@@ -24785,6 +25097,68 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       });
       return cfg;
     };
+
+    // Standard SolidWorks CAD Camera View Orientations (ISO / TOP / FRONT / RIGHT)
+    window.setCadCameraView = function(viewName) {
+      if (typeof targetRotation === 'undefined') return viewName;
+      if (viewName === 'iso') {
+        targetRotation.x = 0.55;
+        targetRotation.y = -0.78;
+      } else if (viewName === 'top') {
+        targetRotation.x = Math.PI / 2 - 0.02;
+        targetRotation.y = 0;
+      } else if (viewName === 'front') {
+        targetRotation.x = 0;
+        targetRotation.y = 0;
+      } else if (viewName === 'right') {
+        targetRotation.x = 0;
+        targetRotation.y = -Math.PI / 2;
+      }
+      if (typeof window.renderCadTriad === 'function') window.renderCadTriad();
+      return viewName;
+    };
+
+    // Live 2D-projected SolidWorks X/Y/Z Reference Triad synced with graphGroup.rotation
+    window.renderCadTriad = function() {
+      const canvas = document.getElementById('cad-triad-canvas');
+      if (!canvas || typeof graphGroup === 'undefined' || !graphGroup) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const w = canvas.width, h = canvas.height;
+      const cx = w / 2, cy = h / 2, len = 26;
+      ctx.clearRect(0, 0, w, h);
+
+      const euler = graphGroup.rotation;
+      const axes = [
+        { label: 'X', vec: new THREE.Vector3(1, 0, 0), color: '#ef4444' },
+        { label: 'Y', vec: new THREE.Vector3(0, 1, 0), color: '#10b981' },
+        { label: 'Z', vec: new THREE.Vector3(0, 0, 1), color: '#3b82f6' }
+      ];
+      const projected = axes.map(a => {
+        const v = a.vec.clone().applyEuler(euler);
+        return { ...a, px: cx + v.x * len, py: cy - v.y * len, pz: v.z };
+      }).sort((a, b) => a.pz - b.pz);
+
+      // Origin dot
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      projected.forEach(a => {
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(a.px, a.py);
+        ctx.stroke();
+
+        ctx.fillStyle = a.color;
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.fillText(a.label, a.px + (a.px >= cx ? 3 : -9), a.py + (a.py >= cy ? 9 : -3));
+      });
+    };
+    setInterval(() => { if (typeof window.renderCadTriad === 'function') window.renderCadTriad(); }, 100);
 
     window.applyCanvasQuickTheme = function(themeKey) {
       const preset = window.CANVAS_QUICK_THEMES[themeKey];
@@ -24796,7 +25170,11 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     window.updateCanvasStudioSetting = function(key, value) {
       const next = { ...window.getCanvasStudioState(), [key]: value };
-      if (key === 'bgColor') next.theme = 'custom';
+      if (key === 'bgColor') {
+        next.theme = 'custom';
+        next.bgGradient = '';
+        next.cadShadedEdges = false;
+      }
       try { localStorage.setItem(CANVAS_STUDIO_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
       if (key === 'nodeShape' && typeof window.setNodeShape === 'function') {
         window.setNodeShape(value);
@@ -24827,7 +25205,18 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       }
     });
 
-    // Apply persisted canvas appearance on load
+    // Re-apply SolidWorks / persisted canvas appearance whenever graph meshes rebuild
+    const _origBuildGraphMeshesForCad = typeof buildGraphMeshes === 'function' ? buildGraphMeshes : null;
+    if (_origBuildGraphMeshesForCad) {
+      const _wrappedBuild = function(nodes, links) {
+        const res = _origBuildGraphMeshesForCad(nodes, links);
+        window.applyCanvasStudioState();
+        return res;
+      };
+      buildGraphMeshes = _wrappedBuild;
+    }
+
+    // Apply SolidWorks default canvas appearance on load
     window.applyCanvasStudioState();
 
     document.addEventListener('keydown', (e) => {
