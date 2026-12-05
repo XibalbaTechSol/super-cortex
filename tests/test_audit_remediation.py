@@ -389,5 +389,8 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
             "window.loadWorkflowRunsHistory",
             "window.bindSelectedWorkflow",
             "window.deleteSelectedCustomWorkflow",
+            "window.activeDockPanel === 'spectral' || window.activeDockPanel === 'ops'",
+            "!e.target.closest('#workflow-runner-popover')",
         ):
             assert marker in html, f"Missing viewer marker: {marker}"
+        assert "unescape(" not in html
