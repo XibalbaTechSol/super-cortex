@@ -1272,6 +1272,47 @@ def create_app(
         result = await seed_demo_dataset(cortex)
         return JSONResponse(result)
 
+    async def api_hitl_feedback(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        verdict = str(body.get("verdict") or "approve").lower().strip()
+        if verdict not in ("approve", "reject", "steer"):
+            verdict = "approve"
+        target_id = str(body.get("target_id") or "unknown")
+        session_id = body.get("session_id")
+        agent_id = str(body.get("agent_id") or "shared")
+        note = str(body.get("note") or "").strip()
+        scope = f"agent:{agent_id}" if agent_id and agent_id != "shared" else "shared"
+        ep_cls = "decision" if verdict == "approve" else "rule"
+        summary = (
+            f"HITL [{verdict.upper()}] on {target_id}"
+            + (f" (session {session_id})" if session_id else "")
+            + (f": {note}" if note else "")
+        )
+        res = await cortex.remember(
+            text=summary,
+            epistemic_class=ep_cls,
+            scope=scope,
+            agent_id=agent_id,
+            session_id=session_id,
+            metadata={
+                "hitl_feedback": True,
+                "verdict": verdict,
+                "target_id": target_id,
+                "para_category": "area" if verdict != "approve" else "project",
+                "title": f"HITL {verdict.upper()}: {target_id[:28]}",
+            },
+        )
+        return JSONResponse({
+            "status": "recorded",
+            "verdict": verdict,
+            "target_id": target_id,
+            "memory_id": res.get("memory_id"),
+            "event_hash": res.get("event_hash"),
+        })
+
     async def api_sessions(request: Request) -> JSONResponse:
         sessions = cortex.get_session_distribution()
         scope = request.query_params.get("scope")
@@ -5271,6 +5312,7 @@ em {{ color: #94a3b8; }}
         Route("/api/v3/graph/lens", api_v3_graph_lens, methods=["GET"]),
         Route("/api/v3/action-manifold", api_v3_action_manifold, methods=["GET"]),
         Route("/api/demo/seed", api_demo_seed, methods=["POST"]),
+        Route("/api/feedback", api_hitl_feedback, methods=["POST"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)

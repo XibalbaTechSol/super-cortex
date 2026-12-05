@@ -1,0 +1,61 @@
+"""Tests for the 6 intuitive clinical/domain UX features and HITL feedback API."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from starlette.testclient import TestClient
+
+from super_cortex.api import create_app
+from super_cortex.config import SuperCortexConfig
+
+
+def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> None:
+    db_path = tmp_path / "intuitive_ux.db"
+    app = create_app(config=SuperCortexConfig(db_path=db_path))
+
+    with TestClient(app) as client:
+        r_html = client.get("/")
+        assert r_html.status_code == 200
+        html = r_html.text
+
+        # All 6 intuitive UX DOM & controller primitives present
+        markers = [
+            'id="ux-mode-switch"',
+            'id="btn-ux-plain"',
+            'id="btn-ux-tech"',
+            'id="btn-header-domain-picker"',
+            'id="domain-lens-modal"',
+            'id="ashud-diagnostic-pills"',
+            'id="decision-story-drawer"',
+            'id="decision-story-body"',
+            "window.setUxComplexityMode",
+            "window.selectDomainPreset",
+            "window.openDomainLensModal",
+            "window.openDecisionStory",
+            "window.closeDecisionStory",
+            "window.spotlightGoalChain",
+            "window.clearGoalSpotlight",
+            "window.runDiagnosticQuestion",
+            "window.submitHitlFeedback",
+        ]
+        for m in markers:
+            assert m in html, f"Missing intuitive UX marker: {m}"
+
+        # Feature 5: HITL Feedback API records verified approve / reject / steer events
+        for verdict in ("approve", "reject", "steer"):
+            r_fb = client.post(
+                "/api/feedback",
+                json={
+                    "target_id": f"node_{verdict}_001",
+                    "session_id": "sess_clinical_01",
+                    "agent_id": "shield_guard",
+                    "verdict": verdict,
+                    "note": f"Clinician verified {verdict}",
+                },
+            )
+            assert r_fb.status_code == 200, r_fb.text
+            body = r_fb.json()
+            assert body["status"] == "recorded"
+            assert body["verdict"] == verdict
+            assert body["memory_id"]
+            assert body["event_hash"]
