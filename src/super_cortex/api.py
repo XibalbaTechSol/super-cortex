@@ -5132,10 +5132,21 @@ em {{ color: #94a3b8; }}
         res = zep.build_spectral_communities_and_sae(ns, valid_time=now_ms, tx_time=now_ms, train_epochs=20)
         return JSONResponse(res)
 
+    async def _read_json_body(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
+        try:
+            raw = await request.json()
+        except Exception:
+            return None, JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
+        if not isinstance(raw, dict):
+            return None, JSONResponse({"error": "JSON request body must be an object"}, status_code=400)
+        return raw, None
+
     async def api_v3_zep_search(request: Request) -> JSONResponse:
         from .zep_memory import ZepTemporalMemory
 
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         ns = str(body.get("namespace") or "agent:agy")
         query = str(body.get("query") or "")
         now_ms = int(time.time() * 1000) + 10_000
@@ -5147,18 +5158,20 @@ em {{ color: #94a3b8; }}
 
     async def api_v3_evaluate_path(request: Request) -> JSONResponse:
         from .path_governance import PathGovernanceEngine
-        from .workflow_engine import evaluate_scope_bound_workflows
+        from .workflow_engine import enrich_org_state_with_legal_holds, evaluate_scope_bound_workflows
 
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         agent_id = str(body.get("agent_id") or "agent:agy")
         partial_path = body.get("partial_path") or []
         proposed_action = body.get("proposed_action") or {}
-        org_state = body.get("org_state") or {}
         scope = str(
             body.get("scope")
             or (proposed_action.get("scope") if isinstance(proposed_action, dict) else None)
             or agent_id
         )
+        org_state = enrich_org_state_with_legal_holds(cfg.db_path, scope, body.get("org_state"))
 
         engine = PathGovernanceEngine()
         verdict = engine.evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
@@ -5229,10 +5242,13 @@ em {{ color: #94a3b8; }}
         from .workflow_engine import (
             BUILTIN_WORKFLOWS,
             MechanisticWorkflowEngine,
+            enrich_org_state_with_legal_holds,
             validate_workflow_definition,
         )
 
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         wf_id = str(body.get("workflow_id") or "faithfulness_audit").strip()
         scope = str(body.get("scope") or "all").strip()
         target_id = body.get("target_node_id") or body.get("target_id")
@@ -5254,6 +5270,7 @@ em {{ color: #94a3b8; }}
         else:
             nodes, edges = _load_workflow_graph_snapshot(scope=scope)
 
+        enriched_org_state = enrich_org_state_with_legal_holds(cfg.db_path, scope, body.get("org_state"))
         engine = MechanisticWorkflowEngine()
         result = engine.run_workflow(
             wf_def,
@@ -5265,21 +5282,39 @@ em {{ color: #94a3b8; }}
             params=params,
             partial_path=body.get("partial_path"),
             proposed_action=body.get("proposed_action"),
-            org_state=body.get("org_state"),
+            org_state=enriched_org_state,
         )
         res_dict = result.to_dict()
         cortex.store.record_workflow_run(res_dict, actor=agent_id)
         return JSONResponse(res_dict)
 
     async def api_workflows_ablate(request: Request) -> JSONResponse:
-        from .workflow_engine import MechanisticWorkflowEngine
+        from .workflow_engine import (
+            BUILTIN_WORKFLOWS,
+            MechanisticWorkflowEngine,
+            extract_sae_stage_params,
+        )
 
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         scope = str(body.get("scope") or "all").strip()
         target_id = body.get("target_node_id") or body.get("target_id")
         raw_overrides = body.get("feature_overrides") or {}
-        overrides = {int(k): float(v) for k, v in raw_overrides.items()}
+        try:
+            overrides = {int(k): float(v) for k, v in raw_overrides.items()}
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "Invalid feature_overrides"}, status_code=400)
         causal_threshold = float(body.get("causal_threshold") or 0.05)
+
+        wf_id = str(body.get("workflow_id") or "").strip()
+        wf_ref = None
+        if wf_id:
+            wf_ref = cortex.store.get_workflow_definition(wf_id) or BUILTIN_WORKFLOWS.get(wf_id)
+        sae_params = extract_sae_stage_params(wf_ref)
+        for pkey in ("max_hops", "latent_dim", "top_k", "epochs"):
+            if pkey in body and body[pkey] is not None:
+                sae_params[pkey] = int(body[pkey])
 
         if isinstance(body.get("nodes"), list) and body["nodes"]:
             nodes = body["nodes"]
@@ -5294,6 +5329,10 @@ em {{ color: #94a3b8; }}
             target_id=str(target_id) if target_id else None,
             feature_overrides=overrides,
             causal_threshold=causal_threshold,
+            max_hops=sae_params["max_hops"],
+            latent_dim=sae_params["latent_dim"],
+            top_k=sae_params["top_k"],
+            epochs=sae_params["epochs"],
         )
         return JSONResponse(res)
 
@@ -5306,7 +5345,9 @@ em {{ color: #94a3b8; }}
     async def api_workflows_save_definition(request: Request) -> JSONResponse:
         from .workflow_engine import BUILTIN_WORKFLOWS, validate_workflow_definition
 
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         wf_id = str(body.get("workflow_id") or "").strip()
         if wf_id in BUILTIN_WORKFLOWS:
             return JSONResponse({"error": f"Cannot overwrite built-in workflow '{wf_id}'"}, status_code=400)
@@ -5332,7 +5373,9 @@ em {{ color: #94a3b8; }}
         from .workflow_engine import BUILTIN_WORKFLOWS, validate_workflow_definition
 
         wf_id = str(request.path_params.get("workflow_id") or "").strip()
-        body = await request.json()
+        body, err = await _read_json_body(request)
+        if err is not None or body is None:
+            return err or JSONResponse({"error": "Invalid JSON request body"}, status_code=400)
         existing = cortex.store.get_workflow_definition(wf_id)
         if existing is None:
             if wf_id in BUILTIN_WORKFLOWS:
