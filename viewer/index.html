@@ -509,8 +509,8 @@
     body.panel-hide-left #main-viewport {
       margin-left: 0 !important;
     }
-    body.panel-hide-left #graph-radar-minimap {
-      left: 12px !important;
+    body:not(.panel-hide-right) #graph-radar-minimap {
+      right: 48px !important;
     }
 
     body.panel-hide-right #graph-right-rail,
@@ -22760,6 +22760,18 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
       // Render Swimlanes
       lanesContainer.innerHTML = '';
+      if (paginatedSessions.length === 0) {
+        lanesContainer.innerHTML = `
+          <div class="col-span-2 p-8 text-center font-mono text-xs text-slate-400 space-y-2">
+            <div>No sessions match the current filter or search query.</div>
+            <button type="button" onclick="window.clearTimelineSearch(); filterTimelineLanes('all'); if (timelineSelectedAgentChip) window.toggleTimelineAgentChip(timelineSelectedAgentChip);" class="px-3 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 text-[10px] font-bold cursor-pointer">CLEAR ALL FILTERS</button>
+          </div>
+        `;
+        if (timelineViewMode === 'chronicle') renderTimelineChronicle();
+        ensureTimelineInteractionsBound();
+        renderTimelineInspector();
+        return;
+      }
       let lastRenderedAgentGroup = null;
 
       paginatedSessions.forEach((lane) => {
