@@ -1822,6 +1822,10 @@
             <span class="material-symbols-outlined text-[15px]">shape_line</span>
             <span id="bottom-edge-style-label" class="hidden">CYLINDERS</span>
           </button>
+          <!-- Toggleable Edge Style Legend Button -->
+          <button onclick="window.toggleEdgeStyleLegend(event)" id="btn-bottom-edge-legend" aria-label="Toggle Edge Style Legend" aria-expanded="false" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 border border-outline-variant/30 flex items-center justify-center transition-colors cursor-pointer" title="Toggle Edge Connection Style Legend (Shift+E)">
+            <span class="material-symbols-outlined text-[15px]">legend_toggle</span>
+          </button>
           <!-- Declutter Leaf / Isolated Nodes Toggle -->
           <button onclick="window.toggleLeafNodePruning()" id="btn-bottom-prune-leaves" aria-label="Declutter Leaf and Isolated Nodes" class="w-7 h-7 rounded-none bg-surface-container-high hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 border border-outline-variant/30 flex items-center justify-center transition-colors cursor-pointer" title="Hide Leaf and Isolated Nodes (degree <= 1)">
             <span class="material-symbols-outlined text-[15px]">filter_list_off</span>
@@ -1988,6 +1992,32 @@
           <div class="flex items-center justify-between gap-2 pt-1">
             <span id="wfb-status" class="text-[8.5px] text-cyan-300 truncate"></span>
             <button type="button" id="btn-wfb-save" onclick="window.saveCustomWorkflow()" class="px-3 py-1 bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-cyan-100 font-bold cursor-pointer whitespace-nowrap">SAVE &amp; BIND DAG</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- FLOATING TOGGLEABLE EDGE CONNECTION STYLE LEGEND -->
+      <div id="edge-style-legend-popover" style="background:rgba(8,13,24,0.96)" class="hidden absolute bottom-14 left-4 z-[64] w-[310px] backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-2.5 font-mono text-[10px] space-y-2 select-none">
+        <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+          <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
+            <span class="material-symbols-outlined text-[14px]">legend_toggle</span>
+            <span>EDGE STYLE LEGEND</span>
+          </span>
+          <div class="flex items-center gap-1.5">
+            <span id="edge-legend-visible-count" class="text-[8.5px] text-slate-400">0/0</span>
+            <button type="button" onclick="window.setAllEdgeTypesVisible('all')" class="px-1.5 py-0.5 bg-slate-900 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/50 text-[8px] text-slate-300 hover:text-cyan-200 font-bold cursor-pointer" title="Show all edge types">ALL</button>
+            <button type="button" onclick="window.setAllEdgeTypesVisible('invert')" class="px-1.5 py-0.5 bg-slate-900 hover:bg-purple-500/20 border border-slate-700 hover:border-purple-400/50 text-[8px] text-slate-300 hover:text-purple-200 font-bold cursor-pointer" title="Invert edge type filters">INV</button>
+            <button type="button" onclick="window.toggleEdgeStyleLegend(null, false)" aria-label="Close Edge Style Legend" class="text-slate-400 hover:text-white cursor-pointer pl-0.5">✕</button>
+          </div>
+        </div>
+        <div id="edge-legend-rows" class="space-y-1 max-h-[280px] overflow-y-auto scrollbar-thin pr-0.5">
+          <!-- Populated dynamically from window.EDGE_TYPE_STYLES -->
+        </div>
+        <div class="flex items-center justify-between pt-1.5 border-t border-slate-800/80 text-[8.5px]">
+          <span class="text-slate-400 uppercase tracking-wider">Render Mode</span>
+          <div class="flex items-center gap-1">
+            <button type="button" id="btn-edge-legend-lines" onclick="window.setEdgeRenderStyle('lines')" class="px-2 py-0.5 border border-cyan-400/50 bg-cyan-500/20 text-cyan-200 font-bold cursor-pointer">LINES</button>
+            <button type="button" id="btn-edge-legend-tubes" onclick="window.setEdgeRenderStyle('tubes')" class="px-2 py-0.5 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white font-bold cursor-pointer">3D TUBES</button>
           </div>
         </div>
       </div>
@@ -6030,19 +6060,42 @@
         <!-- Tab 3: Guide (Connectors & Hotkeys) -->
         <div id="legend-panel-guide" class="hidden space-y-2">
           <div>
-            <div class="text-[8px] text-cyan-400 font-bold uppercase mb-1 pb-0.5 border-b border-outline-variant/20">SYNAPTIC CONNECTOR EDGES</div>
+            <div class="flex items-center justify-between text-[8px] text-cyan-400 font-bold uppercase mb-1 pb-0.5 border-b border-outline-variant/20">
+              <span>SYNAPTIC CONNECTOR EDGES</span>
+              <button type="button" onclick="window.toggleEdgeStyleLegend(null, true)" class="text-[7.5px] text-cyan-300 hover:text-white underline cursor-pointer">OPEN LEGEND</button>
+            </div>
             <div class="space-y-1">
               <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
-                <div class="w-4 h-0.5 bg-[#a855f7] shrink-0"></div>
-                <div><strong class="text-[#ddb7ff]">RELATION:</strong> S ──▶ P ──▶ O</div>
+                <svg width="24" height="8" class="shrink-0"><line x1="0" y1="4" x2="24" y2="4" stroke="#00f0ff" stroke-width="1.8"/></svg>
+                <div><strong class="text-cyan-300">RELATION:</strong> Solid S ──▶ P ──▶ O</div>
               </div>
               <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
-                <div class="w-4 h-0.5 border-t border-dashed border-[#00ffa3] shrink-0"></div>
-                <div><strong class="text-[#00ffa3]">EVIDENCE:</strong> Grounding source</div>
+                <svg width="24" height="8" class="shrink-0"><path d="M0,7 Q12,-1 24,7" fill="none" stroke="#a855f7" stroke-width="1.8"/></svg>
+                <div><strong class="text-purple-300">CAUSAL:</strong> Curved arc flow</div>
               </div>
               <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
-                <div class="w-4 h-0.5 bg-gradient-to-r from-[#00f0ff] to-[#a855f7] shrink-0"></div>
-                <div><strong class="text-primary-container">DELIBERATION:</strong> Agent to COT</div>
+                <svg width="24" height="8" class="shrink-0"><path d="M0,7 Q12,0 24,7" fill="none" stroke="#c084fc" stroke-width="1.5" stroke-dasharray="5,3"/></svg>
+                <div><strong class="text-[#ddb7ff]">DELIBERATION:</strong> Long-dash CoT</div>
+              </div>
+              <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
+                <svg width="24" height="8" class="shrink-0"><line x1="0" y1="4" x2="24" y2="4" stroke="#10b981" stroke-width="1.8" stroke-dasharray="2,3"/></svg>
+                <div><strong class="text-[#00ffa3]">EVIDENCE:</strong> Dotted grounding</div>
+              </div>
+              <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
+                <svg width="24" height="8" class="shrink-0"><polyline points="0,4 4,1 8,7 12,1 16,7 20,1 24,4" fill="none" stroke="#ef4444" stroke-width="1.6"/></svg>
+                <div><strong class="text-rose-400">CONTRADICTION:</strong> Jagged conflict</div>
+              </div>
+              <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
+                <svg width="24" height="8" class="shrink-0"><line x1="0" y1="4" x2="24" y2="4" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="6,2,1.5,2"/></svg>
+                <div><strong class="text-amber-300">EXECUTION:</strong> Dash-dot tool chain</div>
+              </div>
+              <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
+                <svg width="24" height="8" class="shrink-0"><line x1="0" y1="2.2" x2="24" y2="2.2" stroke="#eab308" stroke-width="1.2"/><line x1="0" y1="5.8" x2="24" y2="5.8" stroke="#eab308" stroke-width="1.2"/></svg>
+                <div><strong class="text-yellow-300">FEDERATION:</strong> Double-rail bridge</div>
+              </div>
+              <div class="flex items-center gap-1.5 p-1 bg-surface-container-high/30 rounded-none text-[8px]">
+                <svg width="24" height="8" class="shrink-0"><line x1="0" y1="4" x2="24" y2="4" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3,3"/></svg>
+                <div><strong class="text-slate-400">CONTAINMENT:</strong> Fine scope tether</div>
               </div>
             </div>
           </div>
@@ -9110,7 +9163,163 @@
     let currentLinks = [];
     let edgeTubeGroup = null;
     let edgeTubeMeshes = [];
+    let edgeLineBuckets = {};
+    let edgeTypeList = [];
     window.edgeRenderStyle = localStorage.getItem('supercortex_edge_style') || 'lines'; // 'tubes' | 'lines'
+    window.typedEdgeOpacityScale = 1.0;
+    window.typedEdgeIsLightTheme = false;
+
+    window.EDGE_TYPE_STYLES = {
+      relation: {
+        key: 'relation',
+        label: 'RELATION',
+        patternLabel: 'SOLID',
+        description: 'Semantic S-P-O knowledge triple',
+        pattern: 'solid',
+        color: '#00f0ff',
+        hex: 0x00f0ff,
+        lightHex: 0x0284c7,
+        emissive: 0x003344,
+        opacity: 0.72,
+        tubeRadius: 1.05,
+        segments: 1,
+        svg: '<line x1="2" y1="7" x2="36" y2="7" stroke="#00f0ff" stroke-width="2"/><polygon points="36,4 42,7 36,10" fill="#00f0ff"/>'
+      },
+      causal: {
+        key: 'causal',
+        label: 'CAUSAL',
+        patternLabel: 'CURVED ARC',
+        description: 'Causal inference & derivation chain',
+        pattern: 'arc',
+        color: '#a855f7',
+        hex: 0xa855f7,
+        lightHex: 0x7e22ce,
+        emissive: 0x4c1d95,
+        opacity: 0.85,
+        tubeRadius: 1.2,
+        segments: 8,
+        svg: '<path d="M2,11 Q20,-1 37,10" fill="none" stroke="#a855f7" stroke-width="2"/><polygon points="36,6 42,11 35,12" fill="#a855f7"/>'
+      },
+      deliberation: {
+        key: 'deliberation',
+        label: 'DELIBERATION',
+        patternLabel: 'DASHED ARC',
+        description: 'Agent reasoning & Chain-of-Thought',
+        pattern: 'dashed_arc',
+        color: '#c084fc',
+        hex: 0xc084fc,
+        lightHex: 0x9333ea,
+        emissive: 0x581c87,
+        opacity: 0.78,
+        tubeRadius: 1.0,
+        segments: 5,
+        svg: '<path d="M2,11 Q20,0 38,11" fill="none" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="6,3.5"/>'
+      },
+      evidence: {
+        key: 'evidence',
+        label: 'EVIDENCE',
+        patternLabel: 'DOTTED',
+        description: 'Provenance grounding & citations',
+        pattern: 'dotted',
+        color: '#10b981',
+        hex: 0x10b981,
+        lightHex: 0x059669,
+        emissive: 0x064e3b,
+        opacity: 0.82,
+        tubeRadius: 0.95,
+        segments: 7,
+        svg: '<line x1="2" y1="7" x2="40" y2="7" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="1.5,4.5"/>'
+      },
+      contradiction: {
+        key: 'contradiction',
+        label: 'CONTRADICTION',
+        patternLabel: 'ZIGZAG',
+        description: 'Epistemic conflict & tension alert',
+        pattern: 'zigzag',
+        color: '#ef4444',
+        hex: 0xef4444,
+        lightHex: 0xdc2626,
+        emissive: 0x7f1d1d,
+        opacity: 0.95,
+        tubeRadius: 1.35,
+        segments: 8,
+        svg: '<polyline points="2,7 7,2 12,12 17,2 22,12 27,2 32,12 37,7 41,7" fill="none" stroke="#ef4444" stroke-width="1.9"/>'
+      },
+      execution: {
+        key: 'execution',
+        label: 'EXECUTION',
+        patternLabel: 'DASH-DOT',
+        description: 'Tool calls & action sequence flow',
+        pattern: 'dash_dot',
+        color: '#f59e0b',
+        hex: 0xf59e0b,
+        lightHex: 0xd97706,
+        emissive: 0x78350f,
+        opacity: 0.84,
+        tubeRadius: 1.1,
+        segments: 6,
+        svg: '<line x1="2" y1="7" x2="40" y2="7" stroke="#f59e0b" stroke-width="2" stroke-dasharray="7,2.5,2,2.5"/>'
+      },
+      federation: {
+        key: 'federation',
+        label: 'FEDERATION',
+        patternLabel: 'DOUBLE RAIL',
+        description: 'Hub bridges, policies & scope rules',
+        pattern: 'double_rail',
+        color: '#eab308',
+        hex: 0xeab308,
+        lightHex: 0xb45309,
+        emissive: 0x713f12,
+        opacity: 0.82,
+        tubeRadius: 0.8,
+        segments: 2,
+        svg: '<line x1="2" y1="4.5" x2="40" y2="4.5" stroke="#eab308" stroke-width="1.5"/><line x1="2" y1="9.5" x2="40" y2="9.5" stroke="#eab308" stroke-width="1.5"/>'
+      },
+      containment: {
+        key: 'containment',
+        label: 'CONTAINMENT',
+        patternLabel: 'FINE DASH',
+        description: 'Scope-to-memory & entity membership',
+        pattern: 'fine_dash',
+        color: '#64748b',
+        hex: 0x64748b,
+        lightHex: 0x475569,
+        emissive: 0x1e293b,
+        opacity: 0.42,
+        tubeRadius: 0.65,
+        segments: 5,
+        svg: '<line x1="2" y1="7" x2="40" y2="7" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3.5,3.5"/>'
+      }
+    };
+
+    window.EDGE_TYPE_ORDER = [
+      'relation',
+      'causal',
+      'deliberation',
+      'evidence',
+      'contradiction',
+      'execution',
+      'federation',
+      'containment'
+    ];
+
+    window.edgeTypeVisibility = {};
+    window.EDGE_TYPE_ORDER.forEach(k => { window.edgeTypeVisibility[k] = true; });
+
+    window.classifyEdgeType = function(link) {
+      if (!link) return 'relation';
+      if (link.isContradiction) return 'contradiction';
+      const raw = String(link.type || link.edge_type || link.predicate || link.label || '').toLowerCase().trim();
+      if (!raw) return 'relation';
+      if (raw.includes('contradict') || raw.includes('conflict') || raw.includes('refute')) return 'contradiction';
+      if (raw === 'causal' || raw.includes('cause') || raw.includes('leads_to') || raw.includes('deriv') || raw.includes('goal_vector')) return 'causal';
+      if (raw.includes('deliberat') || raw.includes('thought') || raw.includes('reason') || raw.includes('cot')) return 'deliberation';
+      if (raw.includes('evidence') || raw.includes('proves') || raw.includes('support') || raw.includes('ground') || raw.includes('cite')) return 'evidence';
+      if (raw.includes('execut') || raw.includes('action_seq') || raw.includes('tool_call') || raw.includes('invok')) return 'execution';
+      if (raw.includes('federat') || raw.includes('bridge') || raw.includes('rule') || raw.includes('policy') || raw.includes('govern')) return 'federation';
+      if (raw === 'scope-to-memory' || raw === 'contains' || raw.includes('contain') || raw.includes('member') || raw.includes('belongs')) return 'containment';
+      return 'relation';
+    };
 
     const lineMat = new THREE.LineBasicMaterial({
       color: 0x00f0ff,
@@ -9304,6 +9513,8 @@
         graphGroup.remove(lineMesh);
         lineMesh = null;
       }
+      edgeLineBuckets = {};
+      edgeTypeList = [];
       if (arrowGroup) {
         graphGroup.remove(arrowGroup);
         arrowGroup = null;
@@ -9930,43 +10141,105 @@
       }
 
       if (edges.length > 0) {
-        const lineGeo = new THREE.BufferGeometry();
-        const linePos = new Float32Array(edges.length * 6);
-        lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
-        lineMesh = new THREE.LineSegments(lineGeo, lineMat);
+        edgeTypeList = edges.map((_, eIdx) => window.classifyEdgeType(currentLinks[eIdx]));
+
+        // Typed 3D/2D Line Segments Group (distinct connection pattern & color per edge type)
+        lineMesh = new THREE.Group();
+        lineMesh.name = 'typedEdgeLinesGroup';
+        edgeLineBuckets = {};
+
+        const typeCounts = {};
+        window.EDGE_TYPE_ORDER.forEach(k => { typeCounts[k] = 0; });
+        edgeTypeList.forEach(tKey => { typeCounts[tKey] = (typeCounts[tKey] || 0) + 1; });
+
+        window.EDGE_TYPE_ORDER.forEach(tKey => {
+          const count = typeCounts[tKey] || 0;
+          const style = window.EDGE_TYPE_STYLES[tKey];
+          const maxSegs = Math.max(1, count * style.segments);
+          const geo = new THREE.BufferGeometry();
+          const posArr = new Float32Array(maxSegs * 6);
+          geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+          const mat = new THREE.LineBasicMaterial({
+            color: window.typedEdgeIsLightTheme ? style.lightHex : style.hex,
+            transparent: true,
+            opacity: Math.min(1.0, style.opacity * (window.typedEdgeOpacityScale || 1.0)),
+            blending: window.typedEdgeIsLightTheme ? THREE.NormalBlending : THREE.AdditiveBlending
+          });
+          const segMesh = new THREE.LineSegments(geo, mat);
+          segMesh.name = `edgeLines_${tKey}`;
+          segMesh.userData = { edgeType: tKey, style: style };
+          lineMesh.add(segMesh);
+          edgeLineBuckets[tKey] = { mesh: segMesh, geo: geo, mat: mat, style: style };
+        });
+
         lineMesh.visible = showEdgesEnabled && (window.edgeRenderStyle === 'lines');
         graphGroup.add(lineMesh);
 
-        // 3D Volumetric Detailed Edge Tubes
+        // 3D Volumetric Typed Edge Tubes (distinct connection geometry & material per edge type)
         edgeTubeGroup = new THREE.Group();
         edgeTubeGroup.name = 'edgeTubeGroup';
         edgeTubeMeshes = [];
 
-        const sharedEdgeMats = {
-          cyan: new THREE.MeshPhongMaterial({ color: 0x00f0ff, emissive: 0x003344, emissiveIntensity: 0.35, shininess: 80, transparent: true, opacity: 0.75 }),
-          purple: new THREE.MeshPhongMaterial({ color: 0xc084fc, emissive: 0x4c1d95, emissiveIntensity: 0.45, shininess: 90, transparent: true, opacity: 0.85 }),
-          red: new THREE.MeshPhongMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.65, shininess: 95, transparent: true, opacity: 0.9 }),
-          green: new THREE.MeshPhongMaterial({ color: 0x10b981, emissive: 0x064e3b, emissiveIntensity: 0.35, shininess: 80, transparent: true, opacity: 0.8 }),
-          gold: new THREE.MeshPhongMaterial({ color: 0xf59e0b, emissive: 0x78350f, emissiveIntensity: 0.45, shininess: 85, transparent: true, opacity: 0.85 })
-        };
+        const sharedEdgeMats = {};
+        const sharedArrowMats = {};
+        window.EDGE_TYPE_ORDER.forEach(tKey => {
+          const style = window.EDGE_TYPE_STYLES[tKey];
+          sharedEdgeMats[tKey] = new THREE.MeshPhongMaterial({
+            color: style.hex,
+            emissive: style.emissive,
+            emissiveIntensity: tKey === 'contradiction' ? 0.65 : 0.4,
+            shininess: 85,
+            transparent: true,
+            opacity: Math.min(0.95, style.opacity + 0.08)
+          });
+          sharedArrowMats[tKey] = new THREE.MeshPhongMaterial({
+            color: style.hex,
+            emissive: style.hex,
+            emissiveIntensity: tKey === 'contradiction' ? 0.9 : 0.5,
+            shininess: 90,
+            transparent: true,
+            opacity: 0.9
+          });
+        });
 
-        const tubeGeoUnit = new THREE.CylinderGeometry(1.2, 1.2, 1.0, 8);
+        const tubeGeoUnit = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 6);
+        const beadGeoUnit = new THREE.SphereGeometry(1.35, 6, 6);
 
         edges.forEach(([sIdx, tIdx], eIdx) => {
           const l = currentLinks[eIdx];
-          const isContra = l && (l.type === 'contradiction' || l.isContradiction);
-          const lType = (l && (l.type || l.predicate || '')).toLowerCase();
+          const tKey = edgeTypeList[eIdx] || 'relation';
+          const style = window.EDGE_TYPE_STYLES[tKey] || window.EDGE_TYPE_STYLES.relation;
+          const tMat = sharedEdgeMats[tKey] || sharedEdgeMats.relation;
 
-          let tMat = sharedEdgeMats.cyan;
-          if (isContra) tMat = sharedEdgeMats.red;
-          else if (lType.includes('deliberat') || lType.includes('thought')) tMat = sharedEdgeMats.purple;
-          else if (lType.includes('evidence') || lType.includes('proves')) tMat = sharedEdgeMats.green;
-          else if (lType.includes('federat') || lType.includes('bridge') || lType.includes('rule')) tMat = sharedEdgeMats.gold;
-
-          const tubeMesh = new THREE.Mesh(tubeGeoUnit, tMat);
-          tubeMesh.userData = { edgeIndex: eIdx, link: l };
-          edgeTubeGroup.add(tubeMesh);
-          edgeTubeMeshes.push(tubeMesh);
+          let tubeObj;
+          if (style.pattern === 'solid' || style.pattern === 'fine_dash') {
+            tubeObj = new THREE.Mesh(tubeGeoUnit, tMat);
+          } else {
+            // Composite multi-segment 3D tube group (double_rail, arc, dashed_arc, dotted, dash_dot, zigzag)
+            tubeObj = new THREE.Group();
+            const subCount = style.pattern === 'double_rail' ? 2
+              : style.pattern === 'arc' ? 4
+              : style.pattern === 'dashed_arc' ? 3
+              : style.pattern === 'dotted' ? 5
+              : style.pattern === 'dash_dot' ? 4
+              : style.pattern === 'zigzag' ? 6
+              : 1;
+            const subMeshes = [];
+            for (let k = 0; k < subCount; k++) {
+              const useBead = (style.pattern === 'dotted') || (style.pattern === 'dash_dot' && (k % 2 === 1));
+              const m = new THREE.Mesh(useBead ? beadGeoUnit : tubeGeoUnit, tMat);
+              tubeObj.add(m);
+              subMeshes.push(m);
+            }
+            tubeObj.userData.subMeshes = subMeshes;
+          }
+          tubeObj.userData.edgeIndex = eIdx;
+          tubeObj.userData.link = l;
+          tubeObj.userData.edgeType = tKey;
+          tubeObj.userData.pattern = style.pattern;
+          tubeObj.userData.tubeRadius = style.tubeRadius;
+          edgeTubeGroup.add(tubeObj);
+          edgeTubeMeshes.push(tubeObj);
         });
 
         edgeTubeGroup.visible = showEdgesEnabled && (window.edgeRenderStyle !== 'lines');
@@ -9977,27 +10250,14 @@
         arrowMeshes = [];
         const coneGeo = new THREE.ConeGeometry(2.6, 7.5, 8);
 
-        const sharedArrowMats = {
-          cyan: new THREE.MeshPhongMaterial({ color: 0x00f0ff, emissive: 0x00f0ff, emissiveIntensity: 0.4, shininess: 90 }),
-          red: new THREE.MeshPhongMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.9, shininess: 90 }),
-          purple: new THREE.MeshPhongMaterial({ color: 0xc084fc, emissive: 0xc084fc, emissiveIntensity: 0.6, shininess: 90 }),
-          green: new THREE.MeshPhongMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.5, shininess: 90 }),
-          gold: new THREE.MeshPhongMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.5, shininess: 90 })
-        };
-
         edges.forEach(([sIdx, tIdx], eIdx) => {
           const l = currentLinks[eIdx];
-          const isContra = l && (l.type === 'contradiction' || l.isContradiction);
-          const lType = (l && (l.type || l.predicate || '')).toLowerCase();
-
-          let arrowMat = sharedArrowMats.cyan;
-          if (isContra) arrowMat = sharedArrowMats.red;
-          else if (lType.includes('deliberat') || lType.includes('thought')) arrowMat = sharedArrowMats.purple;
-          else if (lType.includes('evidence')) arrowMat = sharedArrowMats.green;
-          else if (lType.includes('federat')) arrowMat = sharedArrowMats.gold;
+          const tKey = edgeTypeList[eIdx] || 'relation';
+          const isContra = tKey === 'contradiction';
+          const arrowMat = sharedArrowMats[tKey] || sharedArrowMats.relation;
 
           const arrowCone = new THREE.Mesh(coneGeo, arrowMat);
-          arrowCone.userData = { edgeIndex: eIdx, link: l, isContra: isContra };
+          arrowCone.userData = { edgeIndex: eIdx, link: l, edgeType: tKey, isContra: isContra };
           arrowGroup.add(arrowCone);
           arrowMeshes.push(arrowCone);
         });
@@ -10005,6 +10265,9 @@
         arrowGroup.visible = showEdgesEnabled;
         graphGroup.add(arrowGroup);
         updateEdges();
+      }
+      if (typeof window.renderEdgeStyleLegend === 'function') {
+        window.renderEdgeStyleLegend();
       }
 
       // Populate Quick Edge Selector in HUD
@@ -10055,8 +10318,50 @@
     }
 
     const _scratchUp = new THREE.Vector3(0, 1, 0);
+    const _scratchAlt = new THREE.Vector3(1, 0, 0);
     const _scratchDir = new THREE.Vector3();
+    const _scratchPerp = new THREE.Vector3();
     const _scratchOffset = new THREE.Vector3();
+    const _scratchP0 = new THREE.Vector3();
+    const _scratchP1 = new THREE.Vector3();
+    const _scratchMid = new THREE.Vector3();
+    const _scratchSegDir = new THREE.Vector3();
+
+    function _computeEdgePerp(dirNorm, outPerp) {
+      if (Math.abs(dirNorm.y) > 0.92) {
+        outPerp.crossVectors(dirNorm, _scratchAlt).normalize();
+      } else {
+        outPerp.crossVectors(dirNorm, _scratchUp).normalize();
+      }
+      return outPerp;
+    }
+
+    function _evalQuadraticPoint(p1, ctrl, p2, t, out) {
+      const mt = 1.0 - t;
+      const a = mt * mt;
+      const b = 2.0 * mt * t;
+      const c = t * t;
+      out.set(
+        a * p1.x + b * ctrl.x + c * p2.x,
+        a * p1.y + b * ctrl.y + c * p2.y,
+        a * p1.z + b * ctrl.z + c * p2.z
+      );
+      return out;
+    }
+
+    function _placeSubCylinder(mesh, a, b, radius) {
+      _scratchSegDir.subVectors(b, a);
+      const len = _scratchSegDir.length();
+      if (len < 0.05) {
+        mesh.visible = false;
+        return;
+      }
+      mesh.position.addVectors(a, b).multiplyScalar(0.5);
+      _scratchSegDir.normalize();
+      mesh.quaternion.setFromUnitVectors(_scratchUp, _scratchSegDir);
+      mesh.scale.set(radius, len, radius);
+      mesh.visible = true;
+    }
 
     function updateEdges() {
       if (!showEdgesEnabled) {
@@ -10066,10 +10371,17 @@
         return;
       }
 
-      if (lineMesh && lineMesh.visible) {
-        const posAttr = lineMesh.geometry.attributes.position;
-        let ptr = 0;
+      const needLines = Boolean(lineMesh && lineMesh.visible && edgeLineBuckets);
+      if (needLines) {
+        const ptrMap = {};
+        window.EDGE_TYPE_ORDER.forEach(tKey => { ptrMap[tKey] = 0; });
+
         for (let i = 0; i < edges.length; i++) {
+          const tKey = edgeTypeList[i] || 'relation';
+          if (window.edgeTypeVisibility && window.edgeTypeVisibility[tKey] === false) continue;
+          const bucket = edgeLineBuckets[tKey];
+          if (!bucket) continue;
+
           let [a, b] = edges[i];
           if (typeof getEffectiveNodeIndex === 'function') {
             a = getEffectiveNodeIndex(a);
@@ -10080,19 +10392,121 @@
           const meshA = cubeMeshes[a];
           const meshB = cubeMeshes[b];
           if (!meshA.visible || !meshB.visible) continue;
+
           const p1 = meshA.position;
           const p2 = meshB.position;
-          posAttr.array[ptr++] = p1.x;
-          posAttr.array[ptr++] = p1.y;
-          posAttr.array[ptr++] = p1.z;
-          posAttr.array[ptr++] = p2.x;
-          posAttr.array[ptr++] = p2.y;
-          posAttr.array[ptr++] = p2.z;
+          _scratchDir.subVectors(p2, p1);
+          const dist = _scratchDir.length();
+          if (dist < 0.5) continue;
+          _scratchDir.multiplyScalar(1.0 / dist);
+          _computeEdgePerp(_scratchDir, _scratchPerp);
+
+          const arr = bucket.geo.attributes.position.array;
+          let ptr = ptrMap[tKey];
+          const pattern = bucket.style.pattern;
+
+          if (pattern === 'solid') {
+            arr[ptr++] = p1.x; arr[ptr++] = p1.y; arr[ptr++] = p1.z;
+            arr[ptr++] = p2.x; arr[ptr++] = p2.y; arr[ptr++] = p2.z;
+          } else if (pattern === 'double_rail') {
+            const sep = Math.min(3.5, Math.max(1.4, dist * 0.015));
+            for (let side = -1; side <= 1; side += 2) {
+              const ox = _scratchPerp.x * sep * side;
+              const oy = _scratchPerp.y * sep * side;
+              const oz = _scratchPerp.z * sep * side;
+              arr[ptr++] = p1.x + ox; arr[ptr++] = p1.y + oy; arr[ptr++] = p1.z + oz;
+              arr[ptr++] = p2.x + ox; arr[ptr++] = p2.y + oy; arr[ptr++] = p2.z + oz;
+            }
+          } else if (pattern === 'arc') {
+            const segs = bucket.style.segments;
+            const lift = Math.min(42, Math.max(10, dist * 0.2));
+            _scratchMid.addVectors(p1, p2).multiplyScalar(0.5).addScaledVector(_scratchPerp, lift);
+            for (let s = 0; s < segs; s++) {
+              _evalQuadraticPoint(p1, _scratchMid, p2, s / segs, _scratchP0);
+              _evalQuadraticPoint(p1, _scratchMid, p2, (s + 1) / segs, _scratchP1);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          } else if (pattern === 'dashed_arc') {
+            const dashes = bucket.style.segments;
+            const lift = Math.min(30, Math.max(8, dist * 0.14));
+            _scratchMid.addVectors(p1, p2).multiplyScalar(0.5).addScaledVector(_scratchPerp, lift);
+            const span = 1.0 / dashes;
+            for (let s = 0; s < dashes; s++) {
+              const t0 = s * span + span * 0.1;
+              const t1 = s * span + span * 0.72;
+              _evalQuadraticPoint(p1, _scratchMid, p2, t0, _scratchP0);
+              _evalQuadraticPoint(p1, _scratchMid, p2, t1, _scratchP1);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          } else if (pattern === 'dotted') {
+            const dots = bucket.style.segments;
+            const span = 1.0 / dots;
+            for (let s = 0; s < dots; s++) {
+              const t0 = s * span + span * 0.35;
+              const t1 = s * span + span * 0.62;
+              _scratchP0.lerpVectors(p1, p2, t0);
+              _scratchP1.lerpVectors(p1, p2, t1);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          } else if (pattern === 'dash_dot') {
+            const cycles = Math.floor(bucket.style.segments / 2);
+            const span = 1.0 / cycles;
+            for (let s = 0; s < cycles; s++) {
+              const base = s * span;
+              _scratchP0.lerpVectors(p1, p2, base + span * 0.06);
+              _scratchP1.lerpVectors(p1, p2, base + span * 0.56);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+              _scratchP0.lerpVectors(p1, p2, base + span * 0.70);
+              _scratchP1.lerpVectors(p1, p2, base + span * 0.84);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          } else if (pattern === 'zigzag') {
+            const segs = bucket.style.segments;
+            const amp = Math.min(7.5, Math.max(2.5, dist * 0.04));
+            for (let s = 0; s < segs; s++) {
+              const t0 = s / segs;
+              const t1 = (s + 1) / segs;
+              const off0 = (s === 0 || s === segs) ? 0 : ((s % 2 === 1 ? 1 : -1) * amp);
+              const off1 = (s + 1 === segs) ? 0 : (((s + 1) % 2 === 1 ? 1 : -1) * amp);
+              _scratchP0.lerpVectors(p1, p2, t0).addScaledVector(_scratchPerp, off0);
+              _scratchP1.lerpVectors(p1, p2, t1).addScaledVector(_scratchPerp, off1);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          } else {
+            // fine_dash
+            const dashes = bucket.style.segments;
+            const span = 1.0 / dashes;
+            for (let s = 0; s < dashes; s++) {
+              const t0 = s * span + span * 0.16;
+              const t1 = s * span + span * 0.66;
+              _scratchP0.lerpVectors(p1, p2, t0);
+              _scratchP1.lerpVectors(p1, p2, t1);
+              arr[ptr++] = _scratchP0.x; arr[ptr++] = _scratchP0.y; arr[ptr++] = _scratchP0.z;
+              arr[ptr++] = _scratchP1.x; arr[ptr++] = _scratchP1.y; arr[ptr++] = _scratchP1.z;
+            }
+          }
+
+          ptrMap[tKey] = ptr;
         }
-        for (let j = ptr; j < posAttr.array.length; j++) {
-          posAttr.array[j] = 0;
-        }
-        posAttr.needsUpdate = true;
+
+        window.EDGE_TYPE_ORDER.forEach(tKey => {
+          const bucket = edgeLineBuckets[tKey];
+          if (!bucket) return;
+          const posAttr = bucket.geo.attributes.position;
+          const ptr = ptrMap[tKey] || 0;
+          for (let j = ptr; j < posAttr.array.length; j++) {
+            posAttr.array[j] = 0;
+          }
+          bucket.geo.setDrawRange(0, ptr / 3);
+          posAttr.needsUpdate = true;
+          bucket.mesh.visible = ptr > 0;
+        });
       }
 
       // Update 3D Volumetric Tubes, Directed Arrow Cones & Edge Hitboxes
@@ -10104,6 +10518,14 @@
         const bundledMetaEdges = new Map();
 
         for (let i = 0; i < edges.length; i++) {
+          const tKey = edgeTypeList[i] || 'relation';
+          if (window.edgeTypeVisibility && window.edgeTypeVisibility[tKey] === false) {
+            if (needTubes && edgeTubeMeshes[i]) edgeTubeMeshes[i].visible = false;
+            if (needArrows && arrowMeshes[i]) arrowMeshes[i].visible = false;
+            if (needHits && edgeHitMeshes[i]) edgeHitMeshes[i].visible = false;
+            continue;
+          }
+
           let [a, b] = edges[i];
           const origA = a;
           const origB = b;
@@ -10155,11 +10577,77 @@
             _scratchDir.subVectors(p2, p1);
             const dist = _scratchDir.length();
             if (dist > 1.0) {
-              tube.position.addVectors(p1, p2).multiplyScalar(0.5);
-              _scratchDir.normalize();
-              tube.quaternion.setFromUnitVectors(_scratchUp, _scratchDir);
-              tube.scale.set(thickness, dist, thickness);
-              tube.visible = true;
+              _scratchDir.multiplyScalar(1.0 / dist);
+              const baseRad = (tube.userData.tubeRadius || 1.0) * thickness;
+              const pattern = tube.userData.pattern || 'solid';
+              const subs = tube.userData.subMeshes;
+
+              if (!subs) {
+                tube.position.addVectors(p1, p2).multiplyScalar(0.5);
+                tube.quaternion.setFromUnitVectors(_scratchUp, _scratchDir);
+                tube.scale.set(baseRad, dist, baseRad);
+                tube.visible = true;
+              } else {
+                _computeEdgePerp(_scratchDir, _scratchPerp);
+                if (pattern === 'double_rail') {
+                  const sep = Math.min(3.8, Math.max(1.8, dist * 0.018));
+                  for (let k = 0; k < subs.length; k++) {
+                    const side = k === 0 ? -1 : 1;
+                    _scratchP0.copy(p1).addScaledVector(_scratchPerp, sep * side);
+                    _scratchP1.copy(p2).addScaledVector(_scratchPerp, sep * side);
+                    _placeSubCylinder(subs[k], _scratchP0, _scratchP1, baseRad);
+                  }
+                } else if (pattern === 'arc') {
+                  const lift = Math.min(42, Math.max(10, dist * 0.2));
+                  _scratchMid.addVectors(p1, p2).multiplyScalar(0.5).addScaledVector(_scratchPerp, lift);
+                  for (let k = 0; k < subs.length; k++) {
+                    _evalQuadraticPoint(p1, _scratchMid, p2, k / subs.length, _scratchP0);
+                    _evalQuadraticPoint(p1, _scratchMid, p2, (k + 1) / subs.length, _scratchP1);
+                    _placeSubCylinder(subs[k], _scratchP0, _scratchP1, baseRad);
+                  }
+                } else if (pattern === 'dashed_arc') {
+                  const lift = Math.min(30, Math.max(8, dist * 0.14));
+                  _scratchMid.addVectors(p1, p2).multiplyScalar(0.5).addScaledVector(_scratchPerp, lift);
+                  const span = 1.0 / subs.length;
+                  for (let k = 0; k < subs.length; k++) {
+                    _evalQuadraticPoint(p1, _scratchMid, p2, k * span + span * 0.12, _scratchP0);
+                    _evalQuadraticPoint(p1, _scratchMid, p2, k * span + span * 0.78, _scratchP1);
+                    _placeSubCylinder(subs[k], _scratchP0, _scratchP1, baseRad);
+                  }
+                } else if (pattern === 'dotted') {
+                  for (let k = 0; k < subs.length; k++) {
+                    const t = (k + 1) / (subs.length + 1);
+                    subs[k].position.lerpVectors(p1, p2, t);
+                    subs[k].scale.setScalar(baseRad * 1.15);
+                    subs[k].visible = true;
+                  }
+                } else if (pattern === 'dash_dot') {
+                  const pairs = Math.floor(subs.length / 2);
+                  const span = 1.0 / pairs;
+                  for (let k = 0; k < pairs; k++) {
+                    const base = k * span;
+                    _scratchP0.lerpVectors(p1, p2, base + span * 0.08);
+                    _scratchP1.lerpVectors(p1, p2, base + span * 0.58);
+                    _placeSubCylinder(subs[k * 2], _scratchP0, _scratchP1, baseRad);
+                    subs[k * 2 + 1].position.lerpVectors(p1, p2, base + span * 0.78);
+                    subs[k * 2 + 1].scale.setScalar(baseRad * 1.15);
+                    subs[k * 2 + 1].visible = true;
+                  }
+                } else if (pattern === 'zigzag') {
+                  const amp = Math.min(7.5, Math.max(2.5, dist * 0.04));
+                  const segs = subs.length;
+                  for (let k = 0; k < segs; k++) {
+                    const t0 = k / segs;
+                    const t1 = (k + 1) / segs;
+                    const off0 = (k === 0) ? 0 : ((k % 2 === 1 ? 1 : -1) * amp);
+                    const off1 = (k + 1 === segs) ? 0 : (((k + 1) % 2 === 1 ? 1 : -1) * amp);
+                    _scratchP0.lerpVectors(p1, p2, t0).addScaledVector(_scratchPerp, off0);
+                    _scratchP1.lerpVectors(p1, p2, t1).addScaledVector(_scratchPerp, off1);
+                    _placeSubCylinder(subs[k], _scratchP0, _scratchP1, baseRad);
+                  }
+                }
+                tube.visible = true;
+              }
             } else {
               tube.visible = false;
             }
@@ -10170,9 +10658,24 @@
             _scratchDir.subVectors(p2, p1);
             const dist = _scratchDir.length();
             if (dist > 22) {
-              _scratchOffset.copy(_scratchDir).multiplyScalar(15 + thickness * 2);
-              arrow.position.copy(p2).sub(_scratchOffset);
-              arrow.quaternion.setFromUnitVectors(_scratchUp, _scratchDir);
+              _scratchDir.multiplyScalar(1.0 / dist);
+              const style = window.EDGE_TYPE_STYLES[tKey];
+              if (style && (style.pattern === 'arc' || style.pattern === 'dashed_arc')) {
+                _computeEdgePerp(_scratchDir, _scratchPerp);
+                const lift = style.pattern === 'arc'
+                  ? Math.min(42, Math.max(10, dist * 0.2))
+                  : Math.min(30, Math.max(8, dist * 0.14));
+                _scratchMid.addVectors(p1, p2).multiplyScalar(0.5).addScaledVector(_scratchPerp, lift);
+                const tArrow = Math.max(0.55, 1.0 - (15 + thickness * 2) / dist);
+                _evalQuadraticPoint(p1, _scratchMid, p2, tArrow, arrow.position);
+                _evalQuadraticPoint(p1, _scratchMid, p2, Math.min(1.0, tArrow + 0.06), _scratchP1);
+                _scratchSegDir.subVectors(_scratchP1, arrow.position).normalize();
+                arrow.quaternion.setFromUnitVectors(_scratchUp, _scratchSegDir);
+              } else {
+                _scratchOffset.copy(_scratchDir).multiplyScalar(15 + thickness * 2);
+                arrow.position.copy(p2).sub(_scratchOffset);
+                arrow.quaternion.setFromUnitVectors(_scratchUp, _scratchDir);
+              }
               arrow.scale.set(thickness, thickness, thickness);
               arrow.visible = true;
             } else {
@@ -10200,6 +10703,124 @@
     }
     updateEdges();
 
+    window.applyTypedEdgeTheme = function(isLightCad) {
+      window.typedEdgeIsLightTheme = Boolean(isLightCad);
+      const scale = typeof window.typedEdgeOpacityScale === 'number' ? window.typedEdgeOpacityScale : 1.0;
+      Object.keys(edgeLineBuckets).forEach(tKey => {
+        const b = edgeLineBuckets[tKey];
+        if (!b || !b.mat || !b.style) return;
+        b.mat.color.setHex(window.typedEdgeIsLightTheme ? b.style.lightHex : b.style.hex);
+        b.mat.blending = window.typedEdgeIsLightTheme ? THREE.NormalBlending : THREE.AdditiveBlending;
+        b.mat.opacity = Math.min(1.0, (window.typedEdgeIsLightTheme ? Math.min(0.95, b.style.opacity + 0.12) : b.style.opacity) * scale);
+        b.mat.needsUpdate = true;
+      });
+    };
+
+    window.setTypedEdgeOpacityScale = function(scale) {
+      window.typedEdgeOpacityScale = typeof scale === 'number' ? scale : 1.0;
+      window.applyTypedEdgeTheme(window.typedEdgeIsLightTheme);
+    };
+
+    window.renderEdgeStyleLegend = function() {
+      const container = document.getElementById('edge-legend-rows');
+      if (!container) return;
+      const counts = {};
+      window.EDGE_TYPE_ORDER.forEach(k => { counts[k] = 0; });
+      const total = Array.isArray(edgeTypeList) ? edgeTypeList.length : 0;
+      let visibleTotal = 0;
+      if (Array.isArray(edgeTypeList)) {
+        edgeTypeList.forEach(tKey => {
+          counts[tKey] = (counts[tKey] || 0) + 1;
+          if (window.edgeTypeVisibility[tKey] !== false) visibleTotal++;
+        });
+      }
+
+      const countBadge = document.getElementById('edge-legend-visible-count');
+      if (countBadge) countBadge.innerText = `${visibleTotal}/${total}`;
+
+      container.innerHTML = window.EDGE_TYPE_ORDER.map(tKey => {
+        const s = window.EDGE_TYPE_STYLES[tKey];
+        const enabled = window.edgeTypeVisibility[tKey] !== false;
+        const cnt = counts[tKey] || 0;
+        return `
+          <button type="button" id="edge-legend-row-${tKey}" onclick="window.toggleEdgeTypeVisibility('${tKey}')" aria-pressed="${enabled}" class="w-full flex items-center justify-between gap-2 px-1.5 py-1 border ${enabled ? 'border-slate-700/90 bg-slate-900/75 hover:bg-slate-800/90' : 'border-slate-800/50 bg-slate-950/50 opacity-45 hover:opacity-75'} text-left transition-all cursor-pointer">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[13px]" style="color:${enabled ? s.color : '#64748b'}">${enabled ? 'check_box' : 'check_box_outline_blank'}</span>
+              <svg width="44" height="14" viewBox="0 0 44 14" class="shrink-0">${s.svg}</svg>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1">
+                  <span class="font-bold text-[8.5px] tracking-wide truncate" style="color:${s.color}">${s.label}</span>
+                  <span class="text-[7px] px-1 bg-slate-800 text-slate-300 border border-slate-700 shrink-0">${s.patternLabel}</span>
+                </div>
+                <div class="text-[7.5px] text-slate-400 truncate">${s.description}</div>
+              </div>
+            </div>
+            <span class="px-1.5 py-0.5 text-[8px] font-bold bg-slate-950 border border-slate-700 text-slate-200 shrink-0">${cnt}</span>
+          </button>
+        `;
+      }).join('');
+
+      const btnL = document.getElementById('btn-edge-legend-lines');
+      const btnT = document.getElementById('btn-edge-legend-tubes');
+      if (btnL && btnT) {
+        const isLines = window.edgeRenderStyle === 'lines';
+        btnL.className = isLines
+          ? 'px-2 py-0.5 border border-cyan-400/50 bg-cyan-500/20 text-cyan-200 font-bold cursor-pointer'
+          : 'px-2 py-0.5 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white font-bold cursor-pointer';
+        btnT.className = !isLines
+          ? 'px-2 py-0.5 border border-purple-400/50 bg-purple-500/20 text-purple-200 font-bold cursor-pointer'
+          : 'px-2 py-0.5 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white font-bold cursor-pointer';
+      }
+    };
+
+    window.toggleEdgeTypeVisibility = function(typeKey) {
+      if (!window.EDGE_TYPE_STYLES[typeKey]) return;
+      window.edgeTypeVisibility[typeKey] = !(window.edgeTypeVisibility[typeKey] !== false);
+      updateEdges();
+      window.renderEdgeStyleLegend();
+    };
+
+    window.setAllEdgeTypesVisible = function(mode) {
+      window.EDGE_TYPE_ORDER.forEach(k => {
+        if (mode === 'all') window.edgeTypeVisibility[k] = true;
+        else if (mode === 'none') window.edgeTypeVisibility[k] = false;
+        else if (mode === 'invert') window.edgeTypeVisibility[k] = !(window.edgeTypeVisibility[k] !== false);
+      });
+      updateEdges();
+      window.renderEdgeStyleLegend();
+    };
+
+    window.toggleEdgeStyleLegend = function(evt, forceState) {
+      if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+      const pop = document.getElementById('edge-style-legend-popover');
+      const btn = document.getElementById('btn-bottom-edge-legend');
+      if (!pop) return;
+      const shouldOpen = typeof forceState === 'boolean' ? forceState : pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !shouldOpen);
+      localStorage.setItem('supercortex_edge_legend_open', shouldOpen ? '1' : '0');
+      if (btn) {
+        btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+        btn.classList.toggle('text-cyan-300', shouldOpen);
+        btn.classList.toggle('border-cyan-500/50', shouldOpen);
+        btn.classList.toggle('bg-cyan-500/20', shouldOpen);
+        btn.classList.toggle('text-slate-300', !shouldOpen);
+      }
+      if (shouldOpen) window.renderEdgeStyleLegend();
+    };
+
+    // Restore Edge Style Legend state if previously opened & bind Shift+E shortcut
+    if (localStorage.getItem('supercortex_edge_legend_open') === '1') {
+      setTimeout(() => window.toggleEdgeStyleLegend(null, true), 50);
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.shiftKey && (e.key === 'E' || e.key === 'e')) {
+        const tag = (e.target && e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+        e.preventDefault();
+        window.toggleEdgeStyleLegend();
+      }
+    });
+
     window.setEdgeRenderStyle = function(style) {
       window.edgeRenderStyle = style;
       localStorage.setItem('supercortex_edge_style', style);
@@ -10209,6 +10830,7 @@
         edgeTubeMeshes.forEach(t => { if (t) t.visible = false; });
       }
       updateEdges();
+      window.renderEdgeStyleLegend();
 
       // Synchronize UI labels & buttons
       const lbl = document.getElementById('bottom-edge-style-label');
@@ -10227,7 +10849,7 @@
       }
 
       if (typeof showToast === 'function') {
-        showToast(style === 'tubes' ? 'Edge Style: 3D Volumetric Cylinders' : 'Edge Style: Hairline Wireframe Lines');
+        showToast(style === 'tubes' ? 'Edge Style: 3D Typed Volumetric Connections' : 'Edge Style: Typed Wireframe Connections');
       }
     };
 
@@ -25152,7 +25774,9 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         if (typeof gridSnapEnabled !== 'undefined') gridSnapEnabled = Boolean(cfg.gridVisible);
         window.cartesianGridVisible = Boolean(cfg.gridVisible);
       }
-      if (typeof lineMesh !== 'undefined' && lineMesh && lineMesh.material) {
+      if (typeof window.applyTypedEdgeTheme === 'function') {
+        window.applyTypedEdgeTheme(isLightCad);
+      } else if (typeof lineMesh !== 'undefined' && lineMesh && lineMesh.material) {
         if (isLightCad) {
           lineMesh.material.color.setHex(cfg.linkColorHex || 0x334155);
           lineMesh.material.opacity = 0.45;
@@ -32806,7 +33430,9 @@ memory_extraction_submit
           m.scale.set(1.0, 1.0, 1.0);
         });
       }
-      if (window.lineMesh && window.lineMesh.material) {
+      if (typeof window.setTypedEdgeOpacityScale === 'function') {
+        window.setTypedEdgeOpacityScale(1.0);
+      } else if (window.lineMesh && window.lineMesh.material) {
         window.lineMesh.material.opacity = 0.45;
         window.lineMesh.material.color.setHex(0x00f0ff);
       }
@@ -33068,7 +33694,9 @@ memory_extraction_submit
           m.scale.setScalar(isCausalNode ? 1.35 : 0.45);
         });
       }
-      if (window.lineMesh && window.lineMesh.material) {
+      if (typeof window.setTypedEdgeOpacityScale === 'function') {
+        window.setTypedEdgeOpacityScale(0.08);
+      } else if (window.lineMesh && window.lineMesh.material) {
         window.lineMesh.material.opacity = 0.04;
       }
 
