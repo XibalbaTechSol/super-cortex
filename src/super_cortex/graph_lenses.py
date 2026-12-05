@@ -43,6 +43,14 @@ LENS_CATALOG: dict[str, dict[str, str]] = {
         "title": "Policies-on-Paths Execution Trajectories",
         "description": "Episode and tool-execution paths colored by deterministic runtime governance verdicts (ALLOW / ESCALATE / BLOCK).",
     },
+    "action_manifold": {
+        "id": "action_manifold",
+        "label": "ACTION",
+        "icon": "alt_route",
+        "paper_ref": "Spectral-Causal CBF + Hodge",
+        "title": "Action Operator Manifold (Fiedler + Hodge Curl + CBF)",
+        "description": "Fiedler 3D spectral embedding of action operators colored by Control Barrier Function safety margin with Hodge cyclic loop detection.",
+    },
     "union": {
         "id": "union",
         "label": "UNION",
@@ -70,6 +78,29 @@ def project_graph_lens(
     ledger = BitemporalLedger(db_path)
     now_ms = int(time.time() * 1000) + 10_000
     active = ledger.query_truth_gate(namespace, valid_time=now_ms, tx_time=now_ms, include_superseded_as_of_tx=False)
+
+    if lens_id == "action_manifold":
+        from .action_manifold import build_action_manifold
+
+        manifold = build_action_manifold(db_path, namespace=namespace, limit=limit)
+        return {
+            "lens": lens_id,
+            "meta": meta,
+            "available_lenses": list(LENS_CATALOG.values()),
+            "namespace": namespace,
+            "node_count": manifold["node_count"],
+            "edge_count": manifold["edge_count"],
+            "nodes": manifold["nodes"],
+            "edges": manifold["edges"],
+            "metrics": {
+                "active_facts": len(active),
+                "fiedler_value": manifold["fiedler_value"],
+                "hodge_decomposition": manifold["hodge_decomposition"],
+                "cbf_summary": manifold["cbf_summary"],
+                "top_cyclic_loops": manifold["top_cyclic_loops"],
+                "action_operators": manifold["action_operators"][:10],
+            },
+        }
 
     # Separate SOP semantic rows from Episode rows
     sop_rows = [r for r in active if not str(r["subject_id"]).startswith("session:")][:limit]
