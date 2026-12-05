@@ -5142,23 +5142,69 @@ em {{ color: #94a3b8; }}
 
     async def api_v3_evaluate_path(request: Request) -> JSONResponse:
         from .path_governance import PathGovernanceEngine
+        from .workflow_engine import MechanisticWorkflowEngine, validate_workflow_definition
 
         body = await request.json()
-        engine = PathGovernanceEngine()
-        verdict = engine.evaluate(
-            str(body.get("agent_id") or "agent:agy"),
-            body.get("partial_path") or [],
-            body.get("proposed_action") or {},
-            org_state=body.get("org_state") or {},
+        agent_id = str(body.get("agent_id") or "agent:agy")
+        partial_path = body.get("partial_path") or []
+        proposed_action = body.get("proposed_action") or {}
+        org_state = body.get("org_state") or {}
+        scope = str(
+            body.get("scope")
+            or (proposed_action.get("scope") if isinstance(proposed_action, dict) else None)
+            or agent_id
         )
+
+        engine = PathGovernanceEngine()
+        verdict = engine.evaluate(agent_id, partial_path, proposed_action, org_state=org_state)
+
+        # Phase 3: Evaluate any custom mechanistic workflows bound to this scope
+        bound_verdicts: list[dict[str, Any]] = []
+        effective_decision = verdict.decision
+        bound_defs = cortex.store.get_bound_workflows_for_scope(scope)
+        if bound_defs:
+            wf_engine = MechanisticWorkflowEngine()
+            nodes, edges = _load_workflow_graph_snapshot(scope=scope)
+            for raw_def in bound_defs:
+                try:
+                    wf_def = validate_workflow_definition(raw_def)
+                    res = wf_engine.run_workflow(
+                        wf_def,
+                        nodes=nodes,
+                        edges=edges,
+                        scope=scope,
+                        agent_id=agent_id,
+                        partial_path=partial_path,
+                        proposed_action=proposed_action if isinstance(proposed_action, dict) else None,
+                        org_state=org_state,
+                    )
+                    res_dict = res.to_dict()
+                    cortex.store.record_workflow_run(res_dict, actor=agent_id)
+                    bound_verdicts.append({
+                        "workflow_id": res.workflow_id,
+                        "verdict": res.verdict,
+                        "governance_decision": res.governance_decision,
+                        "cie_score": res.cie_score,
+                        "enforcement_mode": wf_def.enforcement_mode,
+                        "receipt_hash": res.receipt_hash,
+                    })
+                    if wf_def.enforcement_mode == "block" and res.governance_decision == "BLOCK":
+                        effective_decision = "BLOCK"
+                    elif wf_def.enforcement_mode in ("escalate", "block") and res.governance_decision == "ESCALATE" and effective_decision == "ALLOW":
+                        effective_decision = "ESCALATE"
+                except Exception:
+                    continue
+
         return JSONResponse({
             "agent_id": verdict.agent_id,
             "proposed_action": verdict.proposed_action,
             "violation_probability": verdict.violation_probability,
-            "decision": verdict.decision,
+            "decision": effective_decision,
+            "base_decision": verdict.decision,
             "triggered_policies": verdict.triggered_policies,
             "path_length": verdict.path_length,
             "path_policy_hash": verdict.path_policy_hash,
+            "bound_workflow_verdicts": bound_verdicts,
         })
 
     async def api_v3_graph_lens(request: Request) -> JSONResponse:
@@ -5339,6 +5385,55 @@ em {{ color: #94a3b8; }}
         limit = int(request.query_params.get("limit") or 30)
         runs = cortex.store.list_workflow_runs(limit=limit, scope=scope)
         return JSONResponse({"runs": runs, "count": len(runs)})
+
+    async def api_workflows_save_definition(request: Request) -> JSONResponse:
+        from .workflow_engine import BUILTIN_WORKFLOWS, validate_workflow_definition
+
+        body = await request.json()
+        wf_id = str(body.get("workflow_id") or "").strip()
+        if wf_id in BUILTIN_WORKFLOWS:
+            return JSONResponse({"error": f"Cannot overwrite built-in workflow '{wf_id}'"}, status_code=400)
+        try:
+            wf_def = validate_workflow_definition({**body, "builtin": False})
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        saved = cortex.store.save_workflow_definition(wf_def.to_dict())
+        return JSONResponse({"status": "saved", "workflow": saved})
+
+    async def api_workflows_delete_definition(request: Request) -> JSONResponse:
+        from .workflow_engine import BUILTIN_WORKFLOWS
+
+        wf_id = str(request.path_params.get("workflow_id") or "").strip()
+        if wf_id in BUILTIN_WORKFLOWS:
+            return JSONResponse({"error": f"Cannot delete built-in workflow '{wf_id}'"}, status_code=400)
+        deleted = cortex.store.delete_workflow_definition(wf_id)
+        if not deleted:
+            return JSONResponse({"error": f"Workflow '{wf_id}' not found"}, status_code=404)
+        return JSONResponse({"status": "deleted", "workflow_id": wf_id})
+
+    async def api_workflows_bind_definition(request: Request) -> JSONResponse:
+        from .workflow_engine import BUILTIN_WORKFLOWS, validate_workflow_definition
+
+        wf_id = str(request.path_params.get("workflow_id") or "").strip()
+        body = await request.json()
+        existing = cortex.store.get_workflow_definition(wf_id)
+        if existing is None:
+            if wf_id in BUILTIN_WORKFLOWS:
+                existing = BUILTIN_WORKFLOWS[wf_id].to_dict()
+            else:
+                return JSONResponse({"error": f"Workflow '{wf_id}' not found"}, status_code=404)
+
+        updated_raw = {
+            **existing,
+            "bound_scopes": list(body.get("bound_scopes") or []),
+            "enforcement_mode": str(body.get("enforcement_mode") or existing.get("enforcement_mode") or "escalate"),
+        }
+        try:
+            wf_def = validate_workflow_definition(updated_raw)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        saved = cortex.store.save_workflow_definition(wf_def.to_dict())
+        return JSONResponse({"status": "bound", "workflow": saved})
 
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
@@ -5576,6 +5671,9 @@ em {{ color: #94a3b8; }}
         Route("/api/workflows/run", api_workflows_run, methods=["POST"]),
         Route("/api/workflows/ablate", api_workflows_ablate, methods=["POST"]),
         Route("/api/workflows/runs", api_workflows_runs, methods=["GET"]),
+        Route("/api/workflows/definitions", api_workflows_save_definition, methods=["POST"]),
+        Route("/api/workflows/definitions/{workflow_id}", api_workflows_delete_definition, methods=["DELETE"]),
+        Route("/api/workflows/definitions/{workflow_id}/bind", api_workflows_bind_definition, methods=["POST"]),
     ]
 
     # Mount static viewer directory (viewer/index.html is the canonical single-source studio)

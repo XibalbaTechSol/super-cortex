@@ -2174,7 +2174,7 @@ class ProvenanceStore:
     # ------------------------------------------------------------------
 
     def save_workflow_definition(self, defn: dict[str, Any]) -> dict[str, Any]:
-        now = datetime.now(timezone.utc).isoformat()
+        now = utc_now_iso()
         wf_id = str(defn["workflow_id"])
         name = str(defn.get("name") or wf_id)
         description = str(defn.get("description") or "")
@@ -2244,6 +2244,21 @@ class ProvenanceStore:
             conn.commit()
             return cur.rowcount > 0
 
+    def get_bound_workflows_for_scope(self, scope: str) -> list[dict[str, Any]]:
+        target = str(scope or "shared").strip()
+        all_defs = self.list_workflow_definitions()
+        matched: list[dict[str, Any]] = []
+        for d in all_defs:
+            scopes = [str(s).strip() for s in (d.get("bound_scopes") or [])]
+            for pat in scopes:
+                if pat == target or pat == "all" or pat == "*":
+                    matched.append(d)
+                    break
+                if pat.endswith("*") and target.startswith(pat[:-1]):
+                    matched.append(d)
+                    break
+        return matched
+
     def record_workflow_run(self, result: dict[str, Any], *, actor: str = "workflow_engine") -> dict[str, Any]:
         run_id = str(result["run_id"])
         wf_id = str(result["workflow_id"])
@@ -2253,7 +2268,7 @@ class ProvenanceStore:
         cie_score = float(result.get("cie_score") or 0.0)
         gov = str(result.get("governance_decision") or "ALLOW")
         receipt_hash = str(result.get("receipt_hash") or "")
-        created_at = str(result.get("created_at") or datetime.now(timezone.utc).isoformat())
+        created_at = str(result.get("created_at") or utc_now_iso())
 
         with self._get_conn() as conn:
             conn.execute(
