@@ -306,12 +306,42 @@ def export_compliance_bundle(
         },
     ]
 
+    # 6. Super-Cortex v2 Dual-Plane Governance Summary (StateSMT, Legal Holds, Tombstones)
+    from .bitemporal_store import BitemporalLedger
+    from .governance import CortexGovernanceEngine
+
+    v2_ledger = BitemporalLedger(store.db_path)
+    v2_gov = CortexGovernanceEngine(v2_ledger)
+    with store._get_conn() as conn:
+        ns_rows = conn.execute(
+            "SELECT namespace, chain_head_hash, merkle_state_root, chain_seq FROM cortex_namespaces ORDER BY namespace ASC"
+        ).fetchall()
+        tombstone_count = int(
+            conn.execute("SELECT COUNT(*) AS c FROM cortex_facts WHERE status = 'TOMBSTONED'").fetchone()["c"]
+        )
+    v2_namespaces = []
+    for nr in ns_rows:
+        ns_name = str(nr["namespace"])
+        v2_namespaces.append({
+            "namespace": ns_name,
+            "chain_seq": int(nr["chain_seq"]),
+            "chain_head_hash": str(nr["chain_head_hash"]),
+            "merkle_state_root": str(nr["merkle_state_root"]),
+            "chain_verified": bool(v2_ledger.verify_namespace_chain(ns_name).get("valid")),
+        })
+    active_legal_holds = v2_gov.list_legal_holds(active_only=True)
+
     bundle_body = {
         "schema_version": "super_cortex.compliance_export.v1",
         "generated_at": now_iso,
         "observed_evidence": observed_evidence,
         "policy_authority": policy_authority,
         "merkle_and_anchor_proofs": merkle_and_anchor_proofs,
+        "v2_governance": {
+            "namespaces": v2_namespaces,
+            "active_legal_holds": active_legal_holds,
+            "tombstoned_fact_count": tombstone_count,
+        },
         "model_annotations": {
             "authority": "non_authoritative_advisory_only",
             "causality_status": "causality_not_proven",
