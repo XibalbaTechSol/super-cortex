@@ -67,6 +67,14 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.refreshGridDropLines",
             "window.snapAllNodesToGrid",
             "window.snapNodesToGroundPlane",
+            'id="btn-bottom-workflows"',
+            'id="workflow-runner-popover"',
+            'id="wf-sae-feature-strip"',
+            "window.toggleWorkflowRunnerPopover",
+            "window.runMechanisticWorkflow",
+            "window.ablateNodeFeature",
+            "window.applyWorkflowCircuitOverlay",
+            "window.renderCounterfactualGhost",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"
