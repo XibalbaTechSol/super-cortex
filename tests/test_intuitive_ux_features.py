@@ -81,6 +81,16 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.switchWorkflowPopoverTab",
             "window.addBuilderStage",
             "window.saveCustomWorkflow",
+            'id="btn-bottom-edge-legend"',
+            'id="edge-style-legend-popover"',
+            'id="edge-legend-rows"',
+            "window.EDGE_TYPE_STYLES",
+            "window.classifyEdgeType",
+            "window.toggleEdgeStyleLegend",
+            "window.toggleEdgeTypeVisibility",
+            "window.setAllEdgeTypesVisible",
+            "window.renderEdgeStyleLegend",
+            "window.applyTypedEdgeTheme",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"
