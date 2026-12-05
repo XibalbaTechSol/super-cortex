@@ -46,6 +46,12 @@ def test_intuitive_ux_viewer_contracts_and_hitl_feedback_api(tmp_path: Path) -> 
             "window.toggleOnboardingFastForward",
             "window.onboardingNext",
             "window.finishOnboardingTour",
+            'id="btn-bottom-canvas-studio"',
+            'id="canvas-studio-popover"',
+            "window.toggleCanvasStudioPopover",
+            "window.applyCanvasQuickTheme",
+            "window.updateCanvasStudioSetting",
+            "window.resetCanvasStudio",
         ]
         for m in markers:
             assert m in html, f"Missing intuitive UX marker: {m}"
