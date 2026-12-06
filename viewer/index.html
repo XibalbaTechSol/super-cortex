@@ -2028,6 +2028,24 @@
         </div>
       </div>
 
+      <!-- LIVE OPENTELEMETRY STREAMING FEED HUD (Shows incoming harness spans in real time) -->
+      <div id="live-telemetry-feed-hud" style="background:rgba(8,13,24,0.93)" class="absolute top-14 right-4 z-[62] w-[310px] backdrop-blur-xl border border-emerald-500/40 shadow-xl font-mono text-[9px] select-none">
+        <div class="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800/90 cursor-pointer" onclick="window.toggleLiveTelemetryFeed()">
+          <span class="flex items-center gap-1.5 font-bold text-emerald-300 tracking-wide">
+            <span id="live-telemetry-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]"></span>
+            <span>LIVE TELEMETRY</span>
+            <span id="live-telemetry-count" class="px-1 py-0.2 bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[8px]">0</span>
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="event.stopPropagation(); window.clearLiveTelemetryFeed()" class="text-[8px] text-slate-400 hover:text-cyan-300 underline cursor-pointer">CLEAR</button>
+            <span id="live-telemetry-chevron" class="text-slate-400 text-[10px]">▾</span>
+          </div>
+        </div>
+        <div id="live-telemetry-feed-body" class="hidden max-h-[210px] overflow-y-auto scrollbar-thin p-1.5 space-y-1">
+          <div class="text-slate-500 text-[8px] px-1 py-1">Listening for live OTLP spans (/v1/traces)...</div>
+        </div>
+      </div>
+
       <!-- FLOATING TOGGLEABLE EDGE CONNECTION STYLE LEGEND (Positioned above bottom-right minimap to avoid left HUD & CAD triad collision) -->
       <div id="edge-style-legend-popover" style="background:rgba(8,13,24,0.96)" class="hidden absolute bottom-[168px] right-4 z-[64] w-[310px] backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-2.5 font-mono text-[10px] space-y-2 select-none">
         <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
@@ -16984,14 +17002,28 @@
       if (window.loadSupermemoryNamespaces) window.loadSupermemoryNamespaces();
 
       try {
+        let _liveUpdateTimer = null;
         const ev = new EventSource('/api/events/live');
-        ev.addEventListener('update', () => {
-          loadScopes();
-          loadAgents();
-          loadGraphData(document.getElementById('graph-scope-selector')?.value || 'all');
-          fetch('/api/sessions')
-            .then(r => r.json())
-            .then(d => { if (d.sessions) if (typeof renderDynamicSessions === "function") renderDynamicSessions(d.sessions); });
+        ev.addEventListener('update', (msgEvent) => {
+          try {
+            const parsed = JSON.parse(msgEvent.data || '{}');
+            if (parsed.type === 'otlp_telemetry' && typeof window.pushLiveTelemetryEvents === 'function') {
+              window.pushLiveTelemetryEvents(parsed.data?.events || []);
+            }
+          } catch (_) {}
+          if (_liveUpdateTimer) clearTimeout(_liveUpdateTimer);
+          _liveUpdateTimer = setTimeout(() => {
+            loadScopes();
+            loadAgents();
+            const curScope = (typeof activeAgentScopeFilter !== 'undefined' && activeAgentScopeFilter)
+              ? activeAgentScopeFilter
+              : (document.getElementById('graph-scope-selector')?.value || 'all');
+            loadGraphData(curScope);
+            fetch('/api/sessions')
+              .then(r => r.json())
+              .then(d => { if (d.sessions && typeof renderDynamicSessions === "function") renderDynamicSessions(d.sessions); })
+              .catch(() => {});
+          }, 450);
         });
       } catch (e) {}
 
@@ -34919,6 +34951,10 @@ memory_extraction_submit
                   }
                 });
               }
+            } else if (pType === 'otlp_telemetry') {
+              if (typeof window.pushLiveTelemetryEvents === 'function') {
+                window.pushLiveTelemetryEvents(data.events || []);
+              }
             } else if (pType === 'delta' || payload.event === 'graph_delta' || data.action === 'node_added') {
               if (data.action === 'node_added' && typeof window.showToast === 'function') {
                 window.showToast(`Live Graph: Ingested ${data.node?.id || 'node'}`);
@@ -34926,6 +34962,86 @@ memory_extraction_submit
             }
           } catch (err) {}
         }
+
+        window._liveTelemetryEvents = window._liveTelemetryEvents || [];
+        window.toggleLiveTelemetryFeed = function(forceOpen) {
+          const body = document.getElementById('live-telemetry-feed-body');
+          const chev = document.getElementById('live-telemetry-chevron');
+          if (!body) return;
+          const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : body.classList.contains('hidden');
+          body.classList.toggle('hidden', !shouldOpen);
+          if (chev) chev.innerText = shouldOpen ? '▴' : '▾';
+        };
+        window.clearLiveTelemetryFeed = function() {
+          window._liveTelemetryEvents = [];
+          const cnt = document.getElementById('live-telemetry-count');
+          if (cnt) cnt.innerText = '0';
+          const body = document.getElementById('live-telemetry-feed-body');
+          if (body) body.innerHTML = '<div class="text-slate-500 text-[8px] px-1 py-1">Listening for live OTLP spans (/v1/traces)...</div>';
+        };
+        window.pushLiveTelemetryEvents = function(events) {
+          if (!Array.isArray(events) || !events.length) return;
+          const nowStr = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          events.forEach(ev => {
+            // Deduplicate rapid dual-SSE delivery by memory_id
+            if (ev.memory_id && window._liveTelemetryEvents.some(x => x.memory_id === ev.memory_id)) return;
+            window._liveTelemetryEvents.unshift({ ...ev, _ts: nowStr });
+          });
+          window._liveTelemetryEvents = window._liveTelemetryEvents.slice(0, 20);
+          const cnt = document.getElementById('live-telemetry-count');
+          if (cnt) cnt.innerText = String(window._liveTelemetryEvents.length);
+          const body = document.getElementById('live-telemetry-feed-body');
+          if (body) {
+            body.classList.remove('hidden');
+            const chev = document.getElementById('live-telemetry-chevron');
+            if (chev) chev.innerText = '▴';
+            body.innerHTML = '';
+            window._liveTelemetryEvents.forEach(ev => {
+              const row = document.createElement('button');
+              row.type = 'button';
+              row.className = 'w-full text-left flex items-center justify-between gap-1.5 bg-[#0b101d] hover:bg-[#131d33] border border-slate-800 hover:border-cyan-400/50 px-1.5 py-1 transition-colors cursor-pointer';
+              row.onclick = () => { if (ev.memory_id && typeof window.flyToNodeById === 'function') window.flyToNodeById(ev.memory_id); };
+              const left = document.createElement('div');
+              left.className = 'min-w-0 flex-1 truncate';
+              const roleDot = ev.role === 'tool_call' ? '#f59e0b' : (ev.role === 'thought_trace' ? '#a855f7' : '#00ffa3');
+              const top = document.createElement('div');
+              top.className = 'flex items-center gap-1 truncate';
+              const dot = document.createElement('span');
+              dot.style.cssText = `width:6px;height:6px;border-radius:9999px;background:${roleDot};flex-shrink:0`;
+              const svc = document.createElement('span');
+              svc.className = 'text-cyan-300 font-bold uppercase text-[7.5px] shrink-0';
+              svc.textContent = String(ev.service_name || 'agent');
+              const title = document.createElement('span');
+              title.className = 'text-slate-200 truncate text-[8px]';
+              title.textContent = String(ev.title || ev.span_name || 'span');
+              top.appendChild(dot); top.appendChild(svc); top.appendChild(title);
+              left.appendChild(top);
+              const meta = document.createElement('div');
+              meta.className = 'text-[7px] text-slate-500 truncate';
+              meta.textContent = `${ev._ts} · ${ev.role || 'span'} · ${ev.scope || 'shared'}`;
+              left.appendChild(meta);
+              const pill = document.createElement('span');
+              const dec = String(ev.decision || 'ALLOW');
+              pill.className = dec === 'ALLOW'
+                ? 'px-1 py-0.2 text-[7px] font-bold border border-emerald-400/40 text-emerald-300 shrink-0'
+                : 'px-1 py-0.2 text-[7px] font-bold border border-rose-500/60 text-rose-300 shrink-0';
+              pill.textContent = dec;
+              row.appendChild(left); row.appendChild(pill);
+              body.appendChild(row);
+            });
+          }
+          // Briefly pulse newly arrived nodes in 3D once rendered
+          const newIds = new Set(events.map(e => e.memory_id).filter(Boolean));
+          if (newIds.size && Array.isArray(window.cubeMeshes)) {
+            window.cubeMeshes.forEach(m => {
+              const nid = m.userData?.id || m.userData?.data?.id;
+              if (newIds.has(nid)) {
+                m.scale.setScalar(1.65);
+                setTimeout(() => { if (m) m.scale.setScalar(1.0); }, 900);
+              }
+            });
+          }
+        };
 
         stream.addEventListener('message', (e) => handleStreamPayload(e.data));
         stream.addEventListener('graph_delta', (e) => handleStreamPayload(e.data));
