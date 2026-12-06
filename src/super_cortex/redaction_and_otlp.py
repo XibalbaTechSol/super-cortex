@@ -379,6 +379,7 @@ async def ingest_otlp_traces(
     pending_edges: list[tuple[str, str, str]] = []
     trace_paths: dict[str, list[dict[str, Any]]] = {}
     policy_verdicts: list[dict[str, Any]] = []
+    ingested_events: list[dict[str, Any]] = []
     classification_counts: dict[str, int] = {}
 
     store = getattr(cortex, "store", None)
@@ -479,6 +480,17 @@ async def ingest_otlp_traces(
                 )
                 ingested_count += 1
                 mem_id = res.get("memory_id")
+                event_summary = {
+                    "memory_id": mem_id,
+                    "title": clean_title,
+                    "role": role,
+                    "service_name": service_name,
+                    "scope": scope,
+                    "span_name": span_name,
+                    "trace_id": trace_id,
+                    "decision": "ALLOW",
+                }
+                ingested_events.append(event_summary)
                 if mem_id:
                     memory_ids.append(mem_id)
                     if span_id:
@@ -535,6 +547,7 @@ async def ingest_otlp_traces(
                             org_state=org_state,
                             base_decision=pg_verdict.decision,
                         )
+                        event_summary["decision"] = eff_dec
                         policy_verdicts.append({
                             "span_id": span_id,
                             "span_name": span_name,
@@ -568,6 +581,7 @@ async def ingest_otlp_traces(
         "created_edges": created_edges,
         "classifications": classification_counts,
         "policy_verdicts": policy_verdicts,
+        "events": ingested_events,
         "memory_ids": memory_ids,
     }
 

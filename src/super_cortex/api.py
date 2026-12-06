@@ -4353,6 +4353,14 @@ em {{ color: #94a3b8; }}
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP traces payload: {exc}"}, status_code=400)
         res = await ingest_otlp_traces(cortex, payload)
+        if res.get("ingested_spans", 0) > 0:
+            await broadcast_event("otlp_telemetry", {
+                "signal": "traces",
+                "ingested_spans": res.get("ingested_spans", 0),
+                "created_edges": res.get("created_edges", 0),
+                "events": res.get("events") or [],
+                "memory_ids": res.get("memory_ids") or [],
+            })
         return JSONResponse(res)
 
     async def api_otlp_logs(request: Request) -> JSONResponse:
@@ -4369,6 +4377,16 @@ em {{ color: #94a3b8; }}
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP logs payload: {exc}"}, status_code=400)
         res = await ingest_otlp_logs(cortex, payload)
+        if res.get("ingested_logs", 0) > 0:
+            await broadcast_event("otlp_telemetry", {
+                "signal": "logs",
+                "ingested_logs": res.get("ingested_logs", 0),
+                "events": [
+                    {"memory_id": mid, "title": "OTLP Log", "role": "log", "service_name": "otlp", "decision": "ALLOW"}
+                    for mid in (res.get("memory_ids") or [])
+                ],
+                "memory_ids": res.get("memory_ids") or [],
+            })
         return JSONResponse(res)
 
     async def api_migrate_legacy_cortex(request: Request) -> JSONResponse:

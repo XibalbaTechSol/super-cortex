@@ -114,6 +114,8 @@ def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path) -> Non
         assert body["classifications"]["tool_call"] == 1
         assert len(body["policy_verdicts"]) == 1
         assert body["policy_verdicts"][0]["decision"] == "BLOCK"
+        assert len(body["events"]) == 3
+        assert any(ev["role"] == "tool_call" and ev["decision"] == "BLOCK" for ev in body["events"])
 
         # Verify directed edges were persisted in ProvenanceStore
         store = ProvenanceStore(db_path)
@@ -122,7 +124,7 @@ def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path) -> Non
         assert "deliberation" in preds
         assert "executes" in preds
 
-        # Verify viewer OTLP quick-connect UI markers
+        # Verify viewer OTLP quick-connect & live telemetry feed UI markers
         html = client.get("/").text
         for marker in (
             'id="connectors-otlp-card"',
@@ -130,6 +132,11 @@ def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path) -> Non
             'id="btn-otlp-test-trace"',
             "window.copyOtlpEnvSnippet",
             "window.sendSampleOtlpTrace",
+            'id="live-telemetry-feed-hud"',
+            "window.pushLiveTelemetryEvents",
+            "window.toggleLiveTelemetryFeed",
+            "window.clearLiveTelemetryFeed",
+            "otlp_telemetry",
         ):
             assert marker in html, f"Missing OTLP UI marker: {marker}"
 
