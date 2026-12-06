@@ -3885,6 +3885,27 @@
         </div>
       </div>
 
+      <!-- Drop-In OpenTelemetry (OTLP/HTTP) Agent Telemetry Collector Card -->
+      <div id="connectors-otlp-card" class="bg-[#0d121f] border border-cyan-500/40 p-4 space-y-2.5 text-[10px]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-cyan-300 text-base">sensors</span>
+            <span class="font-bold text-white uppercase tracking-wider text-xs">OPENTELEMETRY (OTLP/HTTP) DROP-IN COLLECTOR</span>
+            <span class="px-1.5 py-0.5 bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[8.5px] font-bold">JSON · PROTOBUF · GZIP</span>
+            <span class="px-1.5 py-0.5 bg-purple-500/15 border border-purple-400/40 text-purple-200 text-[8.5px] font-bold">GEN_AI.* → CAUSAL DAG</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="btn-otlp-copy-env" onclick="window.copyOtlpEnvSnippet()" class="px-2.5 py-1 bg-slate-900 hover:bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-bold text-[9px] cursor-pointer">COPY ENV</button>
+            <button type="button" id="btn-otlp-test-trace" onclick="window.sendSampleOtlpTrace()" class="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-bold text-[9px] cursor-pointer">SEND TEST TRACE</button>
+          </div>
+        </div>
+        <p class="text-slate-400 font-sans text-[11px]">Point any OpenAI Agents, LangChain, CrewAI, PydanticAI, or OTel Collector exporter at <code class="text-cyan-300 font-mono">/v1/traces</code> &amp; <code class="text-cyan-300 font-mono">/v1/logs</code>. Parent/child spans automatically materialize typed causal &amp; execution edges, scrub secrets/PII, and run live policy gates.</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-[#070a12] border border-slate-800 px-3 py-2 text-[9.5px] text-cyan-200">
+          <code id="otlp-env-snippet" class="select-all">export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:18439" &amp;&amp; export OTEL_RESOURCE_ATTRIBUTES="service.name=my-agent,cortex.scope=agent:my-agent"</code>
+          <span id="otlp-test-status" class="text-[8.5px] text-emerald-300 font-bold"></span>
+        </div>
+      </div>
+
       <!-- Category Filter Bar -->
       <div class="flex items-center justify-between flex-wrap gap-2 text-[10px]">
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -13469,6 +13490,83 @@
     // VIEWPORT & DRAWER HANDLERS (Unified 4-Page System: Graph, Timeline, Dialogue, Fabric)
     // -------------------------------------------------------------------------
     let currentFabricTab = 'memories';
+
+    window.copyOtlpEnvSnippet = function() {
+      const origin = window.location.origin || 'http://127.0.0.1:18439';
+      const scopeEl = document.getElementById('connectors-global-scope');
+      const scope = (scopeEl && scopeEl.value) ? scopeEl.value : 'agent:my-agent';
+      const snippet = `export OTEL_EXPORTER_OTLP_ENDPOINT="${origin}" && export OTEL_RESOURCE_ATTRIBUTES="service.name=my-agent,cortex.scope=${scope}"`;
+      const el = document.getElementById('otlp-env-snippet');
+      if (el) el.innerText = snippet;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(snippet).catch(() => {});
+      }
+      if (typeof window.showToast === 'function') window.showToast('Copied OTLP environment variables to clipboard');
+      return snippet;
+    };
+
+    window.sendSampleOtlpTrace = async function() {
+      const scopeEl = document.getElementById('connectors-global-scope');
+      const scope = (scopeEl && scopeEl.value) ? scopeEl.value : 'agent:otel_demo';
+      const statusEl = document.getElementById('otlp-test-status');
+      const traceId = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+      const rootSpan = traceId.slice(0, 16);
+      const llmSpan = traceId.slice(8, 24);
+      const toolSpan = traceId.slice(16, 32);
+      const payload = {
+        resourceSpans: [{
+          resource: {
+            attributes: [
+              { key: 'service.name', value: { stringValue: 'otel-demo-agent' } },
+              { key: 'cortex.scope', value: { stringValue: scope } }
+            ]
+          },
+          scopeSpans: [{
+            spans: [
+              {
+                traceId, spanId: rootSpan, name: 'invoke_agent.clinical_triage',
+                attributes: [{ key: 'gen_ai.operation.name', value: { stringValue: 'invoke_agent' } }]
+              },
+              {
+                traceId, spanId: llmSpan, parentSpanId: rootSpan, name: 'chat.gemini-pro',
+                attributes: [
+                  { key: 'gen_ai.operation.name', value: { stringValue: 'chat' } },
+                  { key: 'gen_ai.request.model', value: { stringValue: 'gemini-2.5-pro' } }
+                ]
+              },
+              {
+                traceId, spanId: toolSpan, parentSpanId: llmSpan, name: 'tool.lookup_policy',
+                attributes: [
+                  { key: 'gen_ai.operation.name', value: { stringValue: 'execute_tool' } },
+                  { key: 'gen_ai.tool.name', value: { stringValue: 'lookup_policy' } }
+                ]
+              }
+            ]
+          }]
+        }]
+      };
+      try {
+        const res = await fetch('/v1/traces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (statusEl) statusEl.innerText = `Error: ${data.error || res.status}`;
+          return null;
+        }
+        if (statusEl) statusEl.innerText = `Ingested ${data.ingested_spans} spans · ${data.created_edges} causal edges`;
+        if (typeof window.showToast === 'function') {
+          window.showToast(`OTLP ingested ${data.ingested_spans} spans and ${data.created_edges} causal edges`);
+        }
+        if (typeof window.syncFabricGovernanceBadges === 'function') window.syncFabricGovernanceBadges();
+        return data;
+      } catch (err) {
+        if (statusEl) statusEl.innerText = 'Network error sending test trace';
+        return null;
+      }
+    };
 
     window.syncFabricGovernanceBadges = async function() {
       try {

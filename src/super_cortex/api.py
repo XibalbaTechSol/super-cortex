@@ -4323,18 +4323,34 @@ em {{ color: #94a3b8; }}
         )
 
     async def api_otlp_traces(request: Request) -> JSONResponse:
+        from .redaction_and_otlp import decode_otlp_payload
+
         try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"error": "Invalid OTLP JSON payload"}, status_code=400)
+            raw = await request.body()
+            payload = decode_otlp_payload(
+                raw,
+                content_type=request.headers.get("content-type", ""),
+                content_encoding=request.headers.get("content-encoding", ""),
+                signal="traces",
+            )
+        except Exception as exc:
+            return JSONResponse({"error": f"Invalid OTLP traces payload: {exc}"}, status_code=400)
         res = await ingest_otlp_traces(cortex, payload)
         return JSONResponse(res)
 
     async def api_otlp_logs(request: Request) -> JSONResponse:
+        from .redaction_and_otlp import decode_otlp_payload
+
         try:
-            payload = await request.json()
-        except Exception:
-            return JSONResponse({"error": "Invalid OTLP JSON payload"}, status_code=400)
+            raw = await request.body()
+            payload = decode_otlp_payload(
+                raw,
+                content_type=request.headers.get("content-type", ""),
+                content_encoding=request.headers.get("content-encoding", ""),
+                signal="logs",
+            )
+        except Exception as exc:
+            return JSONResponse({"error": f"Invalid OTLP logs payload: {exc}"}, status_code=400)
         res = await ingest_otlp_logs(cortex, payload)
         return JSONResponse(res)
 
