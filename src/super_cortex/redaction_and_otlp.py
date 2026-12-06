@@ -1,7 +1,11 @@
 """Deterministic secret/PII redaction and OpenTelemetry (OTLP/HTTP) trace & log ingestion for Super-Cortex."""
 from __future__ import annotations
 
+import gzip
+import json
 import re
+import struct
+import zlib
 from typing import Any
 
 # Ordered deterministic secret & PII scrubbing patterns
@@ -74,17 +78,275 @@ def _otlp_attributes_to_dict(attrs: list[dict[str, Any]] | None) -> dict[str, An
     return result
 
 
+# ---------------------------------------------------------------------------
+# Zero-dependency OTLP/HTTP wire decoder (JSON + gzip/deflate + Protobuf v1)
+# ---------------------------------------------------------------------------
+
+def _pb_read_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    shift = 0
+    val = 0
+    n = len(buf)
+    while pos < n:
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, pos
+        shift += 7
+    raise ValueError("Truncated protobuf varint")
+
+
+def _pb_iter_fields(buf: bytes) -> list[tuple[int, int, Any]]:
+    """Iterate (field_number, wire_type, raw_value) over a protobuf message buffer."""
+    out: list[tuple[int, int, Any]] = []
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        tag, pos = _pb_read_varint(buf, pos)
+        field_num = tag >> 3
+        wire_type = tag & 0x7
+        if wire_type == 0:  # varint
+            val, pos = _pb_read_varint(buf, pos)
+            out.append((field_num, wire_type, val))
+        elif wire_type == 1:  # 64-bit
+            if pos + 8 > n:
+                raise ValueError("Truncated 64-bit field")
+            out.append((field_num, wire_type, buf[pos:pos + 8]))
+            pos += 8
+        elif wire_type == 2:  # length-delimited
+            length, pos = _pb_read_varint(buf, pos)
+            if pos + length > n:
+                raise ValueError("Truncated length-delimited field")
+            out.append((field_num, wire_type, buf[pos:pos + length]))
+            pos += length
+        elif wire_type == 5:  # 32-bit
+            if pos + 4 > n:
+                raise ValueError("Truncated 32-bit field")
+            out.append((field_num, wire_type, buf[pos:pos + 4]))
+            pos += 4
+        else:
+            raise ValueError(f"Unsupported protobuf wire type: {wire_type}")
+    return out
+
+
+def _pb_decode_any_value(buf: bytes) -> dict[str, Any]:
+    for fnum, wtype, val in _pb_iter_fields(buf):
+        if fnum == 1 and wtype == 2:
+            return {"stringValue": val.decode("utf-8", errors="replace")}
+        if fnum == 2 and wtype == 0:
+            return {"boolValue": bool(val)}
+        if fnum == 3 and wtype == 0:
+            return {"intValue": int(val)}
+        if fnum == 4 and wtype == 1:
+            return {"doubleValue": struct.unpack("<d", val)[0]}
+        if fnum == 5 and wtype == 2:
+            arr = [_pb_decode_any_value(v) for fn, wt, v in _pb_iter_fields(val) if fn == 1 and wt == 2]
+            return {"arrayValue": {"values": arr}}
+    return {}
+
+
+def _pb_decode_key_value(buf: bytes) -> dict[str, Any]:
+    key = ""
+    value: dict[str, Any] = {}
+    for fnum, wtype, val in _pb_iter_fields(buf):
+        if fnum == 1 and wtype == 2:
+            key = val.decode("utf-8", errors="replace")
+        elif fnum == 2 and wtype == 2:
+            value = _pb_decode_any_value(val)
+    return {"key": key, "value": value}
+
+
+def _pb_decode_resource(buf: bytes) -> dict[str, Any]:
+    attrs = [_pb_decode_key_value(v) for fn, wt, v in _pb_iter_fields(buf) if fn == 1 and wt == 2]
+    return {"attributes": attrs}
+
+
+def _pb_decode_status(buf: bytes) -> dict[str, Any]:
+    status: dict[str, Any] = {}
+    for fnum, wtype, val in _pb_iter_fields(buf):
+        if fnum == 2 and wtype == 2:
+            status["message"] = val.decode("utf-8", errors="replace")
+        elif fnum == 3 and wtype == 0:
+            status["code"] = int(val)
+    return status
+
+
+def _pb_decode_span(buf: bytes) -> dict[str, Any]:
+    span: dict[str, Any] = {"attributes": []}
+    for fnum, wtype, val in _pb_iter_fields(buf):
+        if fnum == 1 and wtype == 2:
+            span["traceId"] = val.hex()
+        elif fnum == 2 and wtype == 2:
+            span["spanId"] = val.hex()
+        elif fnum == 4 and wtype == 2:
+            span["parentSpanId"] = val.hex()
+        elif fnum == 5 and wtype == 2:
+            span["name"] = val.decode("utf-8", errors="replace")
+        elif fnum == 6 and wtype == 0:
+            span["kind"] = int(val)
+        elif fnum == 7 and wtype == 1:
+            span["startTimeUnixNano"] = str(struct.unpack("<Q", val)[0])
+        elif fnum == 8 and wtype == 1:
+            span["endTimeUnixNano"] = str(struct.unpack("<Q", val)[0])
+        elif fnum == 9 and wtype == 2:
+            span["attributes"].append(_pb_decode_key_value(val))
+        elif fnum == 15 and wtype == 2:
+            span["status"] = _pb_decode_status(val)
+    return span
+
+
+def _pb_decode_traces_request(buf: bytes) -> dict[str, Any]:
+    resource_spans: list[dict[str, Any]] = []
+    for fnum, wtype, rs_buf in _pb_iter_fields(buf):
+        if fnum != 1 or wtype != 2:
+            continue
+        rs_obj: dict[str, Any] = {"resource": {"attributes": []}, "scopeSpans": []}
+        for rf, rw, rval in _pb_iter_fields(rs_buf):
+            if rf == 1 and rw == 2:
+                rs_obj["resource"] = _pb_decode_resource(rval)
+            elif rf == 2 and rw == 2:
+                spans = [_pb_decode_span(sv) for sf, sw, sv in _pb_iter_fields(rval) if sf == 2 and sw == 2]
+                rs_obj["scopeSpans"].append({"spans": spans})
+        resource_spans.append(rs_obj)
+    return {"resourceSpans": resource_spans}
+
+
+def _pb_decode_log_record(buf: bytes) -> dict[str, Any]:
+    rec: dict[str, Any] = {"attributes": []}
+    for fnum, wtype, val in _pb_iter_fields(buf):
+        if fnum == 3 and wtype == 2:
+            rec["severityText"] = val.decode("utf-8", errors="replace")
+        elif fnum == 5 and wtype == 2:
+            rec["body"] = _pb_decode_any_value(val)
+        elif fnum == 6 and wtype == 2:
+            rec["attributes"].append(_pb_decode_key_value(val))
+        elif fnum == 9 and wtype == 2:
+            rec["traceId"] = val.hex()
+        elif fnum == 10 and wtype == 2:
+            rec["spanId"] = val.hex()
+    return rec
+
+
+def _pb_decode_logs_request(buf: bytes) -> dict[str, Any]:
+    resource_logs: list[dict[str, Any]] = []
+    for fnum, wtype, rl_buf in _pb_iter_fields(buf):
+        if fnum != 1 or wtype != 2:
+            continue
+        rl_obj: dict[str, Any] = {"resource": {"attributes": []}, "scopeLogs": []}
+        for rf, rw, rval in _pb_iter_fields(rl_buf):
+            if rf == 1 and rw == 2:
+                rl_obj["resource"] = _pb_decode_resource(rval)
+            elif rf == 2 and rw == 2:
+                logs = [_pb_decode_log_record(lv) for lf, lw, lv in _pb_iter_fields(rval) if lf == 2 and lw == 2]
+                rl_obj["scopeLogs"].append({"logRecords": logs})
+        resource_logs.append(rl_obj)
+    return {"resourceLogs": resource_logs}
+
+
+def decode_otlp_payload(
+    raw_bytes: bytes,
+    *,
+    content_type: str = "",
+    content_encoding: str = "",
+    signal: str = "traces",
+) -> dict[str, Any]:
+    """Decode OTLP/HTTP payload supporting gzip/deflate, JSON, and Protobuf v1 wire format."""
+    data = raw_bytes
+    enc = content_encoding.lower().strip()
+    if enc == "gzip" or (len(data) >= 2 and data[:2] == b"\x1f\x8b"):
+        data = gzip.decompress(data)
+    elif enc == "deflate":
+        data = zlib.decompress(data)
+
+    ctype = content_type.lower()
+    if "protobuf" in ctype or "x-protobuf" in ctype:
+        return _pb_decode_logs_request(data) if signal == "logs" else _pb_decode_traces_request(data)
+
+    parsed = json.loads(data.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("OTLP payload must be a JSON object")
+    return parsed
+
+
+def classify_otlp_span(
+    span_name: str,
+    span_attrs: dict[str, Any],
+    parent_span_id: str = "",
+) -> dict[str, Any]:
+    """Map OpenTelemetry GenAI / OpenInference / Traceloop span semantics to Super-Cortex node & edge types."""
+    op = str(span_attrs.get("gen_ai.operation.name") or span_attrs.get("llm.request.type") or "").lower().strip()
+    oi_kind = str(span_attrs.get("openinference.span.kind") or span_attrs.get("traceloop.span.kind") or "").upper().strip()
+    name_low = span_name.lower()
+
+    tool_name = str(
+        span_attrs.get("gen_ai.tool.name")
+        or span_attrs.get("tool.name")
+        or span_attrs.get("function.name")
+        or ""
+    ).strip()
+    model_name = str(
+        span_attrs.get("gen_ai.request.model")
+        or span_attrs.get("gen_ai.response.model")
+        or span_attrs.get("llm.model_name")
+        or ""
+    ).strip()
+
+    if op in ("execute_tool", "tool") or oi_kind == "TOOL" or tool_name or name_low.startswith("tool."):
+        resolved_tool = tool_name or span_name
+        return {
+            "epistemic_class": "decision",
+            "role": "tool_call",
+            "edge_predicate": "executes",
+            "action": resolved_tool,
+            "target": str(span_attrs.get("gen_ai.tool.call.id") or span_attrs.get("tool.target") or span_attrs.get("http.url") or ""),
+            "model": model_name,
+        }
+    if op in ("chat", "text_completion", "completion", "embeddings") or oi_kind == "LLM" or model_name:
+        return {
+            "epistemic_class": "inference",
+            "role": "thought_trace",
+            "edge_predicate": "deliberation",
+            "action": op or "llm_call",
+            "target": model_name,
+            "model": model_name,
+        }
+    if op in ("invoke_agent", "create_agent") or oi_kind in ("AGENT", "CHAIN") or (not parent_span_id and "agent" in name_low):
+        return {
+            "epistemic_class": "goal",
+            "role": "goal",
+            "edge_predicate": "causal",
+            "action": op or "invoke_agent",
+            "target": span_name,
+            "model": model_name,
+        }
+    return {
+        "epistemic_class": "fact",
+        "role": "span",
+        "edge_predicate": "causal",
+        "action": span_name,
+        "target": "",
+        "model": model_name,
+    }
+
+
 async def ingest_otlp_traces(
     cortex: Any,
     payload: dict[str, Any],
     *,
     default_scope: str = "shared",
     redactor: Any | None = None,
+    evaluate_policies: bool = True,
 ) -> dict[str, Any]:
-    """Ingest OpenTelemetry OTLP/JSON `resourceSpans` into Super-Cortex memories and provenance chains."""
+    """Ingest OpenTelemetry OTLP/HTTP `resourceSpans` into typed Super-Cortex memories, causal edges, and live policy checks."""
     resource_spans = payload.get("resourceSpans") or payload.get("resource_spans") or []
     ingested_count = 0
+    created_edges = 0
     memory_ids: list[str] = []
+    span_to_mem: dict[str, str] = {}
+    pending_edges: list[tuple[str, str, str]] = []
+    trace_paths: dict[str, list[dict[str, Any]]] = {}
+    policy_verdicts: list[dict[str, Any]] = []
+    classification_counts: dict[str, int] = {}
 
     for rs in resource_spans:
         res_attrs = _otlp_attributes_to_dict((rs.get("resource") or {}).get("attributes"))
@@ -98,14 +360,19 @@ async def ingest_otlp_traces(
                 span_name = str(span.get("name") or "unnamed_span")
                 trace_id = str(span.get("traceId") or span.get("trace_id") or "")
                 span_id = str(span.get("spanId") or span.get("span_id") or "")
+                parent_span_id = str(span.get("parentSpanId") or span.get("parent_span_id") or "")
                 span_attrs = _otlp_attributes_to_dict(span.get("attributes"))
                 if redactor is not None:
                     span_attrs = redactor.scrub_mapping(span_attrs, namespace=scope)
                 status_obj = span.get("status") or {}
                 status_msg = str(status_obj.get("message") or status_obj.get("code") or "OK")
 
+                cls_info = classify_otlp_span(span_name, span_attrs, parent_span_id)
+                role = cls_info["role"]
+                classification_counts[role] = classification_counts.get(role, 0) + 1
+
                 summary_parts = [
-                    f"[OTLP Span] {service_name} :: {span_name} (status={status_msg})",
+                    f"[OTLP:{role.upper()}] {service_name} :: {span_name} (status={status_msg})",
                 ]
                 for k, v in list(span_attrs.items())[:12]:
                     summary_parts.append(f"{k}={v}")
@@ -118,27 +385,105 @@ async def ingest_otlp_traces(
 
                 res = await cortex.remember(
                     text=summary_text,
-                    epistemic_class="fact",
+                    epistemic_class=cls_info["epistemic_class"],
                     scope=scope,
                     agent_id=service_name,
                     session_id=f"otlp_trace_{trace_id[:16]}" if trace_id else None,
                     source_origin="otlp:traces",
                     metadata={
                         "otlp_type": "span",
+                        "role": role,
+                        "action": cls_info["action"],
+                        "target": cls_info["target"],
+                        "model": cls_info["model"],
                         "service_name": service_name,
                         "span_name": span_name,
                         "trace_id": trace_id,
                         "span_id": span_id,
+                        "parent_span_id": parent_span_id,
                         "attributes": span_attrs,
                     },
                 )
                 ingested_count += 1
-                if res.get("memory_id"):
-                    memory_ids.append(res["memory_id"])
+                mem_id = res.get("memory_id")
+                if mem_id:
+                    memory_ids.append(mem_id)
+                    if span_id:
+                        span_to_mem[span_id] = mem_id
+                    if parent_span_id:
+                        pending_edges.append((parent_span_id, mem_id, cls_info["edge_predicate"]))
+
+                # Track per-trace execution path for live policy evaluation on tool spans
+                trace_key = trace_id or service_name
+                step_entry = {
+                    "action": cls_info["action"] or span_name,
+                    "target": cls_info["target"] or span_name,
+                    "scope": scope,
+                    "sensitive": bool(
+                        any(tok in summary_text.lower() for tok in ("phi", "ssn", "redacted", "secret", "read_phi"))
+                    ),
+                }
+                prior_steps = list(trace_paths.get(trace_key, []))
+                trace_paths.setdefault(trace_key, []).append(step_entry)
+
+                if evaluate_policies and (role == "tool_call" or span_attrs.get("cortex.evaluate_policy") is True):
+                    try:
+                        from .path_governance import PathGovernanceEngine
+                        from .workflow_engine import (
+                            enrich_org_state_with_legal_holds,
+                            evaluate_scope_bound_workflows,
+                        )
+
+                        db_path = getattr(getattr(cortex, "store", None), "db_path", None)
+                        org_state = enrich_org_state_with_legal_holds(db_path, scope, {})
+                        pg_verdict = PathGovernanceEngine().evaluate(
+                            service_name,
+                            prior_steps,
+                            step_entry,
+                            org_state=org_state,
+                        )
+                        eff_dec, bound_v = evaluate_scope_bound_workflows(
+                            cortex.store,
+                            scope=scope,
+                            agent_id=service_name,
+                            partial_path=prior_steps,
+                            proposed_action=step_entry,
+                            org_state=org_state,
+                            base_decision=pg_verdict.decision,
+                        )
+                        policy_verdicts.append({
+                            "span_id": span_id,
+                            "span_name": span_name,
+                            "memory_id": mem_id,
+                            "decision": eff_dec,
+                            "base_decision": pg_verdict.decision,
+                            "violation_probability": pg_verdict.violation_probability,
+                            "triggered_policies": pg_verdict.triggered_policies,
+                            "bound_workflow_verdicts": bound_v,
+                        })
+                    except Exception:
+                        pass
+
+    # Materialize parentSpanId -> childSpanId directed graph relations
+    store = getattr(cortex, "store", None)
+    if store is not None and hasattr(store, "add_relation"):
+        for parent_sid, child_mem_id, predicate in pending_edges:
+            parent_mem_id = span_to_mem.get(parent_sid)
+            if parent_mem_id and parent_mem_id != child_mem_id:
+                store.add_relation(
+                    subject=parent_mem_id,
+                    predicate=predicate,
+                    object=child_mem_id,
+                    confidence=0.95,
+                )
+                created_edges += 1
 
     return {
         "status": "ok",
         "ingested_spans": ingested_count,
+        "created_edges": created_edges,
+        "classifications": classification_counts,
+        "policy_verdicts": policy_verdicts,
         "memory_ids": memory_ids,
     }
 
