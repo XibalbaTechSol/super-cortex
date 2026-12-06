@@ -309,6 +309,9 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
     assert tms_stage.metrics["invalidated"] == 1
     anchor_stage = next(s for s in res_fa.stages if s.kind == "verdict_anchor")
     assert len(anchor_stage.metrics.get("receipt_preview_hash", "")) == 16
+    assert res_fa.sae_features
+    assert all("concept_label" in f and f["concept_label"] for f in res_fa.sae_features)
+    assert all("activating_node_ids" in f for f in res_fa.sae_features)
 
     # #13: POP-003 automatically loads real DB legal holds on REST & MCP
     from super_cortex.bitemporal_store import BitemporalLedger
@@ -391,6 +394,13 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
             "window.deleteSelectedCustomWorkflow",
             "window.activeDockPanel === 'spectral' || window.activeDockPanel === 'ops'",
             "!e.target.closest('#workflow-runner-popover')",
+            'id="wf-target-select"',
+            'id="btn-wf-export-json"',
+            'id="btn-wf-export-csv"',
+            "window.populateWorkflowTargetSelector",
+            "window.exportWorkflowAuditBundle",
+            "window.highlightSaeFeatureNodes",
+            "window.syncEdgeLegendNonOverlap",
         ):
             assert marker in html, f"Missing viewer marker: {marker}"
         assert "unescape(" not in html
