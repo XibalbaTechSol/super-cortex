@@ -716,7 +716,24 @@ def create_app(
             )
             mem_redaction_cats = sorted(scrubbed_mem.categories.keys())
             redaction_status = "redacted" if scrubbed_mem.redaction_count > 0 else "clean"
-            node_title = meta.get("title") or (scrubbed_mem.scrubbed_text[:45] + ("..." if len(scrubbed_mem.scrubbed_text) > 45 else ""))
+            otlp_role = str(meta.get("role") or "") if meta.get("otlp_type") == "span" else ""
+            resolved_node_type = (
+                meta.get("type")
+                or (otlp_role if otlp_role in ("tool_call", "thought_trace") else None)
+                or ("image" if is_img else "memory")
+            )
+            if resolved_node_type == "tool_call" and not raw_color:
+                color = 0xf59e0b
+            elif resolved_node_type == "thought_trace" and not raw_color:
+                color = 0xa855f7
+
+            node_title = meta.get("title")
+            if not node_title and meta.get("otlp_type") == "span":
+                sp_name = str(meta.get("span_name") or "").removeprefix("tool.").removeprefix("chat.")
+                sp_target = str(meta.get("target") or (meta.get("attributes") or {}).get("tool.target") or "")
+                node_title = f"{sp_name}: {sp_target}"[:56] if sp_target else (sp_name or scrubbed_mem.scrubbed_text[:45])
+            if not node_title:
+                node_title = scrubbed_mem.scrubbed_text[:45] + ("..." if len(scrubbed_mem.scrubbed_text) > 45 else "")
             custom_props = meta.get("properties") or meta
             node_cat = "image" if is_img else resolved_para
             node_sub_type = meta.get("node_type") or ("image_media" if is_img else n_type)
@@ -724,7 +741,7 @@ def create_app(
             nodes.append({
                 "id": mem_id,
                 "title": node_title,
-                "labelTag": f"{'IMAGE' if is_img else ep_class.upper()} // {node_cat.upper()}",
+                "labelTag": f"{'IMAGE' if is_img else (otlp_role.upper() if otlp_role else ep_class.upper())} // {node_cat.upper()}",
                 "category": node_cat,
                 "para_category": resolved_para,
                 "redaction_status": redaction_status,
@@ -735,7 +752,7 @@ def create_app(
                     f"epistemic:{'fact' if is_img else ep_class}",
                     f"redaction:{redaction_status}",
                 ],
-                "type": meta.get("type") or ("image" if is_img else "memory"),
+                "type": resolved_node_type,
                 "node_type": node_sub_type,
                 "scope_node_type": f"{mem_scope}:{node_sub_type}",
                 "status": meta.get("status") or row["lifecycle_status"],

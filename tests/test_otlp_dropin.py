@@ -191,3 +191,84 @@ def test_otlp_protobuf_traces_and_logs_ingestion(tmp_path: Path) -> None:
         )
         assert r_lg.status_code == 200, r_lg.text
         assert r_lg.json()["ingested_logs"] == 1
+
+
+def test_otlp_cross_request_parent_linking_typed_graph_nodes_and_zero_nlp_entity_noise(tmp_path: Path) -> None:
+    db_path = tmp_path / "otlp_stream.db"
+    app = create_app(config=SuperCortexConfig(db_path=db_path))
+    trace_id = "fedcba9876543210fedcba9876543210"
+    root_sid = "aaaa000000000001"
+    tool1_sid = "aaaa000000000002"
+    tool2_sid = "aaaa000000000003"
+
+    def _req(span: dict) -> dict:
+        return {
+            "resourceSpans": [{
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "agy"}},
+                        {"key": "cortex.scope", "value": {"stringValue": "agent:stream_harness"}},
+                    ]
+                },
+                "scopeSpans": [{"spans": [span]}],
+            }]
+        }
+
+    with TestClient(app) as client:
+        # Request 1: Root turn span
+        r1 = client.post("/v1/traces", json=_req({
+            "traceId": trace_id,
+            "spanId": root_sid,
+            "name": "invoke_agent.agy_turn",
+            "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}},
+                {"key": "gen_ai.prompt.preview", "value": {"stringValue": "Fix unit tests in app.py"}},
+            ],
+        }))
+        assert r1.status_code == 200
+
+        # Request 2: Separate HTTP call for Tool 1 referencing root_sid
+        r2 = client.post("/v1/traces", json=_req({
+            "traceId": trace_id,
+            "spanId": tool1_sid,
+            "parentSpanId": root_sid,
+            "name": "tool.edit_file",
+            "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "edit_file"}},
+                {"key": "tool.target", "value": {"stringValue": "/home/xibalba/Projects/demo/app.py"}},
+            ],
+        }))
+        assert r2.status_code == 200
+        assert r2.json()["created_edges"] == 1
+
+        # Request 3: Separate HTTP call for Tool 2 referencing root_sid (creates executes + action_sequence)
+        r3 = client.post("/v1/traces", json=_req({
+            "traceId": trace_id,
+            "spanId": tool2_sid,
+            "parentSpanId": root_sid,
+            "name": "tool.run_command",
+            "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                {"key": "gen_ai.tool.name", "value": {"stringValue": "run_command"}},
+                {"key": "tool.target", "value": {"stringValue": "pytest -q"}},
+            ],
+        }))
+        assert r3.status_code == 200
+        assert r3.json()["created_edges"] == 2
+
+        # Verify /api/graph promotes tool_call spans to native typed nodes with clean titles and zero NLP entity noise
+        g = client.get("/api/graph?scope=agent:stream_harness").json()
+        tool_nodes = [n for n in g["nodes"] if n.get("type") == "tool_call"]
+        assert len(tool_nodes) == 2
+        titles = {n["title"] for n in tool_nodes}
+        assert "edit_file: app.py" in titles
+        assert "run_command: pytest -q" in titles
+        entity_nodes = [n for n in g["nodes"] if n.get("type") == "entity"]
+        assert len(entity_nodes) == 0
+
+        # Verify persisted cross-request relations include executes and action_sequence
+        store = ProvenanceStore(db_path)
+        preds = {rel["predicate"] for rel in store.list_relations(limit=20)}
+        assert "executes" in preds
+        assert "action_sequence" in preds
