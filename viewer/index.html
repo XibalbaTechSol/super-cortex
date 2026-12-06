@@ -9403,6 +9403,10 @@
           case 'dodecahedron': geo = new THREE.DodecahedronGeometry(roundedSize * 0.62, 0); break;
           case 'shield_prism': geo = new THREE.CylinderGeometry(roundedSize * 0.48, roundedSize * 0.48, roundedSize * 0.9, 6); break;
           case 'torus': geo = new THREE.TorusGeometry(roundedSize * 0.46, roundedSize * 0.16, 12, 24); break;
+          case 'cone': geo = new THREE.ConeGeometry(roundedSize * 0.56, roundedSize * 1.05, 5); break;
+          case 'tri_prism': geo = new THREE.CylinderGeometry(roundedSize * 0.56, roundedSize * 0.56, roundedSize * 0.92, 3); break;
+          case 'capsule': geo = new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(roundedSize * 0.36, roundedSize * 0.45, 6, 12) : new THREE.CylinderGeometry(roundedSize * 0.4, roundedSize * 0.4, roundedSize * 1.0, 12); break;
+          case 'octa_prism': geo = new THREE.CylinderGeometry(roundedSize * 0.52, roundedSize * 0.52, roundedSize * 0.85, 8); break;
           case 'cubes':
           default: geo = new THREE.BoxGeometry(roundedSize, roundedSize, roundedSize); break;
         }
@@ -9419,19 +9423,37 @@
       return _edgesGeoCache.get(baseGeo);
     }
 
+    const _DYNAMIC_SCOPE_SHAPES = [
+      'diamonds', 'spheres', 'geodesic', 'dodecahedron', 'pyramids',
+      'shield_prism', 'torus', 'cone', 'tri_prism', 'capsule', 'octa_prism'
+    ];
+    const _scopeShapeCache = new Map();
+
     function getScopeShapeType(scope) {
-      const norm = (scope || 'shared').toLowerCase().replace(/^agent:/, '');
-      if (norm === 'shared') return 'cubes';
+      const norm = (scope || 'shared').toLowerCase().replace(/^agent:/, '').trim();
+      if (!norm || norm === 'shared') return 'cubes';
       if (norm === 'agy') return 'diamonds';
       if (norm === 'hermes' || norm === 'xibalba') return 'spheres';
-      if (norm === 'claude') return 'geodesic';
+      if (norm === 'claude' || norm === 'claude_audit') return 'geodesic';
       if (norm === 'codex') return 'dodecahedron';
       if (norm === 'cortex') return 'pyramids';
-      if (norm === 'cursor') return 'dodecahedron';
-      if (norm === 'shield') return 'shield_prism';
-      if (norm === 'quant') return 'torus';
-      return 'cubes';
+      if (norm === 'cursor') return 'capsule';
+      if (norm === 'shield' || norm === 'shield_guard') return 'shield_prism';
+      if (norm === 'quant' || norm === 'hermes_quant') return 'torus';
+      if (norm === 'tau_ops') return 'cone';
+      if (norm === 'openhands_swe') return 'tri_prism';
+      if (_scopeShapeCache.has(norm)) return _scopeShapeCache.get(norm);
+      // Deterministic unique shape assignment for any custom/dynamic scope
+      let h = 2166136261;
+      for (let i = 0; i < norm.length; i++) {
+        h ^= norm.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      const chosen = _DYNAMIC_SCOPE_SHAPES[Math.abs(h) % _DYNAMIC_SCOPE_SHAPES.length];
+      _scopeShapeCache.set(norm, chosen);
+      return chosen;
     }
+    window.getScopeShapeType = getScopeShapeType;
 
     function getEpistemicShapeType(epClass, type) {
       const ep = (epClass || type || '').toLowerCase();
@@ -9450,7 +9472,10 @@
         return getCachedGeometry(type, size);
       }
       if (shapeName === 'by_scope' || !shapeName) {
-        const type = getScopeShapeType(nodeData?.scope || nodeData?.category);
+        const resolvedScope = (typeof getScopeForNode === 'function' && nodeData)
+          ? getScopeForNode(nodeData)
+          : (nodeData?.scope || nodeData?.agent_id || nodeData?.category || 'shared');
+        const type = getScopeShapeType(resolvedScope);
         return getCachedGeometry(type, size);
       }
       return getCachedGeometry(shapeName, size);
@@ -9790,7 +9815,7 @@
     window.getEffectiveNodeIndex = getEffectiveNodeIndex;
 
     function initFoldedScopes(nodes) {
-      const saved = localStorage.getItem('supercortex_folded_scopes');
+      const saved = localStorage.getItem('supercortex_folded_scopes_v2');
       if (saved !== null) {
         try {
           const parsed = JSON.parse(saved);
@@ -9801,12 +9826,22 @@
         } catch (e) {}
       }
       window.foldedScopes = new Set();
-      // Smart Adaptive Threshold (Decision 1: Option A):
-      // If total nodes >= 250, default all scopes except 'shared' to folded
+      // Smart Adaptive Threshold:
+      // If total nodes >= 250, only auto-fold bulk repository/file scopes (github:*, :docs, :commits, etc.).
+      // Never auto-fold 'shared' or active agent harness scopes containing tool_call / thought_trace nodes.
       if (nodes && nodes.length >= 250) {
+        const activeHarnessScopes = new Set(['shared', 'agy', 'claude', 'codex', 'hermes', 'xibalba', 'shield_guard', 'hermes_quant', 'claude_audit', 'tau_ops', 'openhands_swe']);
+        nodes.forEach(n => {
+          const t = (n.type || n.node_type || '').toLowerCase();
+          if (t === 'tool_call' || t === 'thought_trace' || t === 'action') {
+            const sc = getScopeForNode(n);
+            if (sc) activeHarnessScopes.add(sc);
+          }
+        });
         nodes.forEach(n => {
           const sc = getScopeForNode(n);
-          if (sc && sc !== 'shared') {
+          if (!sc || activeHarnessScopes.has(sc)) return;
+          if (sc.startsWith('github:') || sc.includes(':docs') || sc.includes(':commits') || sc.includes(':images') || sc.includes(':txt') || sc.includes(':config')) {
             window.foldedScopes.add(sc);
           }
         });
@@ -9926,7 +9961,7 @@
       } else {
         window.foldedScopes.add(norm);
       }
-      localStorage.setItem('supercortex_folded_scopes', JSON.stringify(Array.from(window.foldedScopes)));
+      localStorage.setItem('supercortex_folded_scopes_v2', JSON.stringify(Array.from(window.foldedScopes)));
       animateScopeFoldTransition(norm, !isCurrentlyFolded);
       window.updateScopeToggleUI();
       applyLegendFacetFilters();
@@ -10027,7 +10062,7 @@
         const size = data.size || 16;
         const color = data.color || 0x38bdf8;
         const isHub = data.type === 'hub' || data.type === 'agent_hub' || data.type === 'scope_hub' || data.isLineage || (data.id && typeof data.id === 'string' && data.id.startsWith('hub_'));
-        const isThought = data.type === 'thought' || data.category === 'thought';
+        const isThought = data.type === 'thought' || data.type === 'thought_trace' || data.category === 'thought';
         const hasContra = Boolean(data.hasContradiction);
 
         const isImageNode = Boolean(data.is_image || data.category === 'image' || (data.scope && data.scope.endsWith(':images')));
@@ -11233,7 +11268,7 @@
             const tipH = tip.offsetHeight || 100;
             const clampedY = Math.max(10, Math.min(window.innerHeight - tipH - 12, e.clientY - 40));
             tip.style.top = `${clampedY}px`;
-            const isThought = data.type === 'thought' || data.category === 'thought';
+            const isThought = data.type === 'thought' || data.type === 'thought_trace' || data.category === 'thought';
             const hasAtt = window.nodeHasAttachment(data);
             const titleEl = document.getElementById('tooltip-title');
             if (titleEl) {
@@ -13891,6 +13926,10 @@
     window.selectHeaderScope = selectHeaderScope;
 
     function applyScopeFilterAcrossViews(scopeId) {
+      const targetScopeNorm = String(scopeId || 'all').replace(/^agent:/, '').toLowerCase();
+      if (scopeId && scopeId !== 'all' && window.foldedScopes && window.foldedScopes.has(targetScopeNorm)) {
+        window.foldedScopes.delete(targetScopeNorm);
+      }
       // 1. Filter 3D Graph Nodes
       if (cubeMeshes && cubeMeshes.length > 0) {
         cubeMeshes.forEach(mesh => {

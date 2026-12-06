@@ -405,6 +405,9 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
             'id="wf-hitl-reviewer"',
             'id="wf-hitl-note"',
             "N/A (Gate)",
+            "supercortex_folded_scopes_v2",
+            "window.getScopeShapeType",
+            "_DYNAMIC_SCOPE_SHAPES",
         ):
             assert marker in html, f"Missing viewer marker: {marker}"
         assert "unescape(" not in html
