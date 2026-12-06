@@ -329,6 +329,37 @@ def classify_otlp_span(
     }
 
 
+def _format_otlp_title(
+    service_name: str,
+    span_name: str,
+    role: str,
+    cls_info: dict[str, Any],
+    span_attrs: dict[str, Any],
+    status_obj: dict[str, Any],
+) -> str:
+    """Format a clean, human-scannable title for an ingested OTLP harness span."""
+    is_err = str(status_obj.get("code") or "") == "2" or bool(span_attrs.get("tool.error"))
+    prefix = "[ERR] " if is_err else ""
+    if role == "tool_call":
+        tool = cls_info.get("action") or span_name.removeprefix("tool.")
+        target = str(span_attrs.get("tool.target") or cls_info.get("target") or "").strip()
+        if target:
+            # Show basename for filesystem paths, otherwise compact command/target
+            if "/" in target and " " not in target:
+                target = target.rstrip("/").rsplit("/", 1)[-1] or target
+            return f"{prefix}{tool}: {target}"[:68]
+        return f"{prefix}{tool}"[:68]
+    if role == "thought_trace":
+        model = cls_info.get("model") or span_name.removeprefix("chat.")
+        return f"{prefix}chat: {model}"[:68]
+    if role == "goal":
+        prompt = str(span_attrs.get("gen_ai.prompt.preview") or "").strip()
+        if prompt:
+            return f"{prefix}{service_name}: {prompt}"[:68]
+        return f"{prefix}{service_name}: {span_name}"[:68]
+    return f"{prefix}{service_name}: {span_name}"[:68]
+
+
 async def ingest_otlp_traces(
     cortex: Any,
     payload: dict[str, Any],
@@ -343,15 +374,53 @@ async def ingest_otlp_traces(
     created_edges = 0
     memory_ids: list[str] = []
     span_to_mem: dict[str, str] = {}
+    last_tool_by_trace: dict[str, str] = {}
+    hydrated_scopes: set[str] = set()
     pending_edges: list[tuple[str, str, str]] = []
     trace_paths: dict[str, list[dict[str, Any]]] = {}
     policy_verdicts: list[dict[str, Any]] = []
     classification_counts: dict[str, int] = {}
 
+    store = getattr(cortex, "store", None)
+
+    def _hydrate_scope_spans(target_scope: str) -> None:
+        """Load recent persisted OTLP span_id -> memory_id mappings for cross-request parentSpanId linking."""
+        if target_scope in hydrated_scopes or store is None or not hasattr(store, "_get_conn"):
+            return
+        hydrated_scopes.add(target_scope)
+        try:
+            with store._get_conn() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, metadata_json FROM memories
+                    WHERE source_id = 'otlp:traces'
+                      AND coalesce(json_extract(metadata_json, '$.scope'), 'shared') = ?
+                    ORDER BY created_at DESC LIMIT 120
+                    """,
+                    (target_scope,),
+                ).fetchall()
+        except Exception:
+            return
+        for row in rows:
+            try:
+                raw_meta = json.loads(row["metadata_json"] or "{}")
+            except Exception:
+                continue
+            if not isinstance(raw_meta, dict) or raw_meta.get("otlp_type") != "span":
+                continue
+            sid = str(raw_meta.get("span_id") or "")
+            mid = str(row["id"] or "")
+            tid = str(raw_meta.get("trace_id") or "")
+            if sid and mid and sid not in span_to_mem:
+                span_to_mem[sid] = mid
+            if tid and mid and raw_meta.get("role") == "tool_call" and tid not in last_tool_by_trace:
+                last_tool_by_trace[tid] = mid
+
     for rs in resource_spans:
         res_attrs = _otlp_attributes_to_dict((rs.get("resource") or {}).get("attributes"))
         service_name = str(res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-service")
         scope = str(res_attrs.get("cortex.scope") or default_scope)
+        _hydrate_scope_spans(scope)
         scope_spans = rs.get("scopeSpans") or rs.get("scope_spans") or []
 
         for ss in scope_spans:
@@ -370,6 +439,8 @@ async def ingest_otlp_traces(
                 cls_info = classify_otlp_span(span_name, span_attrs, parent_span_id)
                 role = cls_info["role"]
                 classification_counts[role] = classification_counts.get(role, 0) + 1
+                clean_title = _format_otlp_title(service_name, span_name, role, cls_info, span_attrs, status_obj)
+                node_type = role if role in ("tool_call", "thought_trace") else "memory"
 
                 summary_parts = [
                     f"[OTLP:{role.upper()}] {service_name} :: {span_name} (status={status_msg})",
@@ -392,6 +463,8 @@ async def ingest_otlp_traces(
                     source_origin="otlp:traces",
                     metadata={
                         "otlp_type": "span",
+                        "type": node_type,
+                        "title": clean_title,
                         "role": role,
                         "action": cls_info["action"],
                         "target": cls_info["target"],
@@ -412,6 +485,17 @@ async def ingest_otlp_traces(
                         span_to_mem[span_id] = mem_id
                     if parent_span_id:
                         pending_edges.append((parent_span_id, mem_id, cls_info["edge_predicate"]))
+                    if trace_id and role == "tool_call":
+                        prev_tool = last_tool_by_trace.get(trace_id)
+                        if prev_tool and prev_tool != mem_id and store is not None and hasattr(store, "add_relation"):
+                            store.add_relation(
+                                subject=prev_tool,
+                                predicate="action_sequence",
+                                object=mem_id,
+                                confidence=0.9,
+                            )
+                            created_edges += 1
+                        last_tool_by_trace[trace_id] = mem_id
 
                 # Track per-trace execution path for live policy evaluation on tool spans
                 trace_key = trace_id or service_name

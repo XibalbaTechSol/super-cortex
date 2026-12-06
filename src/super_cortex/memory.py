@@ -125,7 +125,10 @@ class SuperCortex:
         classified_epistemic = classify_epistemic(text, user_declared=epistemic_class)
         epistemic_name = classified_epistemic["epistemic_class"]
         para_res = classify_para(text)
-        triples = extract_triples(text)
+        # Skip noisy NLP text-triple extraction for structured OTLP telemetry spans/logs;
+        # OTLP ingestion materializes clean typed parentSpanId/action_sequence edges directly.
+        is_otlp_telemetry = bool(source_origin and str(source_origin).startswith("otlp:"))
+        triples = [] if is_otlp_telemetry else extract_triples(text)
 
         # 2. Extract and link entity triples in local knowledge graph
         extracted_relations = []
