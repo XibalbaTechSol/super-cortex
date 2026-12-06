@@ -2331,6 +2331,43 @@ class ProvenanceStore:
                 continue
         return out
 
+    def record_workflow_run_signoff(
+        self,
+        run_id: str,
+        *,
+        verdict: str,
+        reviewer: str = "auditor",
+        note: str = "",
+    ) -> dict[str, Any] | None:
+        """Attach a human-in-the-loop auditor sign-off record to an existing workflow run."""
+        rid = str(run_id or "").strip()
+        if not rid:
+            return None
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT result_json FROM workflow_runs WHERE run_id = ?",
+                (rid,),
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                payload = json.loads(row["result_json"])
+            except Exception:
+                return None
+            signoff = {
+                "verdict": str(verdict).lower().strip(),
+                "reviewer": str(reviewer or "auditor").strip(),
+                "note": str(note or "").strip(),
+                "signed_at": utc_now_iso(),
+            }
+            payload["hitl_signoff"] = signoff
+            conn.execute(
+                "UPDATE workflow_runs SET result_json = ? WHERE run_id = ?",
+                (json.dumps(payload, sort_keys=True), rid),
+            )
+            conn.commit()
+        return signoff
+
 
 # Convenient alias
 SuperCortexStore = ProvenanceStore

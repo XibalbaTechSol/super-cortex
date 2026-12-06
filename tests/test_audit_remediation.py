@@ -401,6 +401,44 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
             "window.exportWorkflowAuditBundle",
             "window.highlightSaeFeatureNodes",
             "window.syncEdgeLegendNonOverlap",
+            "window.syncFabricGovernanceBadges",
+            'id="wf-hitl-reviewer"',
+            'id="wf-hitl-note"',
+            "N/A (Gate)",
         ):
             assert marker in html, f"Missing viewer marker: {marker}"
         assert "unescape(" not in html
+        assert "768-D BGE-BASE (:6767)" not in html
+        assert "+ Ingest Memory" not in html
+
+        # Auditor HITL sign-off persists onto workflow_runs & surfaces in /api/workflows/runs
+        r_wf = client.post(
+            "/api/workflows/run",
+            json={
+                "workflow_id": "pre_exec_gate",
+                "scope": "agent:clinical",
+                "nodes": [{"id": "c1", "label": "check", "text": "clinical check"}],
+                "edges": [],
+            },
+        )
+        assert r_wf.status_code == 200
+        run_id = r_wf.json()["run_id"]
+        r_sign = client.post(
+            "/api/feedback",
+            json={
+                "run_id": run_id,
+                "session_id": run_id,
+                "target_id": "c1",
+                "agent_id": "agent:clinical",
+                "reviewer": "soc2_lead",
+                "verdict": "approve",
+                "note": "Verified policy gate receipt",
+            },
+        )
+        assert r_sign.status_code == 200
+        assert r_sign.json()["run_signoff_updated"] is True
+        r_runs = client.get("/api/workflows/runs?limit=10")
+        assert r_runs.status_code == 200
+        matched = next(r for r in r_runs.json()["runs"] if r["run_id"] == run_id)
+        assert matched["hitl_signoff"]["verdict"] == "approve"
+        assert matched["hitl_signoff"]["reviewer"] == "soc2_lead"
