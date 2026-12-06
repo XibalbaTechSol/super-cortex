@@ -432,6 +432,34 @@ class MechanisticWorkflowEngine:
                 )
                 metrics = sae.evaluate(X)
                 explanations = sae.explain_features(sub_nodes, X, top_features=8, top_examples_per_feature=3)
+                # Synthesize concise human-readable auto-interp concept labels from top activating nodes
+                _stopwords = frozenset({
+                    "the", "and", "for", "with", "that", "this", "from", "into", "over", "onto",
+                    "have", "has", "was", "were", "are", "been", "being", "will", "would", "should",
+                    "could", "can", "not", "all", "any", "its", "their", "our", "your", "via",
+                    "node", "step", "agent", "memory", "shared", "true", "false", "null", "none",
+                })
+                import re as _re
+                for feat in explanations:
+                    exs = feat.get("top_activating_examples") or []
+                    act_ids = [str(e.get("id")) for e in exs if e.get("id")]
+                    tok_scores: dict[str, float] = {}
+                    for e in exs:
+                        w = float(e.get("activation") or 1.0)
+                        for tok in _re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", str(e.get("preview") or "")):
+                            low = tok.lower()
+                            if low in _stopwords:
+                                continue
+                            tok_scores[tok] = tok_scores.get(tok, 0.0) + w
+                    top_toks = [t for t, _ in sorted(tok_scores.items(), key=lambda kv: -kv[1])[:3]]
+                    if top_toks:
+                        concept_label = " · ".join(top_toks)
+                    elif exs and exs[0].get("preview"):
+                        concept_label = str(exs[0]["preview"])[:36]
+                    else:
+                        concept_label = f"Latent #{feat.get('feature_id', 0)}"
+                    feat["concept_label"] = concept_label[:48]
+                    feat["activating_node_ids"] = act_ids
                 sae_features = explanations
 
                 # Attach per-node top active SAE features

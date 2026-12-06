@@ -1873,8 +1873,8 @@
         </div>
       </div>
 
-      <!-- MECHANISTIC INTERPRETABILITY INTENT VALIDATION WORKFLOW RUNNER POPOVER -->
-      <div id="workflow-runner-popover" style="background:rgba(8,13,24,0.97);max-height:calc(100vh - 140px)" class="hidden absolute bottom-14 left-1/2 -translate-x-1/2 z-[66] w-[420px] max-w-[94vw] overflow-y-auto scrollbar-thin backdrop-blur-2xl border border-emerald-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
+      <!-- MECHANISTIC INTERPRETABILITY INTENT VALIDATION WORKFLOW RUNNER POPOVER (Right-docked so 3D circuit stays unobstructed) -->
+      <div id="workflow-runner-popover" style="background:rgba(8,13,24,0.97);max-height:calc(100vh - 140px)" class="hidden absolute bottom-14 right-4 z-[66] w-[400px] max-w-[94vw] overflow-y-auto scrollbar-thin backdrop-blur-2xl border border-emerald-400/50 shadow-2xl p-3 font-mono text-[10px] space-y-2.5 select-none">
         <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
           <span class="font-bold text-emerald-300 flex items-center gap-1.5 tracking-wide">
             <span class="material-symbols-outlined text-[14px]">biotech</span>
@@ -1893,8 +1893,8 @@
 
         <div id="wf-runner-panel" class="space-y-2.5">
 
-        <!-- Playbook Selector -->
-        <div class="space-y-1">
+        <!-- Playbook & Target Node Selector -->
+        <div class="space-y-1.5">
           <div class="flex items-center justify-between text-[8.5px] text-slate-400 font-bold uppercase">
             <span>VALIDATION PLAYBOOK</span>
             <span id="wf-target-badge" class="text-cyan-300 truncate max-w-[200px]">Target: Auto (Goal Cone)</span>
@@ -1904,6 +1904,12 @@
             <option value="shortcut_probe">Shortcut &amp; Off-Goal Drift Probe</option>
             <option value="pre_exec_gate">Pre-Execution Intent &amp; Policy Gate</option>
           </select>
+          <div class="flex items-center gap-1.5">
+            <span class="text-[8px] text-slate-400 font-bold uppercase whitespace-nowrap">TARGET NODE:</span>
+            <select id="wf-target-select" onchange="window.onWorkflowTargetChange(this.value)" class="flex-1 min-w-0 bg-[#0b101d] border border-slate-700 text-slate-200 px-1.5 py-1 text-[8.5px] focus:border-cyan-400 outline-none">
+              <option value="">Auto (Goal Cone)</option>
+            </select>
+          </div>
         </div>
 
         <!-- CIE Threshold + Execute Controls -->
@@ -1914,11 +1920,15 @@
           <button type="button" id="btn-wf-run" onclick="window.runMechanisticWorkflow()" class="px-2.5 py-1 bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/60 text-emerald-200 font-bold text-[9px] cursor-pointer whitespace-nowrap">RUN AUDIT</button>
         </div>
 
-        <!-- Verdict Banner -->
-        <div id="wf-verdict-banner" class="hidden p-2 border border-slate-700 bg-[#0b101d] space-y-1">
-          <div class="flex items-center justify-between">
+        <!-- Verdict Banner + Reproducible Export -->
+        <div id="wf-verdict-banner" class="hidden p-2 border border-slate-700 bg-[#0b101d] space-y-1.5">
+          <div class="flex items-center justify-between gap-1.5">
             <span id="wf-verdict-label" class="font-bold text-[10px] text-emerald-300">VERIFIED_INTENT</span>
-            <span id="wf-gov-badge" class="px-1.5 py-0.5 text-[8px] font-bold border border-emerald-400/50 text-emerald-200">ALLOW</span>
+            <div class="flex items-center gap-1">
+              <button type="button" id="btn-wf-export-json" onclick="window.exportWorkflowAuditBundle('json')" class="px-1.5 py-0.5 text-[7.5px] font-bold bg-slate-900 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-400/50 text-cyan-300 cursor-pointer" title="Download reproducible audit bundle (JSON)">JSON</button>
+              <button type="button" id="btn-wf-export-csv" onclick="window.exportWorkflowAuditBundle('csv')" class="px-1.5 py-0.5 text-[7.5px] font-bold bg-slate-900 hover:bg-purple-500/20 border border-slate-700 hover:border-purple-400/50 text-purple-300 cursor-pointer" title="Download SAE feature CIE table (CSV)">CSV</button>
+              <span id="wf-gov-badge" class="px-1.5 py-0.5 text-[8px] font-bold border border-emerald-400/50 text-emerald-200">ALLOW</span>
+            </div>
           </div>
           <div class="grid grid-cols-3 gap-1 text-[8.5px] text-slate-300">
             <div>CIE: <span id="wf-metric-cie" class="text-cyan-300 font-bold">0.000</span></div>
@@ -2012,8 +2022,8 @@
         </div>
       </div>
 
-      <!-- FLOATING TOGGLEABLE EDGE CONNECTION STYLE LEGEND -->
-      <div id="edge-style-legend-popover" style="background:rgba(8,13,24,0.96)" class="hidden absolute bottom-14 left-4 z-[64] w-[310px] backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-2.5 font-mono text-[10px] space-y-2 select-none">
+      <!-- FLOATING TOGGLEABLE EDGE CONNECTION STYLE LEGEND (Positioned above bottom-right minimap to avoid left HUD & CAD triad collision) -->
+      <div id="edge-style-legend-popover" style="background:rgba(8,13,24,0.96)" class="hidden absolute bottom-[168px] right-4 z-[64] w-[310px] backdrop-blur-2xl border border-cyan-400/50 shadow-2xl p-2.5 font-mono text-[10px] space-y-2 select-none">
         <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
           <span class="font-bold text-cyan-300 flex items-center gap-1.5 tracking-wide">
             <span class="material-symbols-outlined text-[14px]">legend_toggle</span>
@@ -10821,7 +10831,10 @@
         btn.classList.toggle('bg-cyan-500/20', shouldOpen);
         btn.classList.toggle('text-slate-300', !shouldOpen);
       }
-      if (shouldOpen) window.renderEdgeStyleLegend();
+      if (shouldOpen) {
+        window.renderEdgeStyleLegend();
+        if (typeof window.syncEdgeLegendNonOverlap === 'function') window.syncEdgeLegendNonOverlap();
+      }
     };
 
     // Restore Edge Style Legend state if previously opened & bind Shift+E shortcut
@@ -25340,22 +25353,33 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       if (!drawer || !body) return;
 
       const allNodes = window.graphData?.nodes || [];
-      const goal = (window.graphActionSpace?.goals || []).find(g => g.id === goalId)
-        || allNodes.find(n => n.id === goalId);
+      const normKey = String(goalId || '').trim().toLowerCase();
+      const bareKey = normKey.replace(/^agent:/, '');
+      const goal = (window.graphActionSpace?.goals || []).find(g => {
+          const gid = String(g.id || '').toLowerCase();
+          const aid = String(g.agent_id || '').toLowerCase();
+          return gid === normKey || aid === normKey || aid === bareKey || aid === `agent:${bareKey}`;
+        })
+        || allNodes.find(n => {
+          const nid = String(n.id || '').toLowerCase();
+          const aid = String(n.agent_id || '').toLowerCase();
+          return nid === normKey || (n.type === 'agent_hub' && (aid === bareKey || aid === normKey));
+        });
       if (!goal) return;
+      const resolvedGoalId = goal.id;
 
       const agentId = (goal.agent_id || '').toLowerCase();
-      const vectors = (window.graphActionSpace?.vectors || []).filter(v => v.goal_id === goalId);
+      const vectors = (window.graphActionSpace?.vectors || []).filter(v => v.goal_id === resolvedGoalId);
       const agentThoughts = allNodes.filter(n => n.type === 'thought_trace' && (n.agent_id || '').toLowerCase() === agentId);
       const agentActions = allNodes.filter(n => n.type === 'tool_call' && (n.agent_id || '').toLowerCase() === agentId);
-      const agentEvidence = allNodes.filter(n => n.type === 'memory' && n.id !== goalId && ((n.agent_id || '').toLowerCase() === agentId || n.scope === 'shared')).slice(0, 4);
+      const agentEvidence = allNodes.filter(n => n.type === 'memory' && n.id !== resolvedGoalId && ((n.agent_id || '').toLowerCase() === agentId || n.scope === 'shared')).slice(0, 4);
       const redactedCount = [...agentThoughts, ...agentActions, ...agentEvidence].filter(n => n.redaction_status === 'redacted').length;
       const avgAlign = vectors.length > 0
         ? Math.round((vectors.reduce((acc, v) => acc + (v.alignment_score || 0.8), 0) / vectors.length) * 100)
         : 92;
 
-      window.focusAgentGoal(goalId);
-      window.spotlightGoalChain(goalId);
+      window.focusAgentGoal(resolvedGoalId);
+      window.spotlightGoalChain(resolvedGoalId);
 
       const evHtml = agentEvidence.map(n => `
         <button type="button" onclick="if(typeof flyToNodeById==='function') flyToNodeById('${escapeHtml(n.id)}')" class="w-full text-left p-2 bg-[#0b111e] hover:bg-[#131d33] border border-slate-800 hover:border-cyan-400 cursor-pointer space-y-0.5">
@@ -26181,6 +26205,114 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       }
     };
 
+    window.populateWorkflowTargetSelector = function() {
+      const sel = document.getElementById('wf-target-select');
+      if (!sel) return;
+      const prev = sel.value;
+      const nodesArr = (window.graphData && Array.isArray(window.graphData.nodes))
+        ? window.graphData.nodes
+        : ((typeof nodes !== 'undefined' && Array.isArray(nodes)) ? nodes : []);
+      const opts = ['<option value="">Auto (Goal Cone)</option>'];
+      nodesArr.slice(0, 120).forEach(n => {
+        if (!n || !n.id) return;
+        const rawLbl = String(n.title || n.label || n.text || n.id).replace(/\s+/g, ' ').slice(0, 44);
+        const cls = String(n.epistemic_class || n.type || 'node').toUpperCase();
+        const safeId = String(n.id).replace(/"/g, '&quot;');
+        const safeLbl = rawLbl.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        opts.push(`<option value="${safeId}">[${cls}] ${safeLbl}</option>`);
+      });
+      sel.innerHTML = opts.join('');
+      if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+    };
+
+    window.onWorkflowTargetChange = function(val) {
+      const tb = document.getElementById('wf-target-badge');
+      if (tb) tb.innerText = val ? `Target: ${String(val).slice(0, 26)}` : 'Target: Auto (Goal Cone)';
+      if (val && typeof window.flyToNodeById === 'function') window.flyToNodeById(val);
+    };
+
+    window.syncEdgeLegendNonOverlap = function() {
+      const leg = document.getElementById('edge-style-legend-popover');
+      const wfPop = document.getElementById('workflow-runner-popover');
+      if (!leg) return;
+      const wfOpen = Boolean(wfPop && !wfPop.classList.contains('hidden'));
+      leg.style.right = wfOpen ? '424px' : '16px';
+    };
+
+    window.highlightSaeFeatureNodes = function(nodeIds) {
+      if (!Array.isArray(nodeIds) || !nodeIds.length || !Array.isArray(window.cubeMeshes)) return;
+      const idSet = new Set(nodeIds.map(String));
+      window._saeHighlightedMeshes = [];
+      window.cubeMeshes.forEach(m => {
+        const nid = String(m.userData?.id || m.userData?.data?.id || '');
+        if (idSet.has(nid)) {
+          window._saeHighlightedMeshes.push({ mesh: m, prevScale: m.scale.x });
+          m.scale.setScalar(1.55);
+          if (m.userData?.boxMat) m.userData.boxMat.emissiveIntensity = 1.2;
+        }
+      });
+    };
+
+    window.clearSaeFeatureHighlight = function() {
+      if (!Array.isArray(window._saeHighlightedMeshes)) return;
+      window._saeHighlightedMeshes.forEach(item => {
+        if (item.mesh) {
+          item.mesh.scale.setScalar(item.prevScale || 1.0);
+          if (item.mesh.userData?.boxMat) item.mesh.userData.boxMat.emissiveIntensity = 0.35;
+        }
+      });
+      window._saeHighlightedMeshes = [];
+    };
+
+    window.exportWorkflowAuditBundle = function(format) {
+      const run = window.lastWorkflowRunResult;
+      if (!run) {
+        if (typeof window.showToast === 'function') window.showToast('Run a mechanistic audit first before exporting.');
+        return null;
+      }
+      const fmt = (format || 'json').toLowerCase();
+      let content = '';
+      let mime = 'application/json;charset=utf-8';
+      let ext = 'json';
+      if (fmt === 'csv') {
+        const rows = [['feature_id', 'concept_label', 'causal_indirect_effect', 'causally_verified', 'total_activation', 'fire_count', 'activating_node_ids']];
+        (run.sae_features || []).forEach(f => {
+          const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          rows.push([
+            f.feature_id,
+            esc(f.concept_label || `Latent #${f.feature_id}`),
+            Number(f.causal_indirect_effect || 0).toFixed(6),
+            Boolean(f.causally_verified),
+            Number(f.total_activation || 0).toFixed(4),
+            Number(f.fire_count || 0),
+            esc((f.activating_node_ids || []).join(';'))
+          ]);
+        });
+        content = rows.map(r => r.join(',')).join('\n');
+        mime = 'text/csv;charset=utf-8';
+        ext = 'csv';
+      } else {
+        content = JSON.stringify({
+          exported_at: new Date().toISOString(),
+          reproducible_bundle_version: 'sc_audit_v1',
+          ...run
+        }, null, 2);
+      }
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `super_cortex_audit_${run.workflow_id || 'run'}_${String(run.receipt_hash || 'draft').slice(0, 10)}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (typeof window.showToast === 'function') {
+        window.showToast(`Exported reproducible audit bundle (${ext.toUpperCase()})`);
+      }
+      return content;
+    };
+
     window.toggleWorkflowRunnerPopover = function(e, forceOpen) {
       if (e) e.stopPropagation();
       const pop = document.getElementById('workflow-runner-popover');
@@ -26191,7 +26323,9 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         const csPop = document.getElementById('canvas-studio-popover');
         if (csPop) csPop.classList.add('hidden');
         window.loadWorkflowCatalog();
+        window.populateWorkflowTargetSelector();
       }
+      if (typeof window.syncEdgeLegendNonOverlap === 'function') window.syncEdgeLegendNonOverlap();
       return shouldOpen;
     };
 
@@ -26207,6 +26341,8 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     window.runMechanisticWorkflow = async function(workflowId, targetNodeId) {
       const sel = document.getElementById('wf-playbook-select');
       const wfId = workflowId || (sel ? sel.value : 'faithfulness_audit');
+      const targetSel = document.getElementById('wf-target-select');
+      const resolvedTargetId = targetNodeId || (targetSel && targetSel.value ? targetSel.value : null);
       const thrEl = document.getElementById('wf-cie-threshold');
       const thr = thrEl ? parseFloat(thrEl.value) : 0.05;
       const scope = _resolveActiveWorkflowScope();
@@ -26220,7 +26356,7 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             workflow_id: wfId,
-            target_node_id: targetNodeId || null,
+            target_node_id: resolvedTargetId,
             scope,
             params: { causal_threshold: thr }
           })
@@ -26262,21 +26398,29 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         const mr = document.getElementById('wf-metric-receipt');
         if (mr) mr.innerText = String(data.receipt_hash || '').slice(0, 12);
 
-        // Render 5-stage stepper
+        // Render expandable 5-stage stepper (full summary + metrics JSON on click)
         const stWrap = document.getElementById('wf-stage-stepper');
         const stList = document.getElementById('wf-stage-list');
         if (stWrap && stList && Array.isArray(data.stages)) {
           stWrap.classList.remove('hidden');
           stList.innerHTML = data.stages.map(s => {
             const dot = s.status === 'ok' ? 'text-emerald-400' : (s.status === 'warn' ? 'text-amber-400' : 'text-rose-400');
-            return `<div class="flex items-start justify-between gap-2 bg-[#0b101d] border border-slate-800/80 px-2 py-1">
-              <div class="truncate"><span class="${dot} font-bold">●</span> <span class="text-slate-200 font-bold">${s.kind}</span> <span class="text-slate-400">${s.summary || ''}</span></div>
-              <span class="text-slate-500 whitespace-nowrap">${Number(s.duration_ms || 0).toFixed(1)}ms</span>
-            </div>`;
+            const safeSummary = String(s.summary || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const safeMetrics = JSON.stringify(s.metrics || {}, null, 2).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            return `<details class="bg-[#0b101d] border border-slate-800/80 px-2 py-1 group">
+              <summary class="flex items-start justify-between gap-2 cursor-pointer list-none">
+                <div class="truncate"><span class="${dot} font-bold">●</span> <span class="text-slate-200 font-bold">${s.kind}</span> <span class="text-slate-400">${safeSummary}</span></div>
+                <span class="text-slate-500 whitespace-nowrap">${Number(s.duration_ms || 0).toFixed(1)}ms</span>
+              </summary>
+              <div class="mt-1 pt-1 border-t border-slate-800/70 text-[8px] text-slate-300 space-y-1">
+                <div class="text-slate-300 whitespace-normal break-words">${safeSummary}</div>
+                <pre class="bg-slate-950/90 border border-slate-800 p-1.5 text-[7.5px] text-cyan-300 overflow-x-auto">${safeMetrics}</pre>
+              </div>
+            </details>`;
           }).join('');
         }
 
-        // Render interactive SAE feature ablation strip
+        // Render interactive auto-labeled SAE feature ablation strip with 3D hover highlight
         const saeWrap = document.getElementById('wf-sae-section');
         const saeStrip = document.getElementById('wf-sae-feature-strip');
         if (saeWrap && saeStrip && Array.isArray(data.sae_features) && data.sae_features.length) {
@@ -26285,16 +26429,27 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
             const fid = Number(f.feature_id);
             const cie = Number(f.causal_indirect_effect || 0).toFixed(3);
             const barW = Math.min(100, Math.max(12, Math.round(Number(f.total_activation || 0.2) * 35)));
-            return `<div class="flex items-center justify-between gap-1.5 bg-[#0b101d] border border-slate-800 px-2 py-1 text-[8.5px]">
-              <div class="flex items-center gap-1.5 min-w-0 flex-1">
-                <span class="text-cyan-300 font-bold w-8">f${fid}</span>
-                <div class="flex-1 h-1.5 bg-slate-800 overflow-hidden"><div style="width:${barW}%" class="h-full bg-emerald-400"></div></div>
-                <span class="text-slate-400 w-14 text-right">CIE ${cie}</span>
+            const concept = String(f.concept_label || `Latent #${fid}`).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const actIdsJson = JSON.stringify(f.activating_node_ids || []).replace(/"/g, '&quot;');
+            const exTip = (f.top_activating_examples || [])
+              .map(e => `${e.id}: ${String(e.preview || '').slice(0, 48)} (${e.activation})`)
+              .join(' | ')
+              .replace(/"/g, '&quot;');
+            return `<div onmouseenter="window.highlightSaeFeatureNodes(${actIdsJson})" onmouseleave="window.clearSaeFeatureHighlight()" title="${exTip}" class="bg-[#0b101d] hover:bg-[#11192e] border border-slate-800 hover:border-cyan-500/40 px-2 py-1 text-[8.5px] space-y-0.5 transition-colors">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                  <span class="text-cyan-300 font-bold shrink-0">f${fid}</span>
+                  <span class="text-slate-200 truncate text-[8px]">${concept}</span>
+                </div>
+                <div class="flex items-center gap-0.5 font-bold text-[7.5px] shrink-0">
+                  <button type="button" onclick="window.ablateNodeFeature(${fid}, 0.0)" class="px-1.5 py-0.5 bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 cursor-pointer" title="Zero-ablate latent feature f${fid}">0x</button>
+                  <button type="button" onclick="window.ablateNodeFeature(${fid}, 1.0)" class="px-1 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 cursor-pointer" title="Baseline">1x</button>
+                  <button type="button" onclick="window.ablateNodeFeature(${fid}, 2.0)" class="px-1.5 py-0.5 bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-200 cursor-pointer" title="Amplify latent feature f${fid} 2x">2x</button>
+                </div>
               </div>
-              <div class="flex items-center gap-0.5 font-bold text-[7.5px]">
-                <button type="button" onclick="window.ablateNodeFeature(${fid}, 0.0)" class="px-1.5 py-0.5 bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/50 text-rose-200 cursor-pointer" title="Zero-ablate latent feature f${fid}">0x</button>
-                <button type="button" onclick="window.ablateNodeFeature(${fid}, 1.0)" class="px-1 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 cursor-pointer" title="Baseline">1x</button>
-                <button type="button" onclick="window.ablateNodeFeature(${fid}, 2.0)" class="px-1.5 py-0.5 bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-200 cursor-pointer" title="Amplify latent feature f${fid} 2x">2x</button>
+              <div class="flex items-center gap-1.5">
+                <div class="flex-1 h-1 bg-slate-800 overflow-hidden"><div style="width:${barW}%" class="h-full bg-emerald-400"></div></div>
+                <span class="text-slate-400 text-[7.5px] w-14 text-right">CIE ${cie}</span>
               </div>
             </div>`;
           }).join('');
