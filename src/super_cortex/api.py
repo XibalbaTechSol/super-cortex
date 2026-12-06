@@ -1377,6 +1377,8 @@ def create_app(
             verdict = "approve"
         target_id = str(body.get("target_id") or "unknown")
         session_id = body.get("session_id")
+        run_id = str(body.get("run_id") or (session_id if isinstance(session_id, str) and session_id.startswith("wfr_") else "")).strip()
+        reviewer = str(body.get("reviewer") or "auditor").strip()
         agent_id = str(body.get("agent_id") or "shared").strip()
         note = str(body.get("note") or "").strip()
         if not agent_id or agent_id in ("shared", "all"):
@@ -1387,7 +1389,7 @@ def create_app(
             scope = f"agent:{agent_id}"
         ep_cls = "decision" if verdict == "approve" else "rule"
         summary = (
-            f"HITL [{verdict.upper()}] on {target_id}"
+            f"HITL [{verdict.upper()}] by {reviewer} on {target_id}"
             + (f" (session {session_id})" if session_id else "")
             + (f": {note}" if note else "")
         )
@@ -1400,17 +1402,30 @@ def create_app(
             metadata={
                 "hitl_feedback": True,
                 "verdict": verdict,
+                "reviewer": reviewer,
+                "run_id": run_id or None,
                 "target_id": target_id,
                 "para_category": "area" if verdict != "approve" else "project",
                 "title": f"HITL {verdict.upper()}: {target_id[:28]}",
             },
         )
+        signoff = None
+        if run_id:
+            signoff = cortex.store.record_workflow_run_signoff(
+                run_id,
+                verdict=verdict,
+                reviewer=reviewer,
+                note=note,
+            )
         return JSONResponse({
             "status": "recorded",
             "verdict": verdict,
+            "reviewer": reviewer,
             "target_id": target_id,
             "memory_id": res.get("memory_id"),
             "event_hash": res.get("event_hash"),
+            "run_signoff_updated": signoff is not None,
+            "hitl_signoff": signoff,
         })
 
     async def api_sessions(request: Request) -> JSONResponse:

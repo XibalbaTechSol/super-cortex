@@ -1952,13 +1952,19 @@
           <div id="wf-sae-feature-strip" class="space-y-1"></div>
         </div>
 
-        <!-- HITL Cryptographic Verdict Steering -->
-        <div id="wf-hitl-bar" class="hidden flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-800/80 text-[8.5px] font-bold">
-          <span class="text-slate-400">HITL VERDICT:</span>
-          <div class="flex items-center gap-1">
-            <button type="button" onclick="window.submitWorkflowHitl('approve')" class="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 cursor-pointer">APPROVE</button>
-            <button type="button" onclick="window.submitWorkflowHitl('steer')" class="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 cursor-pointer">ESCALATE</button>
-            <button type="button" onclick="window.submitWorkflowHitl('reject')" class="px-2 py-0.5 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 cursor-pointer">BLOCK</button>
+        <!-- HITL Cryptographic Verdict Steering & Auditor Sign-Off -->
+        <div id="wf-hitl-bar" class="hidden space-y-1.5 pt-1.5 border-t border-slate-800/80 text-[8.5px]">
+          <div class="grid grid-cols-3 gap-1">
+            <input type="text" id="wf-hitl-reviewer" placeholder="Reviewer ID" value="auditor" class="bg-[#0b101d] border border-slate-700 px-1.5 py-0.5 text-[8px] text-slate-200 outline-none focus:border-cyan-400" />
+            <input type="text" id="wf-hitl-note" placeholder="Sign-off rationale (optional)..." class="col-span-2 bg-[#0b101d] border border-slate-700 px-1.5 py-0.5 text-[8px] text-slate-200 outline-none focus:border-cyan-400" />
+          </div>
+          <div class="flex items-center justify-between gap-1.5 font-bold">
+            <span class="text-slate-400">HITL SIGN-OFF:</span>
+            <div class="flex items-center gap-1">
+              <button type="button" onclick="window.submitWorkflowHitl('approve')" class="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 cursor-pointer">APPROVE</button>
+              <button type="button" onclick="window.submitWorkflowHitl('steer')" class="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 cursor-pointer">ESCALATE</button>
+              <button type="button" onclick="window.submitWorkflowHitl('reject')" class="px-2 py-0.5 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 cursor-pointer">BLOCK</button>
+            </div>
           </div>
         </div>
         </div>
@@ -3615,7 +3621,7 @@
             <div>
               <div class="flex items-center gap-2">
                 <span class="font-bold text-white uppercase text-sm tracking-wider">AGENT MEMORY AUDIT &amp; GOVERNANCE STUDIO</span>
-                <span class="px-1.5 py-0.5 rounded-none bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[9px] font-bold uppercase tracking-wider">100% AIS COMPLIANT</span>
+                <span id="fabric-ais-compliance-badge" class="px-1.5 py-0.5 rounded-none bg-slate-800 border border-slate-600 text-slate-300 text-[9px] font-bold uppercase tracking-wider">AUDIT PENDING</span>
               </div>
               <p class="text-outline text-[11px] font-sans mt-0.5">Deterministic non-inference cognitive verification, ABAC scope isolation, SOP triples lineage, and real-time dialectic contradiction auditing.</p>
             </div>
@@ -3626,13 +3632,13 @@
         <div class="flex items-center gap-2.5 flex-wrap">
           <div class="bg-surface-container-low px-3 py-1.5 border border-outline-variant/30 rounded-none flex items-center gap-2 text-[10px]">
             <span class="text-outline">TOTAL MEMORIES:</span>
-            <strong id="mem-catalog-total" class="text-primary-container text-xs">24</strong>
+            <strong id="mem-catalog-total" class="text-primary-container text-xs">--</strong>
           </div>
 
           <button onclick="window.triggerAISChainAudit()" class="bg-surface-container-low hover:bg-surface-container-high px-3 py-1.5 border border-emerald-500/40 rounded-none flex items-center gap-1.5 text-[10px] text-emerald-400 transition-colors shadow-sm" title="View AIS Invariant Cryptographic Verification Report">
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span class="font-bold">AIS SCORE: 1.000</span>
-            <span class="text-outline text-[9px]">· 357 EVTS</span>
+            <span id="fabric-ais-score-label" class="font-bold">AIS: --</span>
+            <span id="fabric-ais-events-label" class="text-outline text-[9px]">· -- EVTS</span>
           </button>
 
           <button onclick="window.runContradictionScan()" class="bg-surface-container-low hover:bg-surface-container-high px-3 py-1.5 border border-[#ffd166]/40 rounded-none flex items-center gap-1.5 text-[10px] text-[#ffd166] transition-colors shadow-sm" title="Scan memories for contradictory rules &amp; polar conflicts">
@@ -3642,12 +3648,12 @@
 
           <div class="bg-surface-container-low px-3 py-1.5 border border-outline-variant/30 rounded-none flex items-center gap-1.5 text-[10px] text-[#00ffa3]">
             <span class="material-symbols-outlined text-sm">hub</span>
-            <span class="font-bold">768-D BGE-BASE (:6767)</span>
+            <span id="fabric-embedding-badge" class="font-bold">IN-PROCESS SQLITE-VEC</span>
           </div>
 
           <button onclick="openNewMemoryModal()" class="px-3.5 py-1.5 bg-primary-container text-on-primary-container font-bold uppercase text-xs rounded-none hover:bg-secondary-container transition-all flex items-center gap-1.5 shadow">
             <span class="material-symbols-outlined text-sm">add</span>
-            <span>+ Ingest Memory</span>
+            <span>Ingest Memory</span>
           </button>
         </div>
       </div>
@@ -13464,19 +13470,62 @@
     // -------------------------------------------------------------------------
     let currentFabricTab = 'memories';
 
+    window.syncFabricGovernanceBadges = async function() {
+      try {
+        const [stRes, hzRes] = await Promise.all([
+          fetch('/api/status').catch(() => null),
+          fetch('/healthz').catch(() => null)
+        ]);
+        if (stRes && stRes.ok) {
+          const st = await stRes.json();
+          const memCount = Number(st.memory_count ?? st.memories ?? 0);
+          const evCount = Number(st.event_count ?? st.events ?? 0);
+          const verified = st.chain_verified !== false && evCount > 0;
+          const totalEl = document.getElementById('mem-catalog-total');
+          if (totalEl && memCount >= 0) totalEl.innerText = String(memCount);
+          const tabCountEl = document.getElementById('subtab-count-memories');
+          if (tabCountEl && memCount >= 0) tabCountEl.innerText = String(memCount);
+          const ledgerCountEl = document.getElementById('ledger-tab-count');
+          if (ledgerCountEl && memCount >= 0) ledgerCountEl.innerText = String(memCount);
+          const scoreEl = document.getElementById('fabric-ais-score-label');
+          if (scoreEl) scoreEl.innerText = verified ? `AIS: ${Number(st.ais_score ?? 1.0).toFixed(3)}` : 'AIS: UNVERIFIED';
+          const evEl = document.getElementById('fabric-ais-events-label');
+          if (evEl) evEl.innerText = `· ${evCount} EVTS`;
+          const compEl = document.getElementById('fabric-ais-compliance-badge');
+          if (compEl) {
+            compEl.innerText = verified ? 'CHAIN VERIFIED' : 'AUDIT PENDING';
+            compEl.className = verified
+              ? 'px-1.5 py-0.5 rounded-none bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[9px] font-bold uppercase tracking-wider'
+              : 'px-1.5 py-0.5 rounded-none bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[9px] font-bold uppercase tracking-wider';
+          }
+        }
+        if (hzRes && hzRes.ok) {
+          const hz = await hzRes.json();
+          const embEl = document.getElementById('fabric-embedding-badge');
+          if (embEl && hz.embedding_model) {
+            const shortModel = String(hz.embedding_model).split('/').pop().split('@')[0].toUpperCase();
+            const backend = String(hz.vector_backend || 'sqlite-vec').toUpperCase();
+            embEl.innerText = `${shortModel} (${backend})`;
+          }
+        }
+      } catch (_) {}
+    };
+
     window.switchFabricTab = function(tab) {
-      currentFabricTab = tab;
+      const normTab = tab === 'ais' ? 'audit' : tab;
+      currentFabricTab = normTab;
       const tabs = ['memories', 'connectors', 'pipeline', 'spaces', 'audit', 'agent0', 'team'];
-      if (tab === 'agent0' && typeof window.loadAgent0Directory === 'function') {
+      window.syncFabricGovernanceBadges();
+      if (normTab === 'agent0' && typeof window.loadAgent0Directory === 'function') {
         window.loadAgent0Directory();
       }
-      if (tab === 'team' && typeof window.loadWorkspaceMembers === 'function') {
+      if (normTab === 'team' && typeof window.loadWorkspaceMembers === 'function') {
         window.loadWorkspaceMembers();
       }
       tabs.forEach(t => {
         const btn = document.getElementById('subtab-btn-' + t);
         const panel = document.getElementById('fabric-panel-' + t) || document.getElementById('view-' + t);
-        if (t === tab) {
+        if (t === normTab) {
           if (btn) {
             btn.className = 'fabric-subtab-btn active px-3 py-1 rounded-none flex items-center gap-1.5 transition-all bg-gradient-to-r from-cyan-500/25 to-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_8px_rgba(0,240,255,0.2)] font-bold';
           }
@@ -13489,11 +13538,11 @@
         }
       });
 
-      if (tab === 'memories') loadMemoriesCatalog();
-      else if (tab === 'connectors') loadConnectors();
-      else if (tab === 'spaces') { loadScopes(); loadAgents(); }
-      else if (tab === 'audit') loadAuditData();
-      else if (tab === 'team') { if (typeof window.loadWorkspaceMembers === 'function') window.loadWorkspaceMembers(); }
+      if (normTab === 'memories') loadMemoriesCatalog();
+      else if (normTab === 'connectors') loadConnectors();
+      else if (normTab === 'spaces') { loadScopes(); loadAgents(); }
+      else if (normTab === 'audit') loadAuditData();
+      else if (normTab === 'team') { if (typeof window.loadWorkspaceMembers === 'function') window.loadWorkspaceMembers(); }
     };
 
     window.toggleSpectralDockDrawer = function(forceOpen) {
@@ -25225,7 +25274,8 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     window.setUxComplexityMode = function(mode) {
       const cur = window.getUxPrefs();
-      const next = { ...cur, mode: mode === 'technical' ? 'technical' : 'plain' };
+      const norm = (mode === 'technical' || mode === 'tech') ? 'technical' : 'plain';
+      const next = { ...cur, mode: norm };
       try { localStorage.setItem(UX_PREF_STORAGE_KEY, JSON.stringify(next)); } catch (_) {}
       return window.applyUxVocabulary(next);
     };
@@ -25369,10 +25419,25 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const resolvedGoalId = goal.id;
 
       const agentId = (goal.agent_id || '').toLowerCase();
+      const bareAgent = agentId.replace(/^agent:/, '');
       const vectors = (window.graphActionSpace?.vectors || []).filter(v => v.goal_id === resolvedGoalId);
-      const agentThoughts = allNodes.filter(n => n.type === 'thought_trace' && (n.agent_id || '').toLowerCase() === agentId);
-      const agentActions = allNodes.filter(n => n.type === 'tool_call' && (n.agent_id || '').toLowerCase() === agentId);
-      const agentEvidence = allNodes.filter(n => n.type === 'memory' && n.id !== resolvedGoalId && ((n.agent_id || '').toLowerCase() === agentId || n.scope === 'shared')).slice(0, 4);
+      const agentThoughts = allNodes.filter(n => n.type === 'thought_trace' && (n.agent_id || '').toLowerCase().replace(/^agent:/, '') === bareAgent);
+      const agentActions = allNodes.filter(n => n.type === 'tool_call' && (n.agent_id || '').toLowerCase().replace(/^agent:/, '') === bareAgent);
+      // Collect 1-hop causally connected neighbor IDs from graph links
+      const agentSeedIds = new Set([resolvedGoalId, ...agentThoughts.map(n => n.id), ...agentActions.map(n => n.id)]);
+      const linkedNeighborIds = new Set();
+      (window.graphData?.links || window.currentLinks || []).forEach(l => {
+        const s = typeof l.source === 'object' ? l.source?.id : l.source;
+        const t = typeof l.target === 'object' ? l.target?.id : l.target;
+        if (agentSeedIds.has(s) && t) linkedNeighborIds.add(t);
+        if (agentSeedIds.has(t) && s) linkedNeighborIds.add(s);
+      });
+      const agentEvidence = allNodes.filter(n => {
+        if (n.type !== 'memory' || n.id === resolvedGoalId) return false;
+        const nAgent = (n.agent_id || '').toLowerCase().replace(/^agent:/, '');
+        const nScope = (n.scope || '').toLowerCase();
+        return nAgent === bareAgent || nScope === `agent:${bareAgent}` || linkedNeighborIds.has(n.id);
+      }).slice(0, 6);
       const redactedCount = [...agentThoughts, ...agentActions, ...agentEvidence].filter(n => n.redaction_status === 'redacted').length;
       const avgAlign = vectors.length > 0
         ? Math.round((vectors.reduce((acc, v) => acc + (v.alignment_score || 0.8), 0) / vectors.length) * 100)
@@ -26391,10 +26456,22 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
         }
         const tb = document.getElementById('wf-target-badge');
         if (tb && data.target_id) tb.innerText = `Target: ${String(data.target_id).slice(0, 26)}`;
+        const ranAblation = Array.isArray(data.stages) && data.stages.some(s => s.kind === 'causal_ablation' && s.status !== 'skipped');
+        const policyStage = Array.isArray(data.stages) ? data.stages.find(s => s.kind === 'path_policy_gate') : null;
         const mc = document.getElementById('wf-metric-cie');
-        if (mc) mc.innerText = Number(data.cie_score || 0).toFixed(4);
+        if (mc) mc.innerText = ranAblation ? Number(data.cie_score || 0).toFixed(4) : 'N/A (Gate)';
         const mf = document.getElementById('wf-metric-faithful');
-        if (mf) mf.innerText = `${Math.round(Number(data.faithfulness_ratio || 0) * 100)}%`;
+        if (mf) {
+          if (ranAblation) {
+            mf.innerText = `${Math.round(Number(data.faithfulness_ratio || 0) * 100)}%`;
+          } else if (policyStage && policyStage.metrics) {
+            const pRisk = Number(policyStage.metrics.violation_probability || 0).toFixed(2);
+            const tCnt = Number(policyStage.metrics.triggered_count || 0);
+            mf.innerText = `p=${pRisk} (${tCnt})`;
+          } else {
+            mf.innerText = 'N/A';
+          }
+        }
         const mr = document.getElementById('wf-metric-receipt');
         if (mr) mr.innerText = String(data.receipt_hash || '').slice(0, 12);
 
@@ -26497,27 +26574,38 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     window.submitWorkflowHitl = async function(verdict) {
       const run = window.lastWorkflowRunResult;
       if (!run) return null;
+      const revEl = document.getElementById('wf-hitl-reviewer');
+      const noteEl = document.getElementById('wf-hitl-note');
+      const reviewer = (revEl && revEl.value.trim()) ? revEl.value.trim() : 'auditor';
+      const userNote = (noteEl && noteEl.value.trim()) ? noteEl.value.trim() : '';
+      const fullNote = userNote
+        ? `${userNote} [audit=${run.workflow_id} receipt=${String(run.receipt_hash || '').slice(0, 12)}]`
+        : `Mechanistic audit ${run.workflow_id} receipt=${run.receipt_hash} cie=${run.cie_score}`;
       const res = await fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          run_id: run.run_id,
           target_id: run.target_id || run.run_id,
           session_id: run.run_id,
           agent_id: run.scope || 'shared',
+          reviewer,
           verdict,
-          note: `Mechanistic audit ${run.workflow_id} receipt=${run.receipt_hash} cie=${run.cie_score}`
+          note: fullNote
         })
       });
       const data = await res.json();
       if (!res.ok) {
         if (typeof window.showToast === 'function') {
-          window.showToast(`HITL feedback failed (${res.status}): ${data.error || 'Unknown error'}`);
+          window.showToast(`HITL sign-off failed (${res.status}): ${data.error || 'Unknown error'}`);
         }
         return null;
       }
+      if (noteEl) noteEl.value = '';
       if (typeof window.showToast === 'function') {
-        window.showToast(`Recorded HITL ${verdict.toUpperCase()} for audit ${run.run_id}`);
+        window.showToast(`Signed off [${verdict.toUpperCase()}] by ${reviewer} for ${run.run_id}`);
       }
+      if (typeof window.loadWorkflowRunsHistory === 'function') window.loadWorkflowRunsHistory();
       return data;
     };
 
@@ -26604,6 +26692,12 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           meta.textContent = `scope=${r.scope || 'all'} · CIE=${Number(r.cie_score || 0).toFixed(3)} · ${String(r.receipt_hash || '').slice(0, 10)}`;
           left.appendChild(title);
           left.appendChild(meta);
+          if (r.hitl_signoff && r.hitl_signoff.verdict) {
+            const signLine = document.createElement('div');
+            signLine.className = 'text-[7.5px] text-cyan-300 truncate';
+            signLine.textContent = `HITL: ${String(r.hitl_signoff.verdict).toUpperCase()} by ${r.hitl_signoff.reviewer || 'auditor'}${r.hitl_signoff.note ? ' — ' + String(r.hitl_signoff.note).slice(0, 48) : ''}`;
+            left.appendChild(signLine);
+          }
           const badge = document.createElement('span');
           const dec = String(r.governance_decision || 'ALLOW');
           badge.className = dec === 'ALLOW'
