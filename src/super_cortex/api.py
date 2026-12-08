@@ -80,6 +80,7 @@ from .managed import (
 )
 from .memory import SuperCortex
 from .models import ProviderRecord, ProviderType
+from .auth0_auth import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     GitHubOAuthProvider,
     GoogleOAuthProvider,
@@ -3991,8 +3992,9 @@ em {{ color: #94a3b8; }}
         provs = managed.configured_oauth_providers()
         ids = {p["id"] for p in provs}
         return JSONResponse({
-            "google": "google" in ids,
-            "github": "github" in ids,
+            "google": "google" in ids or auth0_verifier.configured,
+            "github": "github" in ids or auth0_verifier.configured,
+            "auth0": auth0_verifier.configured,
             "providers": provs,
         })
 
@@ -4150,6 +4152,7 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=401)
 
     snapshot_sync = SupabaseSnapshotSync()
+    auth0_verifier = Auth0Verifier()
     supabase_verifier = SupabaseAuthVerifier(
         supabase_url=managed.config.supabase_url,
         audience=managed.config.supabase_jwt_audience,
@@ -4172,7 +4175,9 @@ em {{ color: #94a3b8; }}
         raise ValueError(f"Unsupported OAuth provider: {provider_name}")
 
     async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
-        provider_name = str(request.path_params.get("provider") or "").lower()
+        provider_name = str(request.path_params.get("provider") or "google").lower()
+        if provider_name == "auth0":
+            provider_name = str(request.query_params.get("provider") or "google").lower()
         redirect_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/{provider_name}/callback"
         try:
             provider = _build_oauth_provider(provider_name, redirect_uri)
@@ -4180,15 +4185,27 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=400)
 
         mode = request.query_params.get("mode", "")
-        # Use shared Supabase Auth broker by default (exact same architecture as Shield & Integrity Console)
-        if managed.config.supabase_url and (mode != "direct" or not provider.configured):
-            redirect_to = str(
-                request.query_params.get("redirect_to")
-                or f"{managed.config.public_url.rstrip('/')}/"
+        scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
+        req_origin = f"{scheme}://{request.headers.get('host')}" if request.headers.get("host") else managed.config.public_url
+        default_redirect = f"{(managed.config.public_url or req_origin).rstrip('/')}/"
+        redirect_to = str(request.query_params.get("redirect_to") or default_redirect)
+
+        # Prefer Auth0 Universal Login when configured (falls back to Supabase if disabled)
+        if auth0_verifier.configured and request.query_params.get("broker", "") != "supabase" and mode != "direct":
+            auth_url = auth0_verifier.get_authorization_url(
+                provider_name,
+                redirect_to,
+                nonce=secrets.token_hex(16),
             )
+            if request.query_params.get("json") in {"1", "true"} or request.query_params.get("redirect") in {"0", "false"}:
+                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "auth0"})
+            return RedirectResponse(auth_url, status_code=303)
+
+        # Fallback: shared Supabase Auth broker
+        if managed.config.supabase_url and (mode != "direct" or not provider.configured):
             auth_url = supabase_verifier.get_authorization_url(provider_name, redirect_to)
             if request.query_params.get("json") in {"1", "true"} or request.query_params.get("redirect") in {"0", "false"}:
-                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url})
+                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "supabase"})
             return RedirectResponse(auth_url, status_code=303)
 
         if not provider.configured:
@@ -4211,27 +4228,38 @@ em {{ color: #94a3b8; }}
             body = await request.json()
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
-        access_token = str(body.get("access_token") or "").strip()
-        if not access_token:
-            return JSONResponse({"error": "access_token is required"}, status_code=400)
-        try:
-            claims = supabase_verifier.verify_token(access_token)
-        except SupabaseAuthError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=401)
+        presented_token = str(body.get("id_token") or body.get("access_token") or "").strip()
+        if not presented_token:
+            return JSONResponse({"error": "id_token or access_token is required"}, status_code=400)
+        claims: dict[str, Any] | None = None
+        if auth0_verifier.configured:
+            try:
+                claims = auth0_verifier.verify_token(presented_token)
+            except Auth0Error:
+                claims = None
+        if claims is None:
+            try:
+                claims = supabase_verifier.verify_token(str(body.get("access_token") or presented_token).strip())
+            except SupabaseAuthError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
 
-        email = str(claims.get("email") or "").strip().lower()
         sub = str(claims.get("sub") or "").strip()
+        email = str(claims.get("email") or "").strip().lower()
+        if not email and sub:
+            email = f"{sub.replace('|', '.')}@auth0.local"
         if not email or not sub:
-            return JSONResponse({"error": "Supabase token missing email or subject"}, status_code=400)
+            return JSONResponse({"error": "Authentication token missing email or subject"}, status_code=400)
         user_meta = claims.get("user_metadata") or {}
         app_meta = claims.get("app_metadata") or {}
         display_name = str(
-            user_meta.get("full_name")
+            claims.get("name")
+            or claims.get("nickname")
+            or user_meta.get("full_name")
             or user_meta.get("name")
             or user_meta.get("user_name")
             or email.split("@")[0]
         ).strip()
-        provider = str(app_meta.get("provider") or "google").strip()
+        provider = str(claims.get("provider") or app_meta.get("provider") or ("github" if "github" in sub.lower() else "google")).strip()
 
         result = managed.oauth_login_or_register(
             provider=provider,
@@ -5488,6 +5516,10 @@ em {{ color: #94a3b8; }}
         Route("/api/shield/auth/oauth/{provider}/authorize", api_oauth_authorize, methods=["GET"]),
         Route("/api/managed/oauth/{provider}/callback", api_oauth_callback, methods=["GET"]),
         Route("/api/auth/oauth/{provider}/callback", api_oauth_callback, methods=["GET"]),
+        Route("/api/managed/auth/auth0/authorize", api_oauth_authorize, methods=["GET"]),
+        Route("/api/auth/auth0/authorize", api_oauth_authorize, methods=["GET"]),
+        Route("/api/managed/auth/auth0/session", api_supabase_session, methods=["POST"]),
+        Route("/api/auth/auth0/session", api_supabase_session, methods=["POST"]),
         Route("/api/managed/auth/supabase/session", api_supabase_session, methods=["POST"]),
         Route("/api/auth/supabase/session", api_supabase_session, methods=["POST"]),
         Route("/api/auth/supabase", api_supabase_session, methods=["POST"]),

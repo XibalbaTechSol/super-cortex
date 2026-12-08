@@ -31677,8 +31677,9 @@ memory_extraction_submit
       const notice = document.getElementById('cortex-auth-notice');
       if (notice) notice.classList.add('hidden');
 
-      if (googleBtn) googleBtn.href = `/api/managed/oauth/google/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}`;
-      if (githubBtn) githubBtn.href = `/api/managed/oauth/github/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}`;
+      const redirectTo = encodeURIComponent(`${window.location.origin}/`);
+      if (googleBtn) googleBtn.href = `/api/managed/oauth/google/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}&redirect_to=${redirectTo}`;
+      if (githubBtn) githubBtn.href = `/api/managed/oauth/github/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}&redirect_to=${redirectTo}`;
 
       if (tabLogin && tabSignup) {
         const isLogin = mode === 'login';
@@ -33417,19 +33418,24 @@ memory_extraction_submit
 
     // Route URL hashes & query parameters on startup (Landing Page -> Sign In -> 3D Graph UI gate)
     window.addEventListener('DOMContentLoaded', async () => {
-      // Exchange Supabase OAuth redirect (#access_token=...) into first-party HttpOnly session cookie
+      // Exchange Auth0 / Supabase OAuth redirect (#id_token=...&access_token=... or #error=...) into HttpOnly session cookie
       const rawHash = window.location.hash || '';
       let oauthFailure = null;
-      if (rawHash.includes('access_token=')) {
+      if (rawHash.includes('error=') || rawHash.includes('error_description=')) {
+        const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
+        oauthFailure = hashParams.get('error_description') || hashParams.get('error');
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      } else if (rawHash.includes('access_token=') || rawHash.includes('id_token=')) {
         const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
         const supaToken = hashParams.get('access_token');
-        if (supaToken) {
+        const idToken = hashParams.get('id_token');
+        if (idToken || supaToken) {
           try {
-            const sr = await fetch('/api/managed/auth/supabase/session', {
+            const sr = await fetch('/api/managed/auth/auth0/session', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               credentials: 'include',
-              body: JSON.stringify({ access_token: supaToken })
+              body: JSON.stringify({ id_token: idToken, access_token: supaToken })
             });
             if (sr.ok) {
               localStorage.setItem('supercortex_operator_signed_in', 'true');
