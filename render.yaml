@@ -27,6 +27,10 @@ services:
         value: sb_publishable_ZZIA53qqwfRW-dMcH7Yrjg_0dInAgiq
       - key: SUPABASE_JWT_AUDIENCE
         value: authenticated
+      - key: AUTH0_DOMAIN
+        value: dev-2acdt0dlqgi0pqcu.us.auth0.com
+      - key: AUTH0_CLIENT_ID
+        value: Yj3RdbTXctEWUQPYc2gLvQ7OTQkL5t6u
       - key: CORTEX_MANAGED_DATABASE_URL
         sync: false
       - key: CORTEX_MANAGED_ALLOW_SIGNUP

@@ -298,20 +298,25 @@ def test_secret_redaction_and_otlp_and_legacy_migration(tmp_path: Path) -> None:
     assert sum_resp.status_code == 200
     assert "recent_memories" in sum_resp.json()
 
-    # Verify shared Google + GitHub OAuth 2.0 & Supabase Auth endpoints
+    # Verify shared Google + GitHub OAuth 2.0 (Auth0 primary + Supabase fallback) endpoints
     prov_resp = client.get("/api/managed/oauth/providers")
     assert prov_resp.status_code == 200
     pdata = prov_resp.json()
     assert pdata["google"] is True
     assert pdata["github"] is True
+    assert pdata["auth0"] is True
 
     g_auth = client.get("/api/managed/oauth/google/authorize?redirect=0")
     assert g_auth.status_code == 200
-    assert "provider=google" in g_auth.json()["authorization_url"]
+    assert "connection=google-oauth2" in g_auth.json()["authorization_url"]
 
     gh_auth = client.get("/api/managed/oauth/github/authorize?redirect=0")
     assert gh_auth.status_code == 200
-    assert "provider=github" in gh_auth.json()["authorization_url"]
+    assert "connection=github" in gh_auth.json()["authorization_url"]
+
+    g_supa = client.get("/api/managed/oauth/google/authorize?redirect=0&broker=supabase")
+    assert g_supa.status_code == 200
+    assert "provider=google" in g_supa.json()["authorization_url"]
 
 
 
