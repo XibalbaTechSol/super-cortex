@@ -17118,13 +17118,6 @@
       }
     };
 
-    window.handleLogout = function() {
-      if (confirm("Disconnect active Xibalba operator session? (Local cryptographic ledger state remains safely anchored)")) {
-        const popover = document.getElementById('user-profile-popover');
-        if (popover) popover.classList.add('hidden');
-        alert("Operator session safely disconnected. Supermemory Local remains active on 127.0.0.1:6767.");
-      }
-    };
 
     document.addEventListener('click', (e) => {
       const popover = document.getElementById('user-profile-popover');
@@ -31797,12 +31790,20 @@ memory_extraction_submit
 
     window.handleLogout = async function() {
       try {
-        await fetch('/api/managed/logout', { method: 'POST' });
-      } catch (e) {}
+        await fetch('/api/managed/logout', { method: 'POST', credentials: 'include' });
+      } catch (e) {
+        console.warn('Managed logout error:', e);
+      }
       localStorage.removeItem('supercortex_operator_signed_in');
       window.isOperatorAuthenticated = false;
+      window.cortexMeState = null;
       const pop = document.getElementById('user-profile-popover');
       if (pop) pop.classList.add('hidden');
+      const hBadge = document.getElementById('header-plan-tier-badge');
+      if (hBadge) hBadge.innerText = 'FREE TIER';
+      const pPill = document.getElementById('popover-plan-pill');
+      if (pPill) pPill.innerText = 'FREE';
+      window.closeAuthOverlay();
       window.openLandingOverlay();
       window.showToast('Session signed out');
     };
