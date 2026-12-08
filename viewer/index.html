@@ -31137,7 +31137,7 @@ memory_extraction_submit
   <!-- ========================================================================= -->
   <!-- CORTEX OPERATOR SIGN IN / SIGN UP / RECOVERY OVERLAY (#cortex-auth-overlay)-->
   <!-- ========================================================================= -->
-  <div id="cortex-auth-overlay" class="hidden fixed inset-0 z-50 bg-[#050811]/98 backdrop-blur-2xl flex items-center justify-center p-4 overflow-y-auto font-mono">
+  <div id="cortex-auth-overlay" class="hidden fixed inset-0 z-[120] bg-[#050811]/98 backdrop-blur-2xl flex items-center justify-center p-4 overflow-y-auto font-mono" onclick="if(event.target===this) window.closeAuthOverlay()">
     <div class="max-w-4xl w-full bg-[#090e1a] border border-cyan-500/40 rounded-none shadow-[0_24px_80px_rgba(0,0,0,0.95)] grid grid-cols-1 md:grid-cols-12 overflow-hidden">
       <!-- Story Column -->
       <section class="md:col-span-5 p-8 bg-gradient-to-b from-[#0b1326] to-[#070b16] border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between space-y-6">
@@ -31265,7 +31265,7 @@ memory_extraction_submit
   <!-- ========================================================================= -->
   <!-- ZERO-TRUST AGENT DEVICE PAIRING & MCP AUTH OVERLAY (#cortex-pair-overlay) -->
   <!-- ========================================================================= -->
-  <div id="cortex-pair-overlay" class="hidden fixed inset-0 z-50 bg-[#050811]/95 backdrop-blur-2xl flex items-center justify-center p-4 overflow-y-auto font-mono">
+  <div id="cortex-pair-overlay" class="hidden fixed inset-0 z-[120] bg-[#050811]/95 backdrop-blur-2xl flex items-center justify-center p-4 overflow-y-auto font-mono" onclick="if(event.target===this) window.closeDevicePairModal()">
     <div class="max-w-4xl w-full bg-[#090e1a] border border-purple-500/40 rounded-none shadow-[0_24px_80px_rgba(0,0,0,0.95)] grid grid-cols-1 md:grid-cols-12 overflow-hidden">
       <!-- Left Story Column -->
       <section class="md:col-span-5 p-7 bg-gradient-to-b from-[#130d26] to-[#080b14] border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between space-y-5">
@@ -31374,7 +31374,7 @@ memory_extraction_submit
   <!-- ========================================================================= -->
   <!-- STRIPE SUBSCRIPTION & RESOURCE BILLING STUDIO (#cortex-billing-overlay)   -->
   <!-- ========================================================================= -->
-  <div id="cortex-billing-overlay" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto font-mono">
+  <div id="cortex-billing-overlay" class="hidden fixed inset-0 z-[120] bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto font-mono" onclick="if(event.target===this) window.closeBillingStudio()">
     <div class="max-w-5xl w-full bg-[#090d16] border border-emerald-500/40 rounded-none p-6 shadow-[0_24px_80px_rgba(0,0,0,0.95)] space-y-5">
       <!-- Header -->
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
