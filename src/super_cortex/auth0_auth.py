@@ -35,7 +35,15 @@ class Auth0Verifier:
         self.audience = (audience if audience is not None else os.getenv("AUTH0_AUDIENCE", "")).strip() or None
         self.configured = bool(self.domain and self.client_id)
         self.issuer = f"https://{self.domain}/" if self.domain else ""
+        allowed_audiences = [self.client_id]
+        if self.audience and self.audience not in allowed_audiences:
+            allowed_audiences.append(self.audience)
+        if self.issuer:
+            userinfo_aud = f"{self.issuer}userinfo"
+            if userinfo_aud not in allowed_audiences:
+                allowed_audiences.append(userinfo_aud)
         self.expected_audience = self.client_id or self.audience
+        self.expected_audiences = [a for a in allowed_audiences if a]
         self.jwks_url = f"{self.issuer}.well-known/jwks.json" if self.issuer else ""
         self._jwks_client = jwks_client or (PyJWKClient(self.jwks_url, timeout=10) if self.jwks_url else None)
 
@@ -78,9 +86,9 @@ class Auth0Verifier:
                 "issuer": self.issuer,
                 "options": decode_options,
             }
-            if self.expected_audience:
+            if self.expected_audiences:
                 decode_options["require"].append("aud")
-                decode_kwargs["audience"] = self.expected_audience
+                decode_kwargs["audience"] = self.expected_audiences
             else:
                 decode_options["verify_aud"] = False
 
