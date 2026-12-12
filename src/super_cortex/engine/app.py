@@ -14,13 +14,22 @@ Differences, all deliberate:
 - Learned memories are written by the dreaming worker, which is OFF unless SUPER_CORTEX_DREAMING=on,
   or by an agent session using its own model: POST /ns/{ns}/extraction/claim, then
   POST /extraction/claims/{id}/submit (or /release). See session_extraction.py.
+- Authorization is a *principal*, not a shared key: each token in the principals file
+  (see principals.py) carries a fixed namespace list, and the path namespace must be one
+  of them. The path may say `self`, which the engine resolves from the principal's subject,
+  so a caller cannot name a corpus it does not own. Every decision is appended to the
+  access log. This runs in the daemon, which is stronger than the in-process `scope.py`
+  checkpoint, but it is still not isolation: the daemon runs as the same user as the
+  agents, so the boundary is described honestly in principals.py.
 """
 
 from __future__ import annotations
 
 import hmac
+import json
+import logging
 import os
-import re
+import time
 from typing import Any
 
 from starlette.applications import Starlette
@@ -28,40 +37,145 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from .principals import (
+    NAMESPACE_RE,
+    ROLE_OPERATOR,
+    Principal,
+    PrincipalError,
+    PrincipalRegistry,
+    describe as describe_principals,
+)
 from .profile import DYNAMIC_LIMIT, build_profile
 from .search import combined_search, hybrid_search, memory_search
 from .session_extraction import DEFAULT_LEASE_SECONDS, claim, release, submit
 from .store import EngineStore
 
-_NAMESPACE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+# The one namespace name a caller may invent: the engine resolves it from the principal.
+SELF_NAMESPACE = "self"
+
+ACCESS_LOG_ENV = "SUPER_CORTEX_ENGINE_ACCESS_LOG"
+
+_log = logging.getLogger(__name__)
 
 
-def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: bool = False) -> Starlette:
+def create_app(
+    store: EngineStore,
+    api_key: str | None = None,
+    allow_anonymous: bool = False,
+    principals_path: str | None = None,
+) -> Starlette:
     key = api_key if api_key is not None else os.getenv("SUPER_CORTEX_ENGINE_API_KEY", "")
-    if not key and not allow_anonymous:
-        raise RuntimeError("SUPER_CORTEX_ENGINE_API_KEY is required (or allow_anonymous=True for local tests)")
+    registry = PrincipalRegistry(principals_path)
+    if not registry.configured() and not key and not allow_anonymous:
+        raise RuntimeError(
+            f"no principals file at {registry.path} and no SUPER_CORTEX_ENGINE_API_KEY; "
+            "the engine has no way to identify a caller (or allow_anonymous=True for local tests)"
+        )
+    access_log = os.getenv(ACCESS_LOG_ENV, "") or str(registry.path.with_name("engine-access.log"))
+    failures = {"audit": 0}
 
-    def authorised(request: Request) -> bool:
-        if not key:
-            return True
+    def audit(principal: Principal | None, request: Request, namespace: str | None,
+              decision: str, reason: str, status: int) -> None:
+        """One line per decision. Best effort by design: see principals.py on availability."""
+        line = {
+            "ts": round(time.time(), 3),
+            "principal": principal.id if principal else None,
+            "role": principal.role if principal else None,
+            "subject": principal.subject if principal else None,
+            "method": request.method,
+            "path": request.url.path,
+            "namespace": namespace,
+            "decision": decision,
+            "reason": reason,
+            "status": status,
+        }
+        try:
+            with open(access_log, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(line, sort_keys=True) + "\n")
+        except OSError as exc:
+            failures["audit"] += 1
+            _log.warning("access log %s is unwritable (%s); decision was not recorded", access_log, exc)
+
+    def authenticate(request: Request) -> Principal | JSONResponse:
+        """A Principal, or the denial response to return (401/503)."""
         header = request.headers.get("authorization", "")
-        return header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), key)
-
-    def guard(handler):
-        async def wrapped(request: Request) -> JSONResponse:
-            if not authorised(request):
-                return JSONResponse({"error": "unauthorized"}, status_code=401)
-            ns = request.path_params.get("ns")
-            if ns is not None and not _NAMESPACE.match(ns):
-                return JSONResponse({"error": "invalid namespace"}, status_code=400)
+        if registry.configured():
             try:
-                return await handler(request)
+                principal = registry.authenticate(header)
+            except PrincipalError as exc:
+                audit(None, request, None, "deny", f"principals_unusable: {exc}", 503)
+                return JSONResponse(
+                    {"error": "authorization configuration is unusable", "detail": str(exc)},
+                    status_code=503,
+                )
+            if principal is None:
+                audit(None, request, None, "deny", "unknown_token", 401)
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return principal
+        # Legacy single-key mode. Kept only so that deploying this code alone changes no
+        # behaviour; passing a principals file switches the engine to per-namespace scope.
+        if not key:
+            return Principal(id="anonymous", role=ROLE_OPERATOR, subject=None, namespaces=("*",))
+        if not (header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), key)):
+            audit(None, request, None, "deny", "bad_or_missing_bearer_key", 401)
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return Principal(id="engine-operator", role=ROLE_OPERATOR, subject=None, namespaces=("*",))
+
+    def guard(handler, *, claim_scoped: bool = False):
+        async def wrapped(request: Request) -> JSONResponse:
+            outcome = authenticate(request)
+            if isinstance(outcome, JSONResponse):
+                return outcome
+            principal = outcome
+            request.state.principal = principal
+            ns = request.path_params.get("ns")
+            if claim_scoped:
+                # No namespace in the path: the claim row names one, and that is what the
+                # principal must be allowed to touch. Skipping this check would leave the
+                # memory-writing route open to any principal that learned a claim id.
+                found = store.get_claim(request.path_params["claim_id"])
+                if found is None:
+                    # Same class the handler itself returns for a lapsed or already-submitted
+                    # claim: the identity of the claim is not live, and saying so leaks nothing.
+                    audit(principal, request, None, "deny", "unknown_or_spent_claim", 409)
+                    return JSONResponse(
+                        {"error": "unknown, expired, or already submitted claim"}, status_code=409
+                    )
+                ns = found["namespace"]
+            if ns is not None:
+                if not NAMESPACE_RE.fullmatch(ns):
+                    audit(principal, request, ns, "deny", "invalid_namespace_syntax", 400)
+                    return JSONResponse({"error": "invalid namespace"}, status_code=400)
+                if ns == SELF_NAMESPACE:
+                    own = registry.self_namespace(principal)
+                    if own is None:
+                        audit(principal, request, ns, "deny", "self_without_subject", 400)
+                        return JSONResponse(
+                            {"error": "namespace 'self' needs a principal bound to a subject"},
+                            status_code=400,
+                        )
+                    ns = own
+                    request.scope["path_params"]["ns"] = ns
+                if not principal.allows(ns):
+                    audit(principal, request, ns, "deny", "namespace_not_in_principal_scope", 403)
+                    return JSONResponse(
+                        {"error": f"namespace {ns!r} is not in this principal's scope",
+                         "principal": principal.id, "namespace": ns},
+                        status_code=403,
+                    )
+            try:
+                response = await handler(request)
             except PermissionError as exc:
+                audit(principal, request, ns, "deny", f"permission_error: {exc}", 409)
                 return JSONResponse({"error": str(exc)}, status_code=409)
             except ValueError as exc:
+                audit(principal, request, ns, "deny", f"bad_request: {exc}", 400)
                 return JSONResponse({"error": str(exc)}, status_code=400)
+            audit(principal, request, ns, "allow", handler.__name__, response.status_code)
+            return response
 
         return wrapped
+
 
     async def body(request: Request) -> dict[str, Any]:
         try:
@@ -73,11 +187,22 @@ def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: 
         return data
 
     async def healthz(request: Request) -> JSONResponse:
+        # Liveness only: no principal ids, no digests, no tokens. A caller without a token
+        # must still be able to tell whether the process is up.
+        auth = (
+            describe_principals(registry)
+            if registry.configured()
+            else {"mode": "legacy-single-key", "ok": True}
+        )
         return JSONResponse({"ok": True, "engine": "supercortex", "embedding_model": store.embedder.model_key,
-                             "vector_backend": store.vector_backend, "dreaming": dreaming_state})
+                             "vector_backend": store.vector_backend, "dreaming": dreaming_state,
+                             "auth": {**auth, "audit_failures": failures["audit"]}})
 
     async def namespaces(request: Request) -> JSONResponse:
-        return JSONResponse({"namespaces": [{"namespace": n} for n in store.list_namespaces()]})
+        # Filtered: an unfiltered list is a census of every corpus on the host.
+        principal = getattr(request.state, "principal", None)
+        listed = [n for n in store.list_namespaces() if principal is None or principal.allows(n)]
+        return JSONResponse({"namespaces": [{"namespace": n} for n in listed]})
 
     async def add_document(request: Request) -> JSONResponse:
         data = await body(request)
@@ -86,6 +211,9 @@ def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: 
             raise ValueError("content is required")
         result = store.upsert_document(request.path_params["ns"], content, data.get("id"), data.get("metadata"),
                                        **_task_options(data))
+        # Echo the namespace the daemon actually resolved, so a caller using `self` learns
+        # which corpus it wrote to instead of guessing.
+        result = {**result, "namespace": request.path_params["ns"]}
         return JSONResponse(result, status_code=201 if result["status"] == "created" else 200)
 
     async def add_batch(request: Request) -> JSONResponse:
@@ -123,28 +251,31 @@ def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: 
         query = data.get("query")
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query is required")
+        ns = request.path_params["ns"]
         mode = str(data.get("searchMode") or "")
         if not mode:
-            mode = "memories" if store.get_policy(request.path_params["ns"]).default_search == "memories" else "hybrid"
+            mode = "memories" if store.get_policy(ns).default_search == "memories" else "hybrid"
         include = data.get("include") or {}
         if mode == "memories":
-            return JSONResponse(memory_search(
-                store, request.path_params["ns"], query,
+            found = memory_search(
+                store, ns, query,
                 limit=int(data.get("limit", 10)), threshold=float(data.get("threshold", 0.3)),
                 include_documents=bool(include.get("documents")) if isinstance(include, dict) else False,
                 include_candidates=bool(data.get("includeCandidates")),
-            ))
+            )
+            return JSONResponse({**found, "namespace": ns})
         if mode == "combined":
-            return JSONResponse(combined_search(
-                store, request.path_params["ns"], query,
+            found = combined_search(
+                store, ns, query,
                 limit=int(data.get("limit", 10)), threshold=float(data.get("threshold", 0.3)),
                 include_documents=bool(include.get("documents")) if isinstance(include, dict) else False,
-            ))
+            )
+            return JSONResponse({**found, "namespace": ns})
         if mode == "chunks":
             mode = "hybrid"
         result = hybrid_search(
             store,
-            request.path_params["ns"],
+            ns,
             query,
             limit=int(data.get("limit", 10)),
             threshold=float(data.get("threshold", 0.3)),
@@ -152,7 +283,7 @@ def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: 
             metadata_filter=data.get("filter") if isinstance(data.get("filter"), dict) else None,
             include_documents=bool(include.get("documents")) if isinstance(include, dict) else False,
         )
-        return JSONResponse(result)
+        return JSONResponse({**result, "namespace": ns})
 
     async def list_documents(request: Request) -> JSONResponse:
         data = await body(request)
@@ -236,8 +367,8 @@ def create_app(store: EngineStore, api_key: str | None = None, allow_anonymous: 
         Route("/ns/{ns}/memory/{memory_id}", guard(get_memory), methods=["GET"]),
         Route("/ns/{ns}/profile", guard(profile), methods=["POST"]),
         Route("/ns/{ns}/extraction/claim", guard(extraction_claim), methods=["POST"]),
-        Route("/extraction/claims/{claim_id}/submit", guard(extraction_submit), methods=["POST"]),
-        Route("/extraction/claims/{claim_id}/release", guard(extraction_release), methods=["POST"]),
+        Route("/extraction/claims/{claim_id}/submit", guard(extraction_submit, claim_scoped=True), methods=["POST"]),
+        Route("/extraction/claims/{claim_id}/release", guard(extraction_release, claim_scoped=True), methods=["POST"]),
     ])
 
 
