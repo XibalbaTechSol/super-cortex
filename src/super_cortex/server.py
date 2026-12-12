@@ -14,6 +14,7 @@ from .agent0_bridge import (
     build_agent0_passport_card,
 )
 from .config import SuperCortexConfig
+from .scope import MemoryScope, ScopeError, ScopeRegistry, bound_subject
 from .hierarchical_graphrag import detect_hierarchical_communities, query_hierarchical_graphrag
 from .managed import ManagedConfig, ManagedControl
 from .memory import SuperCortex
@@ -28,6 +29,19 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     cfg = config or SuperCortexConfig()
     cortex = SuperCortex(cfg)
     server = MCPServer("super-cortex")
+
+    # Subject scope checkpoint. The subject is bound once per process from the
+    # environment and never from a tool argument; every memory tool resolves its
+    # namespace through here, so an argument cannot widen the caller's reach.
+    registry = ScopeRegistry(
+        cfg.db_path.parent / "scopes.json",
+        default_namespace=cfg.default_namespace,
+        shared_namespace=cfg.shared_namespace,
+    )
+    subject = bound_subject()
+
+    def _scope(requested: str | None = None) -> MemoryScope:
+        return registry.resolve(subject, requested)
 
     @server.tool()
     async def memory_remember(
@@ -49,19 +63,16 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         - Scope isolation (e.g. 'shared' or 'agent:<id>')
         """
         import os
-        eff_agent = agent_id or os.getenv("SUPER_CORTEX_AGENT_ID") or os.getenv("AGENT_ID")
-        eff_scope = scope
-        if not eff_scope:
-            eff_scope = f"agent:{eff_agent}" if eff_agent else "shared"
-        elif eff_scope.startswith("agent:") and not eff_agent:
-            eff_agent = eff_scope.split(":", 1)[1]
+        target = _scope(namespace)
+        eff_agent = target.subject or agent_id or os.getenv("SUPER_CORTEX_AGENT_ID") or os.getenv("AGENT_ID")
+        eff_scope = scope or (f"agent:{eff_agent}" if eff_agent else "shared")
 
         res = await cortex.remember(
             text=text,
             epistemic_class=epistemic_class,
             scope=eff_scope,
             agent_id=eff_agent,
-            namespace=namespace,
+            namespace=target.namespace,
             metadata=metadata,
             session_id=session_id,
             source_origin=source_origin,
@@ -74,6 +85,15 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         res = await cortex.recall(memory_id)
         if not res:
             return json.dumps({"error": f"Memory '{memory_id}' not found"}, indent=2)
+        allowed = set(registry.namespaces_for(subject))
+        if res.get("namespace") not in allowed:
+            return json.dumps(
+                {
+                    "error": "scope denied",
+                    "detail": f"memory {memory_id} is outside this subject's scope",
+                },
+                indent=2,
+            )
         return json.dumps(res, indent=2)
 
     @server.tool()
@@ -85,14 +105,15 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         limit: int = 10,
     ) -> str:
         """Perform semantic hybrid retrieval against Supermemory Local with cryptographic provenance metadata."""
+        target = _scope(namespace)
         res = await cortex.hybrid_retrieve(
             query=query,
             scope=scope,
-            agent_id=agent_id,
-            namespace=namespace,
+            agent_id=target.subject or agent_id,
+            namespace=target.namespace,
             limit=limit,
         )
-        return json.dumps(res, indent=2)
+        return json.dumps({**res, "scope_attestation": target.attestation}, indent=2)
 
     @server.tool()
     def memory_scopes_list() -> str:
@@ -146,13 +167,13 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         buckets: list[str] | None = None,
     ) -> str:
         """Synthesize and retrieve profile buckets (facts, goals, interests) from Supermemory Local."""
-        res = await cortex.get_profile(namespace=namespace, buckets=buckets)
+        target = _scope(namespace)
+        res = await cortex.get_profile(namespace=target.namespace, buckets=buckets)
         return json.dumps(res, indent=2)
 
     def _extraction_namespace(namespace: str | None) -> str:
-        if not namespace:
-            return cfg.default_namespace
-        return cfg.shared_namespace if namespace == "shared" else namespace
+        requested = cfg.shared_namespace if namespace == "shared" else namespace
+        return _scope(requested).namespace
 
     @server.tool()
     async def memory_extraction_claim(namespace: str | None = None, limit: int = 5) -> str:
@@ -218,6 +239,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         namespace: str | None = None,
     ) -> str:
         """Supersede a prior memory with an updated replacement."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         res = await cortex.supersede(
             target_memory_id=target_memory_id,
             replacement_text=replacement_text,
@@ -232,6 +254,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         namespace: str | None = None,
     ) -> str:
         """Quarantine/forget a memory while preserving cryptographic audit trail."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         res = await cortex.forget(target_memory_id=target_memory_id, namespace=namespace)
         return json.dumps(res, indent=2)
 
@@ -566,6 +589,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         proposed_triples: list[dict[str, Any]] | None = None,
     ) -> str:
         """Scrub PII/PHI/secrets and stage a reasoning thought into the v2 STAGING working-memory ring."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         import hashlib
         from .bitemporal_store import BitemporalLedger
         from .classifier import extract_triples
@@ -622,6 +646,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         tiers: list[str] | None = None,
     ) -> str:
         """Execute Truth-Before-Popularity bitemporal query with MRA/MRU/MFU hybrid scoring."""
+        namespace = _scope(namespace).namespace
         from .bitemporal_store import BitemporalLedger
         from .symbolic_retrieval import SymbolicMemoryEngine
         from .tiered_vector import TieredVectorIndex
@@ -653,6 +678,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         human_signoff: bool = False,
     ) -> str:
         """Promote a claim from STAGING->EPISODIC or EPISODIC->SEMANTIC under deterministic governance gates."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         import time as _time
         from .bitemporal_store import BitemporalLedger
         from .governance import CortexGovernanceEngine, PromotionPolicyError
@@ -681,6 +707,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         redaction_reason: str,
     ) -> str:
         """Irreversibly erase a fact's content while preserving cryptographic audit commitments (gated by legal holds)."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         from .bitemporal_store import BitemporalLedger
         from .governance import CortexGovernanceEngine, LegalHoldViolationError
 
@@ -713,6 +740,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         event_seq: int,
     ) -> str:
         """Deterministically verify a reasoning step against the event hash chain, 256-bit StateSMT, and payload commitment."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         from .bitemporal_store import BitemporalLedger
         from .governance import CortexGovernanceEngine
 
@@ -736,6 +764,7 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         expires_at_tx: int | None = None,
     ) -> str:
         """Place, release, or list legal holds gating TOMBSTONE erasure (`action`: place | release | list)."""
+        namespace = _scope(namespace).namespace  # subject scope checkpoint
         import time as _time
         from .bitemporal_store import BitemporalLedger
         from .governance import CortexGovernanceEngine
@@ -769,14 +798,15 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     # ------------------------------------------------------------------
 
     @server.tool()
-    def cortex_spectral_reason(namespace: str = "agent:agy", train_epochs: int = 20) -> str:
+    def cortex_spectral_reason(namespace: str | None = None, train_epochs: int = 20) -> str:
         """Run Spectral GSP reasoning (arXiv:2508.14923v1), TopK SAE feature decomposition (arXiv:2503.05613v3), and spectral communities over SOP triples."""
         import time as _time
         from .zep_memory import ZepTemporalMemory
 
         now_ms = int(_time.time() * 1000) + 10_000
+        target = _scope(namespace)
         zep = ZepTemporalMemory(cfg.db_path)
-        res = zep.build_spectral_communities_and_sae(namespace, valid_time=now_ms, tx_time=now_ms, train_epochs=train_epochs)
+        res = zep.build_spectral_communities_and_sae(target.namespace, valid_time=now_ms, tx_time=now_ms, train_epochs=train_epochs)
         return json.dumps(res, indent=2)
 
     @server.tool()
@@ -786,8 +816,9 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         from .zep_memory import ZepTemporalMemory
 
         now_ms = int(_time.time() * 1000) + 10_000
+        target = _scope(namespace)
         zep = ZepTemporalMemory(cfg.db_path)
-        res = zep.hybrid_search(namespace, query, valid_time=now_ms, tx_time=now_ms, top_k=top_k)
+        res = zep.hybrid_search(target.namespace, query, valid_time=now_ms, tx_time=now_ms, top_k=top_k)
         return json.dumps(res, indent=2)
 
     @server.tool()
