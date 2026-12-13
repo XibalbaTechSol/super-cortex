@@ -16,7 +16,8 @@ def resolve_api_key() -> str:
     if env_key := os.getenv("SUPER_CORTEX_API_KEY") or os.getenv("SUPERMEMORY_API_KEY"):
         return env_key.strip()
 
-    if DEFAULT_SUPERMEMORY_KEY_FILE.exists():
+    from .secrets_at_rest import hosted_mode
+    if not hosted_mode() and DEFAULT_SUPERMEMORY_KEY_FILE.exists():
         try:
             return DEFAULT_SUPERMEMORY_KEY_FILE.read_text(encoding="utf-8").strip()
         except OSError:

@@ -86,10 +86,14 @@ def test_oauth_pkce_state_and_snapshot_sync(tmp_path: Path) -> None:
     assert len(verifier) >= 40
     assert len(challenge) >= 40
 
-    state = sign_oauth_state({"provider": "google", "pkce_verifier": verifier}, "test_secret")
+    # State is signed, not encrypted: it carries only an opaque flow id.
+    # The PKCE verifier stays server-side and must not be readable in state.
+    state = sign_oauth_state({"provider": "google", "flow_id": "flow-123"}, "test_secret")
     decoded = verify_oauth_state(state, "test_secret")
     assert decoded["provider"] == "google"
-    assert decoded["pkce_verifier"] == verifier
+    assert decoded["flow_id"] == "flow-123"
+    assert "pkce_verifier" not in decoded
+    assert verifier not in state
 
     google = GoogleOAuthProvider("gid_123", "gsec_456", "http://localhost:4174/callback")
     assert google.configured is True

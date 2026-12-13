@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -67,6 +68,7 @@ from .zkp import (
 from .inference import (
     call_llm,
     run_graph_rag_query,
+    scrub_error_text,
     run_graph_synthesis,
     run_link_discovery,
     test_provider_connection,
@@ -85,6 +87,7 @@ from .auth0_auth import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     GitHubOAuthProvider,
     GoogleOAuthProvider,
+    OAuthFlowStore,
     SupabaseAuthError,
     SupabaseAuthVerifier,
     SupabaseSnapshotSync,
@@ -93,7 +96,16 @@ from .oauth_and_storage import (
     verify_oauth_state,
 )
 from .plans import PLANS
+from .secrets_at_rest import SecretKeyMissing, is_operator_identity
 from .redaction_and_otlp import ingest_otlp_logs, ingest_otlp_traces, redact_secrets
+from .ssrf_guard import (
+    SSRFError,
+    allowlist_from_env,
+    is_secret_path,
+    read_workspace_file,
+    safe_request,
+    validate_provider_base_url,
+)
 from .stripe_gateway import BillingUnavailable
 
 logger = logging.getLogger(__name__)
@@ -104,6 +116,22 @@ _DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:5173", "http://localhost:5173",
     "http://127.0.0.1:10000", "http://localhost:10000",
 ]
+
+
+def _enqueue_bounded(queue: asyncio.Queue, payload: str) -> None:
+    """Bounded broadcast queue, drop-oldest: a slow consumer loses stale
+    deltas instead of growing memory or blocking the broadcaster."""
+    try:
+        queue.put_nowait(payload)
+    except asyncio.QueueFull:
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+        try:
+            queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass  # drop newest rather than block
 
 
 def _cors_origins() -> list[str]:
@@ -124,8 +152,66 @@ def create_app(
     cfg = config or SuperCortexConfig()
     cortex = SuperCortex(cfg)
     m_cfg = managed_config or ManagedConfig.from_env(default_home=cfg.db_path.parent)
+    # P1#5: pin secrets-at-rest hosted mode to the real auth mode; hosted
+    # with legacy plaintext provider keys and no SUPER_CORTEX_SECRET_KEY
+    # fails startup instead of serving with plaintext keys at rest.
+    cortex.store.hosted = bool(m_cfg.require_auth)
+    cortex.store.migrate_plaintext_provider_keys()
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
-    subscribers: list[asyncio.Queue] = []
+    # Tenant-scoped broadcast registry (P1#7): tenant_id -> subscriber queues.
+    # Local mode (require_auth=False) uses the None key, preserving the old
+    # single-operator fan-out. Hosted events with no tenant are dropped.
+    subscribers: dict[str | None, set[asyncio.Queue]] = {}
+    _BROADCAST_QUEUE_MAX = max(1, int(os.getenv("SUPER_CORTEX_BROADCAST_QUEUE_MAX", "100") or 100))
+    _current_tenant: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+        "cortex_current_tenant", default=None)
+
+    def _subscribe(tenant_id: str | None) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=_BROADCAST_QUEUE_MAX)
+        subscribers.setdefault(tenant_id, set()).add(queue)
+        return queue
+
+    def _unsubscribe(tenant_id: str | None, queue: asyncio.Queue) -> None:
+        bucket = subscribers.get(tenant_id)
+        if bucket is not None:
+            bucket.discard(queue)
+            if not bucket:
+                subscribers.pop(tenant_id, None)
+
+    def _payload_tenant_mismatch(data: Any, tenant_id: str | None) -> bool:
+        """True when a payload explicitly belongs to a different tenant."""
+        if not tenant_id or not isinstance(data, dict):
+            return False
+        for key in ("tenant_id", "profile_id"):
+            value = data.get(key)
+            if isinstance(value, str) and value and value != tenant_id:
+                return True
+        for key in ("scope", "namespace"):
+            value = data.get(key)
+            if isinstance(value, str) and value.startswith("tenant:"):
+                owner = value.split(":", 2)[1] if value.count(":") >= 2 else ""
+                if owner and owner != tenant_id:
+                    return True
+        return False
+
+    def _origin_allowed(origin: str | None, host: str | None) -> bool:
+        """WebSocket Origin check (CSWSH defense). No Origin header (native
+        clients) is allowed; a present Origin must be same-host, the
+        configured public origin, or an explicitly configured CORS origin."""
+        if not origin:
+            return True
+        from urllib.parse import urlparse
+
+        parsed = urlparse(origin)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return False
+        if host and parsed.netloc.lower() == host.lower():
+            return True
+        public = urlparse(m_cfg.public_url)
+        if public.netloc and parsed.netloc.lower() == public.netloc.lower() \
+                and parsed.scheme == public.scheme:
+            return True
+        return origin.rstrip("/") in {o.rstrip("/") for o in _cors_origins()}
 
     # --- Hosted auth identity (populated by middleware when require_auth) ---
     def _identity(request: Request) -> dict[str, Any] | None:
@@ -150,6 +236,15 @@ def create_app(
     def _legacy_visible(identity: dict[str, Any] | None) -> bool:
         return bool(identity and m_cfg.legacy_tenant_id and identity["tenant_id"] == m_cfg.legacy_tenant_id)
 
+    def _llm_tenant_kwargs(request: Request) -> dict[str, Any]:
+        # LLM context tenant comes from the authenticated identity only;
+        # local mode (no identity) keeps unfiltered behavior.
+        identity = _identity(request)
+        return {
+            "tenant_id": identity["tenant_id"] if identity else None,
+            "include_legacy": _legacy_visible(identity),
+        }
+
     def _attach_session_cookie(response: Any, token: str) -> None:
         """The one place a first-party session cookie is issued (password, local, OAuth)."""
         response.set_cookie(
@@ -162,10 +257,31 @@ def create_app(
             path="/",
         )
 
-    async def broadcast_event(event_type: str, data: dict[str, Any]) -> None:
-        payload = json.dumps({"type": event_type, "data": data})
-        for q in subscribers:
-            await q.put(payload)
+    async def broadcast_event(
+        event_type: str,
+        data: dict[str, Any],
+        tenant_id: str | None = None,
+    ) -> None:
+        """Fan out to one tenant's subscribers only.
+
+        Tenant resolution: explicit argument, else the authenticated
+        request's tenant (contextvar set by the hosted-auth middleware),
+        else a tenant_id stamped on the payload. In hosted mode an event
+        with no resolvable tenant is dropped (fail closed) rather than
+        broadcast globally; local mode keeps the None-key fan-out.
+        """
+        resolved = tenant_id or _current_tenant.get()
+        if resolved is None and isinstance(data, dict):
+            stamped = data.get("tenant_id")
+            if isinstance(stamped, str) and stamped:
+                resolved = stamped
+        if m_cfg.require_auth and not resolved:
+            return
+        if _payload_tenant_mismatch(data, resolved):
+            return
+        payload = json.dumps({"type": event_type, "data": data}, default=str)
+        for q in list(subscribers.get(resolved, ())):
+            _enqueue_bounded(q, payload)
 
     async def api_status(request: Request) -> JSONResponse:
         alive = await cortex.client.ping()
@@ -1760,15 +1876,33 @@ def create_app(
         scope = body.get("scope")
         agent_id = body.get("agent_id")
         provider_id = body.get("provider_id")
+        identity = _identity(request)
 
-        # Hybrid retrieve from Supermemory and Ledger
+        # Hybrid retrieve from Supermemory and Ledger. Client scope only
+        # narrows within the authenticated tenant.
+        retrieval_scope = (
+            _tenant_scope(identity, scope)
+            if identity and scope and scope != "all" else scope
+        )
         retrieval = await cortex.hybrid_retrieve(
             query=query,
-            scope=scope,
+            scope=retrieval_scope,
             agent_id=agent_id,
             limit=5,
         )
         results = retrieval.get("results", [])
+        if identity:
+            # Fail-closed: only hits anchored to this tenant's memories
+            # (or legacy rows for the legacy-claim tenant) may surface.
+            own_results = []
+            for r in results:
+                rec = cortex.store.get_memory(r.get("id")) if r.get("id") else None
+                owner = (rec.metadata or {}).get("tenant_id") if rec else None
+                if owner == identity["tenant_id"] or (
+                    owner is None and rec is not None and _legacy_visible(identity)
+                ):
+                    own_results.append(r)
+            results = own_results
 
         # Construct context summary
         context_snippets = [f"- {r.get('content')}" for r in results if r.get("content")]
@@ -1781,13 +1915,14 @@ def create_app(
         if active_provider and (active_provider.api_key or active_provider.provider_type == "ollama"):
             try:
                 rag_res = await run_graph_rag_query(
-                    cortex.store, query=query, scope=scope or "all", provider=active_provider
+                    cortex.store, query=query, scope=scope or "all", provider=active_provider,
+                    **_llm_tenant_kwargs(request),
                 )
                 response_text = rag_res["answer"]
                 model_used = rag_res["model"]
                 provider_used = rag_res["provider"]
             except Exception as e:
-                logger.warning("LLM chat fallback: %s", e)
+                logger.warning("LLM chat fallback: %s", scrub_error_text(e))
                 response_text = (
                     f"Super-Cortex analyzed your query across local memory namespaces.\n\n"
                     f"**Relevant Stored Knowledge:**\n{context_text}\n\n"
@@ -1837,7 +1972,14 @@ def create_app(
         name = body.get("name", "Custom Provider")
         ptype = body.get("provider_type", "custom")
         api_key = body.get("api_key", "").strip()
-        base_url = body.get("base_url", "").strip()
+        try:
+            # https-public or (local mode only) loopback; the stored API
+            # key is sent to this host, so private/http targets are SSRF.
+            base_url = validate_provider_base_url(
+                str(body.get("base_url") or ""), local_mode=not m_cfg.require_auth
+            )
+        except SSRFError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         default_model = body.get("default_model", "").strip()
         is_active = bool(body.get("is_active", False))
         settings = body.get("settings", {})
@@ -1852,7 +1994,12 @@ def create_app(
             is_active=is_active,
             settings=settings,
         )
-        saved = cortex.store.save_provider(record)
+        try:
+            saved = cortex.store.save_provider(record)
+        except SecretKeyMissing:
+            return JSONResponse(
+                {"error": "SUPER_CORTEX_SECRET_KEY is required to store provider keys in hosted mode"},
+                status_code=503)
         return JSONResponse({
             "status": "success",
             "provider": {
@@ -1879,6 +2026,13 @@ def create_app(
         body = await request.json()
         pid = body.get("id")
         provider = cortex.store.get_provider(pid) if pid else None
+        try:
+            validate_provider_base_url(
+                str((provider.base_url if provider else body.get("base_url")) or ""),
+                local_mode=not m_cfg.require_auth,
+            )
+        except SSRFError as exc:
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=400)
         if not provider:
             provider = ProviderRecord(
                 id="test_ephemeral",
@@ -1898,11 +2052,11 @@ def create_app(
         pid = body.get("provider_id")
         provider = cortex.store.get_provider(pid) if pid else cortex.store.get_active_provider()
         try:
-            res = await run_graph_synthesis(cortex.store, scope=scope, focus=focus, provider=provider)
+            res = await run_graph_synthesis(cortex.store, scope=scope, focus=focus, provider=provider, **_llm_tenant_kwargs(request))
             return JSONResponse(res)
         except Exception as e:
-            logger.error("Synthesis failed: %s", e)
-            return JSONResponse({"error": str(e)}, status_code=500)
+            logger.error("Synthesis failed: %s", scrub_error_text(e))
+            return JSONResponse({"error": "Graph synthesis failed."}, status_code=500)
 
     async def api_graph_discover_links(request: Request) -> JSONResponse:
         body = await request.json() if request.method == "POST" else {}
@@ -1910,11 +2064,11 @@ def create_app(
         pid = body.get("provider_id")
         provider = cortex.store.get_provider(pid) if pid else cortex.store.get_active_provider()
         try:
-            res = await run_link_discovery(cortex.store, scope=scope, provider=provider)
+            res = await run_link_discovery(cortex.store, scope=scope, provider=provider, **_llm_tenant_kwargs(request))
             return JSONResponse(res)
         except Exception as e:
-            logger.error("Link discovery failed: %s", e)
-            return JSONResponse({"error": str(e)}, status_code=500)
+            logger.error("Link discovery failed: %s", scrub_error_text(e))
+            return JSONResponse({"error": "Link discovery failed."}, status_code=500)
 
     async def api_graph_commit_links(request: Request) -> JSONResponse:
         body = await request.json()
@@ -1948,11 +2102,11 @@ def create_app(
         pid = body.get("provider_id")
         provider = cortex.store.get_provider(pid) if pid else cortex.store.get_active_provider()
         try:
-            res = await run_graph_rag_query(cortex.store, query=query, scope=scope, provider=provider)
+            res = await run_graph_rag_query(cortex.store, query=query, scope=scope, provider=provider, **_llm_tenant_kwargs(request))
             return JSONResponse(res)
         except Exception as e:
-            logger.error("Graph RAG query failed: %s", e)
-            return JSONResponse({"error": str(e)}, status_code=500)
+            logger.error("Graph RAG query failed: %s", scrub_error_text(e))
+            return JSONResponse({"error": "Graph query failed."}, status_code=500)
 
     async def api_graph_agent_chat(request: Request) -> JSONResponse:
         body = await request.json() if request.method == "POST" else {}
@@ -1986,7 +2140,7 @@ def create_app(
         repo_path = body.get("repo_path") or "/mnt/storage/xibalba/Projects/worktrees/super-cortex/graph-ai-agent-and-thought-ingestion"
         scope = body.get("scope", "shared")
         try:
-            res = await connectors.ingest_git_tree_manifold(repo_path=repo_path, scope=scope)
+            res = await connectors.ingest_git_tree_manifold(repo_path=repo_path, scope=scope, tenant_id=_connector_tenant(request))
             await broadcast_event("relations_updated", {"created_count": res.get("relations_created", 0)})
             return JSONResponse({"status": "success", "result": res})
         except Exception as e:
@@ -2126,8 +2280,8 @@ def create_app(
         )
 
     async def api_live_events(request: Request) -> EventSourceResponse:
-        queue: asyncio.Queue = asyncio.Queue()
-        subscribers.append(queue)
+        tenant_id = (_identity(request) or {}).get("tenant_id")
+        queue = _subscribe(tenant_id)
 
         async def event_generator() -> AsyncGenerator[dict[str, str], None]:
             try:
@@ -2139,8 +2293,7 @@ def create_app(
             except asyncio.CancelledError:
                 pass
             finally:
-                if queue in subscribers:
-                    subscribers.remove(queue)
+                _unsubscribe(tenant_id, queue)
 
         return EventSourceResponse(event_generator())
 
@@ -2149,23 +2302,36 @@ def create_app(
 
         agent traversal beacons, and Merkle consensus state commitments.
         """
-        queue: asyncio.Queue = asyncio.Queue()
-        subscribers.append(queue)
+        tenant_id = (_identity(request) or {}).get("tenant_id")
+        queue = _subscribe(tenant_id)
 
         async def stream_generator() -> AsyncGenerator[dict[str, str], None]:
             try:
-                # Send initial state sync frame
+                # Initial state sync frame, tenant-filtered when hosted:
+                # entities/relations carry no tenant stamp, so hosted counts
+                # report only the caller's memories and no global totals.
                 with cortex.store._get_conn() as conn:
-                    m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
-                    e_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-                    r_cnt = conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
+                    if tenant_id:
+                        legacy = " OR json_extract(metadata_json, '$.tenant_id') IS NULL" \
+                            if _legacy_visible(_identity(request)) else ""
+                        m_cnt = conn.execute(
+                            "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active' "
+                            f"AND (json_extract(metadata_json, '$.tenant_id') = ?{legacy})",
+                            (tenant_id,),
+                        ).fetchone()[0]
+                        e_cnt = r_cnt = 0
+                    else:
+                        m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
+                        e_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
+                        r_cnt = conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
                 yield {
                     "event": "graph_sync",
                     "data": json.dumps({
                         "type": "initial_sync",
                         "active_nodes": int(m_cnt + e_cnt),
                         "active_edges": int(r_cnt),
-                        "head_hash": cortex.verify_chain().get("head_hash"),
+                        "tenant_scoped": bool(tenant_id),
+                        "head_hash": None if tenant_id else cortex.verify_chain().get("head_hash"),
                         "timestamp": time.time(),
                     }),
                 }
@@ -2176,8 +2342,7 @@ def create_app(
             except asyncio.CancelledError:
                 pass
             finally:
-                if queue in subscribers:
-                    subscribers.remove(queue)
+                _unsubscribe(tenant_id, queue)
 
         return EventSourceResponse(stream_generator())
 
@@ -2508,7 +2673,20 @@ def create_app(
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
-    connectors = SuperCortexConnectors(cortex)
+    connectors = SuperCortexConnectors(cortex, hosted=bool(m_cfg.require_auth))
+
+    def _connector_tenant(request: Request) -> str | None:
+        """Connector credential bucket: the authenticated tenant in hosted
+        mode, None (local operator) otherwise. Never client-supplied."""
+        if not m_cfg.require_auth:
+            return None
+        identity = _identity(request)
+        return str(identity["tenant_id"]) if identity else None
+
+    def _connector_scope(request: Request, scope: Any = None) -> str:
+        """Tenant-scope every connector ingest: a client-supplied scope is
+        always namespaced under the authenticated tenant (hosted mode)."""
+        return _tenant_scope(_identity(request), str(scope or "shared"))
 
     async def api_extract(request: Request) -> JSONResponse:
         t0 = time.perf_counter()
@@ -2539,26 +2717,44 @@ def create_app(
 
     async def api_connectors(request: Request) -> JSONResponse:
         if request.method == "GET":
-            stats = connectors.get_connectors_status()
-            history = connectors.get_sync_history(limit=25)
+            stats = connectors.get_connectors_status(tenant_id=_connector_tenant(request))
+            history = connectors.get_sync_history(limit=25, tenant_id=_connector_tenant(request))
             return JSONResponse({"connectors": stats, "history": history, "count": len(stats)})
         body = await request.json()
         cid = body.get("connector_id")
-        scope = body.get("scope", "shared")
-        res = await connectors.sync_connector(cid, scope=scope, **body)
+        scope = _connector_scope(request, body.get("scope"))
+        kwargs = {k: v for k, v in body.items()
+                  if k not in {"connector_id", "scope", "tenant_id"}}
+        try:
+            res = await connectors.sync_connector(
+                cid, scope=scope, tenant_id=_connector_tenant(request), **kwargs)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         await broadcast_event("connector_synced", res)
         return JSONResponse(res)
 
     async def api_connectors_history(request: Request) -> JSONResponse:
-        return JSONResponse({"history": connectors.get_sync_history(limit=30)})
+        return JSONResponse({"history": connectors.get_sync_history(
+            limit=30, tenant_id=_connector_tenant(request))})
 
     async def api_connectors_config(request: Request) -> JSONResponse:
         body = await request.json()
         cid = str(body.get("connector_id") or "").strip()
         if not cid:
             return JSONResponse({"error": "connector_id is required"}, status_code=400)
-        cfg_data = body.get("config") or {k: v for k, v in body.items() if k != "connector_id"}
-        res = connectors.save_connector_config(cid, cfg_data)
+        cfg_data = body.get("config") or {
+            k: v for k, v in body.items() if k not in {"connector_id", "tenant_id"}}
+        if isinstance(cfg_data, dict):
+            cfg_data = {k: v for k, v in cfg_data.items() if k != "tenant_id"}
+        try:
+            res = connectors.save_connector_config(
+                cid, cfg_data, tenant_id=_connector_tenant(request))
+        except SecretKeyMissing:
+            return JSONResponse(
+                {"error": "SUPER_CORTEX_SECRET_KEY is required to store connector tokens in hosted mode"},
+                status_code=503)
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         return JSONResponse(res)
 
     async def api_connectors_google_files(request: Request) -> JSONResponse:
@@ -2574,6 +2770,7 @@ def create_app(
                 mime_type=mime_type,
                 page_size=page_size,
                 access_token=token,
+                tenant_id=_connector_tenant(request),
             )
         )
 
@@ -2581,9 +2778,9 @@ def create_app(
         try:
             body = await request.json()
             items = body.get("items") or []
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             token = body.get("access_token")
-            res = await connectors.ingest_google_workspace_batch(items=items, scope=scope, access_token=token)
+            res = await connectors.ingest_google_workspace_batch(items=items, scope=scope, access_token=token, tenant_id=_connector_tenant(request))
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
         except Exception as exc:
@@ -2593,13 +2790,13 @@ def create_app(
         q = request.query_params.get("q", "")
         max_res = int(request.query_params.get("max_results", 25))
         token = request.query_params.get("access_token")
-        return JSONResponse(connectors.search_google_calendar(query=q, max_results=max_res, access_token=token))
+        return JSONResponse(connectors.search_google_calendar(query=q, max_results=max_res, access_token=token, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_google_calendar_batch(request: Request) -> JSONResponse:
         try:
             body = await request.json()
             events = body.get("events") or []
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             res = await connectors.ingest_google_calendar_batch(events=events, scope=scope)
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -2610,13 +2807,13 @@ def create_app(
         q = request.query_params.get("q", "is:important")
         max_res = int(request.query_params.get("max_results", 15))
         token = request.query_params.get("access_token")
-        return JSONResponse(connectors.search_gmail(query=q, max_results=max_res, access_token=token))
+        return JSONResponse(connectors.search_gmail(query=q, max_results=max_res, access_token=token, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_google_gmail_batch(request: Request) -> JSONResponse:
         try:
             body = await request.json()
             messages = body.get("messages") or []
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             res = await connectors.ingest_gmail_batch(messages=messages, scope=scope)
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -2627,162 +2824,254 @@ def create_app(
         try:
             body = await request.json()
             code = str(body.get("code") or "").strip()
-            redirect_uri = str(body.get("redirect_uri") or f"{m_cfg.public_url.rstrip('/')}/api/connectors/google-workspace/oauth-callback").strip()
-            res = connectors.exchange_google_oauth_code(code=code, redirect_uri=redirect_uri)
+            state = str(body.get("state") or "").strip()
+            if not code or not state:
+                return JSONResponse({"error": "code and state are required"}, status_code=400)
+            flow = _consume_oauth_flow(state, {"connector_google"})
+            res = connectors.exchange_google_oauth_code(
+                code=code, redirect_uri=str(flow["redirect_uri"]),
+                code_verifier=str(flow["pkce_verifier"]),
+                tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_connectors_file_preview(request: Request) -> Response:
+        # SSRF / local-file policy (P0 #2): no arbitrary local paths.
+        # Hosted mode: path= is disabled, operator Drive/cache fallbacks are
+        # disabled, and file_id must belong to the caller's tenant.
+        # Local mode: path= resolves only inside the configured workspace
+        # directory (SUPER_CORTEX_WORKSPACE_DIR, default the db directory),
+        # dotfiles/secrets are blocked, url= goes through the SSRF guard.
+        # Responses are private/no-store, nosniff, attachment for raw bytes
+        # (never inline HTML/SVG).
+        import html as html_lib
         import io
-        import re
         import mimetypes
-        import httpx
+        import re
+        import urllib.parse
         from super_cortex.connectors import _get_file_cache_dir, _extract_docx_content
 
         file_id = request.query_params.get("file_id") or ""
         file_path = request.query_params.get("path") or ""
         url = request.query_params.get("url") or ""
-        requested_format = (request.query_params.get("format") or "").lower()  # "json", "raw", "html"
-        is_download = request.query_params.get("download") in ("1", "true", "yes")
+        requested_format = (request.query_params.get("format") or "").lower()
+        hosted = bool(m_cfg.require_auth)
+        identity = _identity(request)
+        max_bytes = 10 * 1024 * 1024
+        safe_headers = {
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        }
 
         file_bytes = b""
         filename = "document"
         mime_type = ""
 
-        cache_dir = _get_file_cache_dir()
+        def _owned_by_caller(rec: Any) -> bool:
+            if not identity:
+                return True
+            meta = rec.metadata or {}
+            owner = meta.get("tenant_id")
+            if owner:
+                return owner == identity["tenant_id"]
+            scope = str(meta.get("scope") or "")
+            if scope.startswith(f"tenant:{identity['tenant_id']}:"):
+                return True
+            return _legacy_visible(identity)
 
-        # 1. Resolve from file_id (cache, provenance store, or Google Drive)
+        # 1. Resolve from file_id (tenant-owned memory; local cache/Drive
+        #    fallbacks only outside hosted mode)
         if file_id:
             safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "_", file_id)
-            matching_cache = list(cache_dir.glob(f"{safe_id}.*")) + ([cache_dir / safe_id] if (cache_dir / safe_id).exists() else [])
-            if matching_cache:
-                target = matching_cache[0]
-                file_bytes = target.read_bytes()
-                filename = target.name
-            else:
-                try:
-                    rec = cortex.store.get_memory(file_id)
-                    if rec:
-                        source_id = (rec.source_id or "").replace("file://", "").strip()
-                        if source_id:
-                            sp = Path(source_id).resolve()
-                            if sp.is_file():
-                                file_bytes = sp.read_bytes()
-                                filename = sp.name
-                        if not file_bytes and rec.text:
-                            file_bytes = rec.text.encode("utf-8")
-                            filename = Path(source_id).name if source_id else f"{file_id}.md"
-
-                        # Check if memory metadata references a GitHub repository file
-                        if not file_bytes and rec.metadata_json:
-                            try:
-                                meta_gh = json.loads(rec.metadata_json)
-                                gh_repo = meta_gh.get("repo") or meta_gh.get("repo_full_name")
-                                gh_path = meta_gh.get("file_path") or meta_gh.get("filename")
-                                if gh_repo and gh_path:
-                                    try:
-                                        raw_b, fname = connectors.get_github_file_bytes(gh_repo, gh_path)
-                                        if raw_b:
-                                            file_bytes = raw_b
-                                            filename = fname
-                                    except Exception:
-                                        gh_file_res = connectors.get_github_file_content(gh_repo, gh_path)
-                                        if gh_file_res and "content" in gh_file_res:
-                                            file_bytes = gh_file_res["content"].encode("utf-8")
-                                            filename = Path(gh_path).name
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-
-            if not file_bytes:
-                token, _ = connectors._discover_google_access_token()
+            rec = None
+            try:
+                rec = cortex.store.get_memory(file_id)
+                if rec is None:
+                    # Connector-ingested files are previewed by cache id,
+                    # recorded as metadata.file_id on the owning memory.
+                    with cortex.store._get_conn() as conn:
+                        row = conn.execute(
+                            "SELECT id FROM memories WHERE "
+                            "json_extract(metadata_json, '$.file_id') IN (?, ?) LIMIT 1",
+                            (file_id, safe_id),
+                        ).fetchone()
+                    if row:
+                        rec = cortex.store.get_memory(row[0])
+            except Exception:
+                rec = None
+            if rec is not None and not _owned_by_caller(rec):
+                return JSONResponse(
+                    {"error": "File not found or could not be loaded"},
+                    status_code=404, headers=safe_headers,
+                )
+            if rec is not None:
+                # Cached original bytes (PDF/DOCX/image) — served in hosted
+                # mode only because ownership was just established above.
+                cache_dir = _get_file_cache_dir()
+                matching_cache = [
+                    p for p in list(cache_dir.glob(f"{safe_id}.*"))
+                    + ([cache_dir / safe_id] if (cache_dir / safe_id).exists() else [])
+                    if p.is_file() and not is_secret_path(p.name)
+                    and p.stat().st_size <= max_bytes
+                ]
+                if matching_cache:
+                    file_bytes = matching_cache[0].read_bytes()
+                    filename = str((rec.metadata or {}).get("filename") or matching_cache[0].name)
+                source_id = (rec.source_id or "").replace("file://", "").strip()
+                if source_id and not hosted:
+                    try:
+                        file_bytes, resolved = read_workspace_file(
+                            source_id, workspace_dir=connectors.workspace_dir,
+                            max_bytes=max_bytes,
+                        )
+                        filename = resolved.name
+                    except (SSRFError, OSError):
+                        file_bytes = b""
+                if not file_bytes and rec.text:
+                    file_bytes = rec.text.encode("utf-8")
+                    filename = Path(source_id).name if source_id else f"{file_id}.md"
+                if not file_bytes:
+                    meta_gh = rec.metadata or {}
+                    gh_repo = meta_gh.get("repo") or meta_gh.get("repo_full_name")
+                    gh_path = meta_gh.get("file_path") or meta_gh.get("filename")
+                    if gh_repo and gh_path:
+                        try:
+                            raw_b, fname = connectors.get_github_file_bytes(gh_repo, gh_path, tenant_id=_connector_tenant(request))
+                            if raw_b:
+                                file_bytes, filename = raw_b, fname
+                        except Exception:
+                            pass
+            if not file_bytes and not hosted:
+                cache_dir = _get_file_cache_dir()
+                matching_cache = [
+                    p for p in list(cache_dir.glob(f"{safe_id}.*"))
+                    + ([cache_dir / safe_id] if (cache_dir / safe_id).exists() else [])
+                    if p.is_file() and not is_secret_path(p.name)
+                    and p.stat().st_size <= max_bytes
+                ]
+                if matching_cache:
+                    target = matching_cache[0]
+                    file_bytes = target.read_bytes()
+                    filename = target.name
+            if not file_bytes and not hosted:
+                token, _ = connectors._discover_google_access_token(_connector_tenant(request))
                 if token:
                     try:
-                        with httpx.Client(timeout=15.0) as client:
-                            meta_r = client.get(
-                                f"https://www.googleapis.com/drive/v3/files/{file_id}?fields=name,mimeType",
-                                headers={"Authorization": f"Bearer {token}"},
-                            )
-                            if meta_r.status_code == 200:
-                                meta_data = meta_r.json()
-                                filename = meta_data.get("name") or f"{safe_id}"
-                                mime_type = meta_data.get("mimeType") or ""
-
-                            r = client.get(
-                                f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media",
-                                headers={"Authorization": f"Bearer {token}"},
-                            )
-                            if r.status_code == 200:
-                                file_bytes = r.content
-                                suf = Path(filename).suffix
-                                target = cache_dir / f"{safe_id}{suf}"
-                                target.write_bytes(file_bytes)
+                        quoted_id = urllib.parse.quote(file_id, safe="")
+                        meta_r = await safe_request(
+                            "GET",
+                            f"https://www.googleapis.com/drive/v3/files/{quoted_id}",
+                            params={"fields": "name,mimeType"},
+                            headers={"Authorization": f"Bearer {token}"},
+                            local_mode=True, timeout=15.0, max_bytes=256 * 1024,
+                            allowed_content_types=["application/json"],
+                        )
+                        if meta_r.status_code == 200:
+                            meta_data = meta_r.json()
+                            filename = meta_data.get("name") or safe_id
+                            mime_type = meta_data.get("mimeType") or ""
+                        r = await safe_request(
+                            "GET",
+                            f"https://www.googleapis.com/drive/v3/files/{quoted_id}",
+                            params={"alt": "media"},
+                            headers={"Authorization": f"Bearer {token}"},
+                            local_mode=True, timeout=15.0, max_bytes=max_bytes,
+                            allowed_content_types=[
+                                "application/pdf", "application/octet-stream",
+                                "text/*", "image/png", "image/jpeg", "image/gif",
+                                "image/webp",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            ],
+                        )
+                        if r.status_code == 200:
+                            file_bytes = r.content
                     except Exception:
                         pass
 
-        # 2. Resolve from file_path or repo query param if not resolved yet
+        # 2. Resolve from repo+path (GitHub; secret paths blocked inside
+        #    the connector, local checkouts never read in hosted mode)
         repo_param = request.query_params.get("repo") or ""
         if not file_bytes and repo_param and file_path:
             try:
-                raw_b, fname = connectors.get_github_file_bytes(repo_param, file_path)
+                raw_b, fname = connectors.get_github_file_bytes(repo_param, file_path, tenant_id=_connector_tenant(request))
                 if raw_b:
-                    file_bytes = raw_b
-                    filename = fname
+                    file_bytes, filename = raw_b, fname
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=403, headers=safe_headers)
             except Exception:
                 try:
-                    gh_file_res = connectors.get_github_file_content(repo_param, file_path)
+                    gh_file_res = connectors.get_github_file_content(repo_param, file_path, tenant_id=_connector_tenant(request))
                     if gh_file_res and "content" in gh_file_res:
                         file_bytes = gh_file_res["content"].encode("utf-8")
                         filename = Path(file_path).name
+                except ValueError as exc:
+                    return JSONResponse({"error": str(exc)}, status_code=403, headers=safe_headers)
                 except Exception:
                     pass
 
-        if not file_bytes and file_path:
-            clean_path = file_path.replace("file://", "").strip()
-            p = Path(clean_path).resolve()
-            is_allowed = any(
-                str(p).startswith(str(prefix))
-                for prefix in [Path.home(), Path("/mnt/storage"), Path("/tmp")]
-            )
-            if is_allowed and p.is_file():
-                file_bytes = p.read_bytes()
-                filename = p.name
-            else:
-                base_dirs = [
-                    Path.home() / "Documents",
-                    Path.home() / "Documents" / "Business",
-                    Path.home() / "Projects",
-                    Path("/mnt/storage/xibalba/Projects"),
-                ]
-                for bdir in base_dirs:
-                    cand = (bdir / clean_path).resolve()
-                    if cand.is_file():
-                        file_bytes = cand.read_bytes()
-                        filename = cand.name
-                        break
-                    fname = Path(clean_path).name
-                    matches = list(bdir.glob(f"**/{fname}"))
-                    if matches and matches[0].is_file():
-                        file_bytes = matches[0].read_bytes()
-                        filename = matches[0].name
-                        break
-
-        # 3. Resolve from url if not resolved yet
-        if not file_bytes and url and (url.startswith("https://") or url.startswith("http://")):
+        # 3. Local path: hosted-disabled; local workspace allowlist only
+        if not file_bytes and file_path and not repo_param:
+            if hosted:
+                return JSONResponse(
+                    {"error": "Local path preview is disabled in hosted mode"},
+                    status_code=403, headers=safe_headers,
+                )
             try:
-                with httpx.Client(timeout=15.0, follow_redirects=True) as client:
-                    r = client.get(url)
-                    if r.status_code == 200:
-                        file_bytes = r.content
-                        filename = url.split("?")[0].split("/")[-1] or "download"
-                        mime_type = r.headers.get("content-type", "").split(";")[0].strip()
+                file_bytes, resolved = read_workspace_file(
+                    file_path, workspace_dir=connectors.workspace_dir,
+                    max_bytes=max_bytes,
+                )
+                filename = resolved.name
+            except SSRFError as exc:
+                status = 404 if "not found" in str(exc).lower() else 403
+                return JSONResponse({"error": str(exc)}, status_code=status, headers=safe_headers)
+            except OSError:
+                return JSONResponse(
+                    {"error": "File not found or could not be loaded"},
+                    status_code=404, headers=safe_headers,
+                )
+
+        # 4. Remote URL through the SSRF guard
+        if not file_bytes and url:
+            try:
+                r = await safe_request(
+                    "GET", url,
+                    local_mode=not hosted, timeout=15.0, max_bytes=max_bytes,
+                    allowed_content_types=[
+                        "text/plain", "text/markdown", "text/csv",
+                        "application/json", "application/pdf",
+                        "application/octet-stream",
+                        "image/png", "image/jpeg", "image/gif", "image/webp",
+                        "image/bmp", "image/x-icon",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    ],
+                )
+            except SSRFError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400, headers=safe_headers)
             except Exception:
-                pass
+                return JSONResponse(
+                    {"error": "File not found or could not be loaded"},
+                    status_code=502, headers=safe_headers,
+                )
+            if r.status_code == 200:
+                file_bytes = r.content
+                filename = Path(urllib.parse.urlparse(r.url).path).name or "download"
+                mime_type = r.headers.get("content-type", "").split(";")[0].strip()
+
+        if file_bytes and is_secret_path(filename):
+            return JSONResponse(
+                {"error": "Dotfiles and secret-bearing files cannot be previewed"},
+                status_code=403, headers=safe_headers,
+            )
+        if len(file_bytes) > max_bytes:
+            return JSONResponse(
+                {"error": "File exceeds the 10 MiB preview cap"},
+                status_code=413, headers=safe_headers,
+            )
 
         if not file_bytes:
-            # Fallback for legacy PDF requests: return placeholder PDF
             if requested_format == "pdf" or filename.lower().endswith(".pdf"):
                 try:
                     from pypdf import PdfWriter
@@ -2794,17 +3083,23 @@ def create_app(
                     filename = "preview_placeholder.pdf"
                     mime_type = "application/pdf"
                 except Exception:
-                    return JSONResponse({"error": "File not found or could not be loaded"}, status_code=404)
+                    return JSONResponse(
+                        {"error": "File not found or could not be loaded"},
+                        status_code=404, headers=safe_headers,
+                    )
             else:
-                return JSONResponse({"error": "File not found or could not be loaded", "file_id": file_id, "path": file_path}, status_code=404)
+                return JSONResponse(
+                    {"error": "File not found or could not be loaded"},
+                    status_code=404, headers=safe_headers,
+                )
 
         suf = Path(filename).suffix.lower()
         text_exts = {
             ".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml",
-            ".toml", ".ini", ".cfg", ".env", ".lock", ".gitignore", ".gitattributes",
+            ".toml", ".ini", ".cfg", ".lock",
             ".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".go", ".c", ".cpp", ".h",
             ".hpp", ".java", ".proto", ".sql", ".sh", ".bash", ".zsh", ".xml",
-            ".log", ".html", ".htm", ".css", ".scss", ".less", ".diff", ".patch"
+            ".log", ".html", ".htm", ".css", ".scss", ".less", ".diff", ".patch",
         }
         if not mime_type:
             mime_type, _ = mimetypes.guess_type(filename)
@@ -2821,7 +3116,10 @@ def create_app(
         is_pdf = suf == ".pdf" or mime_type == "application/pdf"
         is_docx = suf == ".docx" or "wordprocessingml" in mime_type
         is_md = suf in (".md", ".markdown") or mime_type == "text/markdown"
-        is_image = suf in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico") or mime_type.startswith("image/")
+        is_svg = suf == ".svg" or mime_type == "image/svg+xml"
+        is_image = suf in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico") or (
+            mime_type.startswith("image/") and not is_svg
+        )
         is_html = suf in (".html", ".htm") or mime_type == "text/html"
         is_text = (
             mime_type.startswith("text/")
@@ -2839,7 +3137,7 @@ def create_app(
             kind = "docx"
         elif is_md:
             kind = "markdown"
-        elif is_image:
+        elif is_image or is_svg:
             kind = "image"
         elif is_html:
             kind = "html"
@@ -2853,7 +3151,10 @@ def create_app(
                 "kind": kind,
                 "mime_type": mime_type,
                 "size": len(file_bytes),
-                "raw_url": f"/api/connectors/file/preview?{request.query_params}",
+                "raw_url": (
+                    f"/api/connectors/file/preview?file_id={urllib.parse.quote(file_id, safe='')}"
+                    if file_id else "/api/connectors/file/preview"
+                ),
             }
             if is_docx:
                 plain_txt, html_doc, p_count = _extract_docx_content(file_bytes)
@@ -2861,19 +3162,19 @@ def create_app(
                 res_payload["html"] = html_doc
                 res_payload["paragraphs"] = p_count
             elif is_md or is_text or is_html:
-                txt_content = file_bytes.decode("utf-8", errors="replace")
-                res_payload["text"] = txt_content
-                if is_html:
-                    res_payload["html"] = txt_content
-            return JSONResponse(res_payload)
+                # Raw HTML is returned as text only, never as an "html"
+                # field a viewer might inject into the page.
+                res_payload["text"] = file_bytes.decode("utf-8", errors="replace")
+            return JSONResponse(res_payload, headers=safe_headers)
 
         if requested_format == "html" and is_docx:
             _, html_doc, _ = _extract_docx_content(file_bytes)
+            safe_name = html_lib.escape(filename)
             styled_html = f"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>{filename}</title>
+<title>{safe_name}</title>
 <style>
 body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f19; color: #e2e8f0; padding: 2.5rem; max-width: 880px; margin: 0 auto; line-height: 1.7; }}
 h1 {{ color: #38bdf8; border-bottom: 1px solid #334155; padding-bottom: 0.5rem; margin-top: 1.5rem; }}
@@ -2885,20 +3186,30 @@ em {{ color: #94a3b8; }}
 </style>
 </head>
 <body>
-<div style="font-size:0.75rem; color:#64748b; margin-bottom:1.5rem; border-bottom:1px solid #1e293b; padding-bottom:0.75rem; font-family:monospace;">DOCX Document Preview: {filename} ({len(file_bytes)} bytes)</div>
+<div style="font-size:0.75rem; color:#64748b; margin-bottom:1.5rem; border-bottom:1px solid #1e293b; padding-bottom:0.75rem; font-family:monospace;">DOCX Document Preview: {safe_name} ({len(file_bytes)} bytes)</div>
 {html_doc}
 </body>
 </html>"""
-            return Response(content=styled_html, media_type="text/html", headers={"Content-Type": "text/html; charset=utf-8"})
+            return Response(
+                content=styled_html, media_type="text/html",
+                headers={
+                    **safe_headers,
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+                },
+            )
 
-        disposition = "attachment" if is_download else "inline"
+        # Raw bytes: always attachment (never inline HTML/SVG), nosniff,
+        # private/no-store. HTML/SVG additionally downgraded to text/plain.
+        raw_mime = "text/plain" if (is_html or is_svg) else mime_type
+        safe_filename = re.sub(r'[^A-Za-z0-9._-]', "_", filename) or "download"
         return Response(
             content=file_bytes,
-            media_type=mime_type,
+            media_type=raw_mime,
             headers={
-                "Content-Disposition": f'{disposition}; filename="{filename}"',
-                "Content-Type": mime_type,
-                "Cache-Control": "public, max-age=3600",
+                **safe_headers,
+                "Content-Disposition": f'attachment; filename="{safe_filename}"',
+                "Content-Type": raw_mime,
             },
         )
 
@@ -2906,8 +3217,25 @@ em {{ color: #94a3b8; }}
         return await api_connectors_file_preview(request)
 
     async def api_connectors_google_oauth_url(request: Request) -> JSONResponse:
-        redirect_uri = request.query_params.get("redirect_uri") or f"{m_cfg.public_url.rstrip('/')}/api/connectors/google-workspace/oauth-callback"
-        return JSONResponse(connectors.get_google_oauth_url(redirect_uri))
+        default_uri = f"{m_cfg.public_url.rstrip('/')}/api/connectors/google-workspace/oauth-callback"
+        redirect_uri = _validate_redirect_to(
+            request, request.query_params.get("redirect_uri") or "", default_uri)
+        if redirect_uri is None:
+            return JSONResponse({"error": "redirect_uri is not an allowed origin"}, status_code=400)
+        started = _start_oauth_flow(
+            purpose="connector_google", provider="google",
+            redirect_to="/#console", redirect_uri=redirect_uri,
+            tenant_id=(_identity(request) or {}).get("tenant_id"))
+        if started is None:
+            return _oauth_secret_error()
+        state, _nonce, challenge = started
+        res = connectors.get_google_oauth_url(redirect_uri, state=state, code_challenge=challenge, tenant_id=_connector_tenant(request))
+        # Google client config may substitute an approved redirect URI; the
+        # stored flow must match the URI actually sent to Google.
+        flow = _oauth_flows.peek(_flow_id_from_state(state))
+        if flow is not None and res.get("redirect_uri"):
+            flow["redirect_uri"] = str(res["redirect_uri"])
+        return JSONResponse({**res, "state": state})
 
     async def api_connectors_google_workspace(request: Request) -> JSONResponse:
         try:
@@ -2915,8 +3243,9 @@ em {{ color: #94a3b8; }}
             res = await connectors.ingest_google_workspace(
                 mode=str(body.get("mode") or "doc_url"),
                 target=str(body.get("target") or body.get("url") or body.get("doc_id") or ""),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
                 access_token=body.get("access_token"),
+                tenant_id=_connector_tenant(request),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -2926,13 +3255,13 @@ em {{ color: #94a3b8; }}
     async def api_connectors_github_tree(request: Request) -> JSONResponse:
         repo = request.query_params.get("repo", "XibalbaTechSol/super-cortex").strip()
         branch = request.query_params.get("branch", "").strip()
-        return JSONResponse(connectors.get_github_tree(repo=repo, branch=branch))
+        return JSONResponse(connectors.get_github_tree(repo=repo, branch=branch, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_github_file(request: Request) -> JSONResponse:
         repo = request.query_params.get("repo", "XibalbaTechSol/super-cortex").strip()
         f_path = request.query_params.get("path", "README.md").strip()
         try:
-            return JSONResponse(connectors.get_github_file_content(repo=repo, path=f_path))
+            return JSONResponse(connectors.get_github_file_content(repo=repo, path=f_path, tenant_id=_connector_tenant(request)))
         except FileNotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except Exception as e:
@@ -2941,34 +3270,34 @@ em {{ color: #94a3b8; }}
     async def api_connectors_github_commits(request: Request) -> JSONResponse:
         repo = request.query_params.get("repo", "XibalbaTechSol/super-cortex").strip()
         limit = int(request.query_params.get("limit", 30))
-        return JSONResponse(connectors.get_github_commits(repo=repo, limit=limit))
+        return JSONResponse(connectors.get_github_commits(repo=repo, limit=limit, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_github_prs(request: Request) -> JSONResponse:
         repo = request.query_params.get("repo", "XibalbaTechSol/super-cortex").strip()
         limit = int(request.query_params.get("limit", 30))
-        return JSONResponse(connectors.get_github_prs(repo=repo, limit=limit))
+        return JSONResponse(connectors.get_github_prs(repo=repo, limit=limit, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_github_issues(request: Request) -> JSONResponse:
         repo = request.query_params.get("repo", "XibalbaTechSol/super-cortex").strip()
         limit = int(request.query_params.get("limit", 30))
-        return JSONResponse(connectors.get_github_issues(repo=repo, limit=limit))
+        return JSONResponse(connectors.get_github_issues(repo=repo, limit=limit, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_github_repos(request: Request) -> JSONResponse:
         owner = request.query_params.get("owner", "XibalbaTechSol").strip() or "XibalbaTechSol"
-        return JSONResponse(connectors.list_github_repos(owner=owner, limit=15))
+        return JSONResponse(connectors.list_github_repos(owner=owner, limit=15, tenant_id=_connector_tenant(request)))
 
     async def api_connectors_github_search(request: Request) -> JSONResponse:
         q = request.query_params.get("q") or request.query_params.get("query") or ""
         sort = request.query_params.get("sort", "stars")
         limit = int(request.query_params.get("limit", 15))
-        items = connectors.search_github_repos(query=q, sort=sort, limit=limit)
+        items = connectors.search_github_repos(query=q, sort=sort, limit=limit, tenant_id=_connector_tenant(request))
         return JSONResponse({"items": items, "count": len(items), "query": q})
 
     async def api_connectors_github_repo(request: Request) -> JSONResponse:
         try:
             body = await request.json()
             repo = str(body.get("repo") or "").strip()
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             token = body.get("token") or body.get("github_token")
             sync_files = bool(body.get("sync_files", True))
             sync_prs = bool(body.get("sync_prs", True))
@@ -2980,6 +3309,7 @@ em {{ color: #94a3b8; }}
                 sync_files=sync_files,
                 sync_prs=sync_prs,
                 sync_commits=sync_commits,
+                tenant_id=_connector_tenant(request),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -2987,15 +3317,33 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_connectors_github_oauth_url(request: Request) -> JSONResponse:
-        redirect_uri = request.query_params.get("redirect_uri") or f"{m_cfg.public_url.rstrip('/')}/api/managed/oauth/github/callback"
-        return JSONResponse(connectors.get_github_oauth_url(redirect_uri))
+        default_uri = f"{m_cfg.public_url.rstrip('/')}/api/connectors/github/oauth-callback"
+        redirect_uri = _validate_redirect_to(
+            request, request.query_params.get("redirect_uri") or "", default_uri)
+        if redirect_uri is None:
+            return JSONResponse({"error": "redirect_uri is not an allowed origin"}, status_code=400)
+        started = _start_oauth_flow(
+            purpose="connector_github", provider="github",
+            redirect_to="/#console", redirect_uri=redirect_uri,
+            tenant_id=(_identity(request) or {}).get("tenant_id"))
+        if started is None:
+            return _oauth_secret_error()
+        state, _nonce, challenge = started
+        res = connectors.get_github_oauth_url(redirect_uri, state=state, code_challenge=challenge, tenant_id=_connector_tenant(request))
+        return JSONResponse({**res, "state": state})
 
     async def api_connectors_github_oauth_exchange(request: Request) -> JSONResponse:
         try:
             body = await request.json()
             code = str(body.get("code") or "").strip()
-            redirect_uri = str(body.get("redirect_uri") or f"{m_cfg.public_url.rstrip('/')}/api/managed/oauth/github/callback").strip()
-            res = connectors.exchange_github_oauth_code(code=code, redirect_uri=redirect_uri)
+            state = str(body.get("state") or "").strip()
+            if not code or not state:
+                return JSONResponse({"error": "code and state are required"}, status_code=400)
+            flow = _consume_oauth_flow(state, {"connector_github"})
+            res = connectors.exchange_github_oauth_code(
+                code=code, redirect_uri=str(flow["redirect_uri"]),
+                code_verifier=str(flow["pkce_verifier"]),
+                tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -3005,11 +3353,12 @@ em {{ color: #94a3b8; }}
             body = await request.json()
             res = await connectors.ingest_github(
                 repo=str(body.get("repo") or "XibalbaTechSol/super-cortex"),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
                 include_readme=bool(body.get("include_readme", True)),
                 include_commits=bool(body.get("include_commits", True)),
                 include_prs=bool(body.get("include_prs", True)),
                 include_issues=bool(body.get("include_issues", False)),
+                tenant_id=_connector_tenant(request),
                 github_token=body.get("github_token"),
             )
             await broadcast_event("connector_synced", res)
@@ -3022,13 +3371,15 @@ em {{ color: #94a3b8; }}
         url = body.get("url")
         if not url:
             return JSONResponse({"error": "url is required"}, status_code=400)
-        scope = body.get("scope", "shared")
+        scope = _connector_scope(request, body.get("scope"))
         agent_id = body.get("agent_id")
         tags = body.get("tags", [])
         try:
             res = await connectors.ingest_url(url=url, scope=scope, agent_id=agent_id, tags=tags)
             await broadcast_event("url_ingested", res)
             return JSONResponse(res)
+        except SSRFError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -3038,7 +3389,7 @@ em {{ color: #94a3b8; }}
         content = body.get("content", "")
         if not content:
             return JSONResponse({"error": "content is required"}, status_code=400)
-        scope = body.get("scope", "shared")
+        scope = _connector_scope(request, body.get("scope"))
         agent_id = body.get("agent_id")
         tags = body.get("tags", [])
         res = await connectors.ingest_file(filename=filename, content=content, scope=scope, agent_id=agent_id, tags=tags)
@@ -3052,7 +3403,7 @@ em {{ color: #94a3b8; }}
                 directory_path=str(body.get("directory_path") or body.get("path") or "~/Documents"),
                 glob_pattern=str(body.get("glob_pattern") or "*.md"),
                 max_files=int(body.get("max_files", 8)),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3067,7 +3418,7 @@ em {{ color: #94a3b8; }}
                 delimiter=str(body.get("delimiter") or ","),
                 has_header=bool(body.get("has_header", True)),
                 source_name=str(body.get("source_name") or "csv_upload"),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3080,7 +3431,7 @@ em {{ color: #94a3b8; }}
             res = await connectors.ingest_triples(
                 triples=body.get("triples") or [],
                 source_name=str(body.get("source_name") or "triples_ingest"),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3097,7 +3448,7 @@ em {{ color: #94a3b8; }}
                 abstract=str(body.get("abstract") or ""),
                 pmid=str(body.get("pmid") or ""),
                 max_results=int(body.get("max_results", 3)),
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3110,7 +3461,7 @@ em {{ color: #94a3b8; }}
             bundle = body.get("bundle") or body
             res = await connectors.ingest_fhir_bundle(
                 bundle=bundle,
-                scope=str(body.get("scope") or "shared"),
+                scope=_connector_scope(request, body.get("scope")),
             )
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3129,7 +3480,7 @@ em {{ color: #94a3b8; }}
             body = await request.json()
             paper = body.get("paper") or body
             link_to_node_id = body.get("link_to_node_id") or body.get("node_id")
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             res = await connectors.ingest_literature_and_link(paper=paper, link_to_node_id=link_to_node_id, scope=scope)
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3147,7 +3498,7 @@ em {{ color: #94a3b8; }}
         try:
             body = await request.json()
             ds_id = str(body.get("dataset_id") or "demo_ai_control")
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             res = await connectors.ingest_public_dataset(dataset_id=ds_id, scope=scope)
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -3157,10 +3508,10 @@ em {{ color: #94a3b8; }}
     async def api_connectors_public_datasets_sparql(request: Request) -> JSONResponse:
         try:
             body = await request.json()
-            q = str(body.get("query") or "")
+            q = str(body.get("query") or body.get("sparql_query") or "")
             endpoint = str(body.get("endpoint") or "https://query.wikidata.org/sparql")
             name = str(body.get("name") or "Wikidata Query")
-            scope = str(body.get("scope") or "shared")
+            scope = _connector_scope(request, body.get("scope"))
             res = await connectors.query_and_ingest_sparql(endpoint_url=endpoint, sparql_query=q, dataset_name=name, scope=scope)
             await broadcast_event("connector_synced", res)
             return JSONResponse(res)
@@ -4248,12 +4599,141 @@ em {{ color: #94a3b8; }}
         except PermissionError as exc:
             return JSONResponse({"error": str(exc)}, status_code=401)
 
-    snapshot_sync = SupabaseSnapshotSync()
+    snapshot_sync = SupabaseSnapshotSync(hosted=bool(m_cfg.require_auth))
     auth0_verifier = Auth0Verifier()
     supabase_verifier = SupabaseAuthVerifier(
         supabase_url=managed.config.supabase_url,
         audience=managed.config.supabase_jwt_audience,
     )
+
+    # --- OAuth hardening (P1#8) -------------------------------------------
+    # PKCE verifiers, nonces and validated redirect targets live server-side
+    # in _oauth_flows; the signed `state` carries only an opaque flow id.
+    _oauth_flows = OAuthFlowStore()
+    _local_oauth_secret = secrets.token_urlsafe(32)  # local mode only
+
+    def _oauth_state_secret() -> str | None:
+        """Dedicated state-signing secret. Required (≥32 chars) when hosted;
+        local mode falls back to a per-process random secret. Never a
+        hard-coded value, never the Stripe webhook secret."""
+        configured = (
+            os.getenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "").strip()
+            or os.getenv("CORTEX_OAUTH_STATE_SECRET", "").strip()
+        )
+        if configured:
+            if m_cfg.require_auth and len(configured) < 32:
+                return None
+            return configured
+        if m_cfg.require_auth:
+            return None
+        return _local_oauth_secret
+
+    def _oauth_secret_error() -> JSONResponse:
+        return JSONResponse(
+            {"error": "OAuth is not configured: set SUPER_CORTEX_OAUTH_STATE_SECRET "
+                      "(>=32 chars) on this deployment"},
+            status_code=503,
+        )
+
+    def _validate_redirect_to(request: Request, raw: str, default: str) -> str | None:
+        """Validate a post-login redirect against our own origin / allowlist.
+
+        Relative paths are resolved against the public origin. Absolute URLs
+        must match the public_url origin, the request's own origin, or an
+        origin in SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS (comma-separated).
+        Returns None for anything else (open-redirect / scheme tricks).
+        """
+        from urllib.parse import urlparse
+
+        candidate = (raw or "").strip()
+        if not candidate:
+            return default
+        if any(ord(ch) < 0x20 for ch in candidate) or "\\" in candidate:
+            return None
+        public = urlparse(managed.config.public_url or default)
+        if candidate.startswith("/"):
+            if candidate.startswith("//"):
+                return None
+            return f"{public.scheme}://{public.netloc}{candidate}"
+        parsed = urlparse(candidate)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username:
+            return None
+        allowed: set[tuple[str, str]] = set()
+        if public.netloc:
+            allowed.add((public.scheme, public.netloc.lower()))
+        host = request.headers.get("host", "")
+        if host:
+            scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
+            allowed.add((scheme, host.lower()))
+            if not m_cfg.require_auth:
+                allowed.add(("http", host.lower()))
+                allowed.add(("https", host.lower()))
+        for origin in os.getenv("SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS", "").split(","):
+            origin = origin.strip()
+            if origin:
+                o = urlparse(origin)
+                if o.scheme in {"http", "https"} and o.netloc:
+                    allowed.add((o.scheme, o.netloc.lower()))
+        if (parsed.scheme, parsed.netloc.lower()) not in allowed:
+            return None
+        if parsed.scheme == "http" and m_cfg.require_auth and \
+                (parsed.hostname or "") not in {"localhost", "127.0.0.1", "::1"}:
+            return None
+        path = parsed.path or "/"
+        query = f"?{parsed.query}" if parsed.query else ""
+        return f"{parsed.scheme}://{parsed.netloc}{path}{query}"
+
+    def _start_oauth_flow(
+        *,
+        purpose: str,
+        provider: str,
+        redirect_to: str,
+        redirect_uri: str,
+        tenant_id: str | None = None,
+    ) -> tuple[str, str, str] | None:
+        """Create a server-side flow; return (state, nonce, code_challenge)."""
+        secret = _oauth_state_secret()
+        if secret is None:
+            return None
+        verifier, challenge = generate_pkce()
+        nonce = secrets.token_urlsafe(24)
+        flow_id = _oauth_flows.create({
+            "purpose": purpose,
+            "provider": provider,
+            "redirect_to": redirect_to,
+            "redirect_uri": redirect_uri,
+            "pkce_verifier": verifier,
+            "nonce": nonce,
+            "tenant_id": tenant_id,
+        })
+        state = sign_oauth_state(
+            {"provider": provider, "purpose": purpose, "flow_id": flow_id}, secret)
+        return state, nonce, challenge
+
+    def _consume_oauth_flow(state: str, purposes: set[str]) -> dict[str, Any]:
+        """Verify signed state and consume its server-side flow exactly once."""
+        secret = _oauth_state_secret()
+        if secret is None:
+            raise ValueError("OAuth state signing secret is not configured")
+        payload = verify_oauth_state(state, secret)
+        if payload.get("purpose") not in purposes:
+            raise ValueError("OAuth state purpose mismatch")
+        flow = _oauth_flows.pop(str(payload.get("flow_id") or ""))
+        if flow is None:
+            raise ValueError("OAuth flow expired, unknown, or already used")
+        if flow.get("purpose") != payload.get("purpose") or \
+                flow.get("provider") != payload.get("provider"):
+            raise ValueError("OAuth flow mismatch")
+        return flow
+
+    def _flow_id_from_state(state: str) -> str:
+        secret = _oauth_state_secret()
+        if secret is None:
+            return ""
+        try:
+            return str(verify_oauth_state(state, secret).get("flow_id") or "")
+        except Exception:
+            return ""
 
     def _build_oauth_provider(provider_name: str, redirect_uri: str) -> GoogleOAuthProvider | GitHubOAuthProvider:
         p = provider_name.strip().lower()
@@ -4271,81 +4751,13 @@ em {{ color: #94a3b8; }}
             )
         raise ValueError(f"Unsupported OAuth provider: {provider_name}")
 
-    async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
-        provider_name = str(request.path_params.get("provider") or "google").lower()
-        if provider_name == "auth0":
-            provider_name = str(request.query_params.get("provider") or "google").lower()
-        redirect_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/{provider_name}/callback"
-        try:
-            provider = _build_oauth_provider(provider_name, redirect_uri)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
-        mode = request.query_params.get("mode", "")
-        scheme = request.headers.get("x-forwarded-proto") or request.url.scheme
-        req_origin = f"{scheme}://{request.headers.get('host')}" if request.headers.get("host") else managed.config.public_url
-        default_redirect = f"{(managed.config.public_url or req_origin).rstrip('/')}/"
-        redirect_to = str(request.query_params.get("redirect_to") or default_redirect)
-
-        # Prefer Auth0 Universal Login when configured (falls back to Supabase if disabled)
-        if auth0_verifier.configured and request.query_params.get("broker", "") != "supabase" and mode != "direct":
-            auth_url = auth0_verifier.get_authorization_url(
-                provider_name,
-                redirect_to,
-                nonce=secrets.token_hex(16),
-            )
-            if request.query_params.get("json") in {"1", "true"} or request.query_params.get("redirect") in {"0", "false"}:
-                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "auth0"})
-            return RedirectResponse(auth_url, status_code=303)
-
-        # Fallback: shared Supabase Auth broker
-        if managed.config.supabase_url and (mode != "direct" or not provider.configured):
-            auth_url = supabase_verifier.get_authorization_url(provider_name, redirect_to)
-            if request.query_params.get("json") in {"1", "true"} or request.query_params.get("redirect") in {"0", "false"}:
-                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "supabase"})
-            return RedirectResponse(auth_url, status_code=303)
-
-        if not provider.configured:
-            return JSONResponse(
-                {"error": f"{provider_name.title()} OAuth is not configured on this deployment"},
-                status_code=503,
-            )
-        verifier, challenge = generate_pkce()
-        state = sign_oauth_state(
-            {"provider": provider_name, "pkce_verifier": verifier},
-            managed.config.stripe_webhook_secret or "super-cortex-oauth-secret",
-        )
-        url = provider.build_authorize_url(state=state, code_challenge=challenge)
-        if request.query_params.get("json") in {"1", "true"} or request.query_params.get("redirect") in {"0", "false"}:
-            return JSONResponse({"provider": provider_name, "authorize_url": url, "authorization_url": url, "state": state})
-        return RedirectResponse(url, status_code=302)
-
-    async def api_supabase_session(request: Request) -> JSONResponse:
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
-        presented_token = str(body.get("id_token") or body.get("access_token") or "").strip()
-        if not presented_token:
-            return JSONResponse({"error": "id_token or access_token is required"}, status_code=400)
-        claims: dict[str, Any] | None = None
-        if auth0_verifier.configured:
-            try:
-                claims = auth0_verifier.verify_token(presented_token)
-            except Auth0Error:
-                claims = None
-        if claims is None:
-            try:
-                claims = supabase_verifier.verify_token(str(body.get("access_token") or presented_token).strip())
-            except SupabaseAuthError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=401)
-
+    def _login_from_claims(claims: dict[str, Any]) -> dict[str, Any]:
         sub = str(claims.get("sub") or "").strip()
         email = str(claims.get("email") or "").strip().lower()
         if not email and sub:
             email = f"{sub.replace('|', '.')}@auth0.local"
         if not email or not sub:
-            return JSONResponse({"error": "Authentication token missing email or subject"}, status_code=400)
+            raise ValueError("Authentication token missing email or subject")
         user_meta = claims.get("user_metadata") or {}
         app_meta = claims.get("app_metadata") or {}
         display_name = str(
@@ -4357,53 +4769,234 @@ em {{ color: #94a3b8; }}
             or email.split("@")[0]
         ).strip()
         provider = str(claims.get("provider") or app_meta.get("provider") or ("github" if "github" in sub.lower() else "google")).strip()
-
-        result = managed.oauth_login_or_register(
+        return managed.oauth_login_or_register(
             provider=provider,
             provider_user_id=sub,
             email=email,
             display_name=display_name,
         )
+
+    def _session_json_response(result: dict[str, Any]) -> JSONResponse:
+        """Session JSON without the session token: the HttpOnly cookie is
+        the credential; the body must not duplicate it for JS/logs to leak."""
         resp = JSONResponse({
             "ok": True,
             "account": result["account"],
             "tenant_id": result["account"]["profile_id"],
             "csrf_token": result["session"]["csrf_token"],
-            "access_token": result["session"]["token"],
         })
         _attach_session_cookie(resp, result["session"]["token"])
         return resp
 
+    def _post_login_redirect(redirect_to: str) -> str:
+        from urllib.parse import urlparse
+
+        if urlparse(redirect_to).path in {"", "/"} and "#" not in redirect_to:
+            return redirect_to.rstrip("/") + "/#console"
+        return redirect_to
+
+    async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
+        provider_name = str(request.path_params.get("provider") or "google").lower()
+        if provider_name == "auth0":
+            provider_name = str(request.query_params.get("provider") or "google").lower()
+        if provider_name not in {"google", "github"}:
+            return JSONResponse({"error": f"Unsupported OAuth provider: {provider_name}"}, status_code=400)
+        mode = request.query_params.get("mode", "")
+        default_redirect = f"{managed.config.public_url.rstrip('/')}/"
+        redirect_to = _validate_redirect_to(
+            request, str(request.query_params.get("redirect_to") or ""), default_redirect)
+        if redirect_to is None:
+            return JSONResponse({"error": "redirect_to is not an allowed origin"}, status_code=400)
+        want_json = request.query_params.get("json") in {"1", "true"} or \
+            request.query_params.get("redirect") in {"0", "false"}
+
+        # Prefer Auth0 Universal Login: authorization-code + PKCE with a
+        # server callback (no implicit tokens in the URL fragment). The
+        # callback URI must be in the Auth0 app's Allowed Callback URLs.
+        if auth0_verifier.configured and request.query_params.get("broker", "") != "supabase" and mode != "direct":
+            callback_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/auth0/callback"
+            started = _start_oauth_flow(
+                purpose="login_auth0", provider=provider_name,
+                redirect_to=redirect_to, redirect_uri=callback_uri)
+            if started is None:
+                return _oauth_secret_error()
+            state, nonce, challenge = started
+            auth_url = auth0_verifier.get_authorization_url(
+                provider_name, callback_uri,
+                nonce=nonce, state=state, code_challenge=challenge,
+            )
+            if want_json:
+                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "auth0", "state": state})
+            return RedirectResponse(auth_url, status_code=303)
+
+        redirect_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/{provider_name}/callback"
+        try:
+            provider = _build_oauth_provider(provider_name, redirect_uri)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+        # Fallback: shared Supabase Auth broker. Supabase returns tokens in
+        # the fragment (implicit) — residual risk; we bind the flow with a
+        # single-use state carried in redirect_to and verified at session
+        # exchange, and redirect_to itself is origin-validated above.
+        if managed.config.supabase_url and (mode != "direct" or not provider.configured):
+            started = _start_oauth_flow(
+                purpose="login_supabase", provider=provider_name,
+                redirect_to=redirect_to, redirect_uri=redirect_to)
+            if started is None:
+                return _oauth_secret_error()
+            state, _nonce, _challenge = started
+            separator = "&" if "?" in redirect_to else "?"
+            auth_url = supabase_verifier.get_authorization_url(
+                provider_name, f"{redirect_to}{separator}oauth_state={state}")
+            if want_json:
+                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "supabase", "state": state})
+            return RedirectResponse(auth_url, status_code=303)
+
+        if not provider.configured:
+            return JSONResponse(
+                {"error": f"{provider_name.title()} OAuth is not configured on this deployment"},
+                status_code=503,
+            )
+        started = _start_oauth_flow(
+            purpose="login_direct", provider=provider_name,
+            redirect_to=redirect_to, redirect_uri=redirect_uri)
+        if started is None:
+            return _oauth_secret_error()
+        state, nonce, challenge = started
+        if provider_name == "google":
+            url = provider.build_authorize_url(state=state, code_challenge=challenge, nonce=nonce)  # type: ignore[attr-defined]
+        else:
+            url = provider.build_authorize_url(state=state, code_challenge=challenge)
+        if want_json:
+            return JSONResponse({"provider": provider_name, "authorize_url": url, "authorization_url": url, "state": state})
+        return RedirectResponse(url, status_code=302)
+
+    async def api_supabase_session(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+
+        # Authorization-code completion (Auth0 redirecting to the site root
+        # under a legacy callback allowlist, completed by the viewer).
+        code = str(body.get("code") or "").strip()
+        state = str(body.get("state") or body.get("oauth_state") or "").strip()
+        if code:
+            if not state:
+                return JSONResponse({"error": "OAuth state is required with code"}, status_code=400)
+            try:
+                flow = _consume_oauth_flow(state, {"login_auth0"})
+                claims = auth0_verifier.exchange_code(
+                    code,
+                    redirect_uri=str(flow["redirect_uri"]),
+                    code_verifier=str(flow["pkce_verifier"]),
+                    expected_nonce=str(flow["nonce"]),
+                )
+                return _session_json_response(_login_from_claims(claims))
+            except Exception as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+
+        presented_token = str(body.get("id_token") or body.get("access_token") or "").strip()
+        if not presented_token:
+            return JSONResponse({"error": "id_token or access_token is required"}, status_code=400)
+        # When the flow was initiated here, its single-use state must be
+        # presented and (for Auth0 ID tokens) the nonce must match.
+        expected_nonce = ""
+        if state:
+            try:
+                flow = _consume_oauth_flow(state, {"login_auth0", "login_supabase"})
+                expected_nonce = str(flow["nonce"])
+            except Exception as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+        claims = None
+        if auth0_verifier.configured:
+            try:
+                claims = auth0_verifier.verify_token(
+                    presented_token, expected_nonce=expected_nonce)
+            except Auth0Error:
+                claims = None
+                if expected_nonce and str(body.get("id_token") or "").strip():
+                    return JSONResponse(
+                        {"error": "Auth0 ID token verification failed"}, status_code=401)
+        if claims is None:
+            try:
+                claims = supabase_verifier.verify_token(str(body.get("access_token") or presented_token).strip())
+            except SupabaseAuthError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+            presented_nonce = str(claims.get("nonce") or "")
+            if expected_nonce and presented_nonce and presented_nonce != expected_nonce:
+                return JSONResponse({"error": "OAuth nonce mismatch"}, status_code=401)
+        try:
+            result = _login_from_claims(claims)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return _session_json_response(result)
+
     async def api_oauth_callback(request: Request) -> JSONResponse | RedirectResponse:
-        provider_name = str(request.path_params.get("provider") or "").lower()
+        provider_param = str(request.path_params.get("provider") or "").lower()
+        if request.query_params.get("error"):
+            return JSONResponse({"error": "OAuth provider returned an error"}, status_code=400)
         code = str(request.query_params.get("code") or "")
         state = str(request.query_params.get("state") or "")
         if not code or not state:
             return JSONResponse({"error": "Missing OAuth code or state"}, status_code=400)
         try:
-            state_payload = verify_oauth_state(
+            flow = _consume_oauth_flow(
                 state,
-                managed.config.stripe_webhook_secret or "super-cortex-oauth-secret",
+                {"login_auth0", "login_direct", "connector_google", "connector_github"},
             )
-            if state_payload.get("provider") != provider_name:
+            purpose = str(flow["purpose"])
+            flow_provider = str(flow["provider"])
+            if provider_param and provider_param != "auth0" and provider_param != flow_provider:
                 raise ValueError("OAuth provider mismatch in state token")
-            redirect_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/{provider_name}/callback"
-            provider = _build_oauth_provider(provider_name, redirect_uri)
-            profile = provider.exchange_code_for_profile(
-                code=code,
-                code_verifier=state_payload.get("pkce_verifier"),
-            )
-            result = managed.oauth_login_or_register(
-                provider=profile.provider,
-                provider_user_id=profile.provider_user_id,
-                email=profile.email,
-                display_name=profile.display_name,
-            )
-            resp: JSONResponse | RedirectResponse
-            if request.query_params.get("json") in {"1", "true"}:
-                resp = JSONResponse(result)
+            if purpose == "login_auth0":
+                claims = auth0_verifier.exchange_code(
+                    code,
+                    redirect_uri=str(flow["redirect_uri"]),
+                    code_verifier=str(flow["pkce_verifier"]),
+                    expected_nonce=str(flow["nonce"]),
+                )
+                result = _login_from_claims(claims)
+            elif purpose == "login_direct":
+                provider = _build_oauth_provider(flow_provider, str(flow["redirect_uri"]))
+                profile = provider.exchange_code_for_profile(
+                    code=code,
+                    code_verifier=str(flow["pkce_verifier"]),
+                )
+                result = managed.oauth_login_or_register(
+                    provider=profile.provider,
+                    provider_user_id=profile.provider_user_id,
+                    email=profile.email,
+                    display_name=profile.display_name,
+                )
             else:
-                resp = RedirectResponse("/#console", status_code=302)
+                # Connector consent callback: the initiating tenant (when
+                # hosted) must be the tenant completing it.
+                identity = _identity(request)
+                if flow.get("tenant_id") and identity and \
+                        identity["tenant_id"] != flow["tenant_id"]:
+                    raise ValueError("OAuth connector flow tenant mismatch")
+                if purpose == "connector_google":
+                    res = connectors.exchange_google_oauth_code(
+                        code=code, redirect_uri=str(flow["redirect_uri"]),
+                        code_verifier=str(flow["pkce_verifier"]),
+                        tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
+                else:
+                    res = connectors.exchange_github_oauth_code(
+                        code=code, redirect_uri=str(flow["redirect_uri"]),
+                        code_verifier=str(flow["pkce_verifier"]),
+                        tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
+                if request.query_params.get("json") in {"1", "true"}:
+                    return JSONResponse(res)
+                return RedirectResponse("/#console", status_code=302)
+            if request.query_params.get("json") in {"1", "true"}:
+                # Never return the session token in the body; cookie only.
+                return _session_json_response(result)
+            resp = RedirectResponse(
+                _post_login_redirect(str(flow.get("redirect_to") or "/")), status_code=302)
             _attach_session_cookie(resp, result["session"]["token"])
             return resp
         except Exception as exc:
@@ -4464,20 +5057,38 @@ em {{ color: #94a3b8; }}
             }
         )
 
-    async def api_otlp_traces(request: Request) -> JSONResponse:
-        from .redaction_and_otlp import decode_otlp_payload
+    async def _read_otlp_body(request: Request) -> bytes:
+        """Stream the request body with a hard compressed-size cap so an
+        oversize payload is rejected before it is fully buffered."""
+        from .redaction_and_otlp import OTLP_MAX_COMPRESSED_BYTES, OtlpPayloadTooLarge
 
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > OTLP_MAX_COMPRESSED_BYTES:
+                raise OtlpPayloadTooLarge(
+                    f"OTLP payload exceeds {OTLP_MAX_COMPRESSED_BYTES} compressed bytes")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    async def api_otlp_traces(request: Request) -> JSONResponse:
+        from .redaction_and_otlp import OtlpPayloadTooLarge, decode_otlp_payload
+
+        tenant_id = (_identity(request) or {}).get("tenant_id")
         try:
-            raw = await request.body()
+            raw = await _read_otlp_body(request)
             payload = decode_otlp_payload(
                 raw,
                 content_type=request.headers.get("content-type", ""),
                 content_encoding=request.headers.get("content-encoding", ""),
                 signal="traces",
             )
+            res = await ingest_otlp_traces(cortex, payload, tenant_id=tenant_id)
+        except OtlpPayloadTooLarge as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP traces payload: {exc}"}, status_code=400)
-        res = await ingest_otlp_traces(cortex, payload, tenant_id=(_identity(request) or {}).get('tenant_id'))
         if res.get("ingested_spans", 0) > 0:
             await broadcast_event("otlp_telemetry", {
                 "signal": "traces",
@@ -4485,33 +5096,33 @@ em {{ color: #94a3b8; }}
                 "created_edges": res.get("created_edges", 0),
                 "events": res.get("events") or [],
                 "memory_ids": res.get("memory_ids") or [],
-            })
+            }, tenant_id=tenant_id)
         return JSONResponse(res)
 
     async def api_otlp_logs(request: Request) -> JSONResponse:
-        from .redaction_and_otlp import decode_otlp_payload
+        from .redaction_and_otlp import OtlpPayloadTooLarge, decode_otlp_payload
 
+        tenant_id = (_identity(request) or {}).get("tenant_id")
         try:
-            raw = await request.body()
+            raw = await _read_otlp_body(request)
             payload = decode_otlp_payload(
                 raw,
                 content_type=request.headers.get("content-type", ""),
                 content_encoding=request.headers.get("content-encoding", ""),
                 signal="logs",
             )
+            res = await ingest_otlp_logs(cortex, payload, tenant_id=tenant_id)
+        except OtlpPayloadTooLarge as exc:
+            return JSONResponse({"error": str(exc)}, status_code=413)
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP logs payload: {exc}"}, status_code=400)
-        res = await ingest_otlp_logs(cortex, payload, tenant_id=(_identity(request) or {}).get('tenant_id'))
         if res.get("ingested_logs", 0) > 0:
             await broadcast_event("otlp_telemetry", {
                 "signal": "logs",
                 "ingested_logs": res.get("ingested_logs", 0),
-                "events": [
-                    {"memory_id": mid, "title": "OTLP Log", "role": "log", "service_name": "otlp", "decision": "ALLOW"}
-                    for mid in (res.get("memory_ids") or [])
-                ],
+                "events": res.get("events") or [],
                 "memory_ids": res.get("memory_ids") or [],
-            })
+            }, tenant_id=tenant_id)
         return JSONResponse(res)
 
     async def api_migrate_legacy_cortex(request: Request) -> JSONResponse:
@@ -4525,6 +5136,11 @@ em {{ color: #94a3b8; }}
         return JSONResponse(res)
 
     async def api_storage_snapshot(request: Request) -> JSONResponse:
+        # P0#3: whole-DB backup/restore is operator-only in hosted mode
+        # (SUPER_CORTEX_OPERATOR_TENANT_IDS / SUPER_CORTEX_OPERATOR_EMAILS).
+        if not is_operator_identity(_identity(request), require_auth=bool(m_cfg.require_auth)):
+            return JSONResponse({"error": "Snapshot backup/restore is operator-only"},
+                                status_code=403)
         action = request.query_params.get("action", "backup")
         if request.method == "POST":
             try:
@@ -4532,10 +5148,15 @@ em {{ color: #94a3b8; }}
                 action = str(body.get("action") or action)
             except Exception:
                 pass
-        if action == "restore":
-            res = snapshot_sync.restore_database(cortex.store.db_path, "provenance.db")
-        else:
-            res = snapshot_sync.backup_database(cortex.store.db_path, "provenance.db")
+        try:
+            if action == "restore":
+                res = snapshot_sync.restore_database(cortex.store.db_path, "provenance.db")
+            else:
+                res = snapshot_sync.backup_database(cortex.store.db_path, "provenance.db")
+        except SecretKeyMissing:
+            return JSONResponse(
+                {"error": "SUPER_CORTEX_SNAPSHOT_KEY is required for snapshots in hosted mode"},
+                status_code=503)
         return JSONResponse(res)
 
     async def api_spot_check(request: Request) -> JSONResponse:
@@ -4899,12 +5520,28 @@ em {{ color: #94a3b8; }}
             "context_id": context_id,
         }
 
-        if target_endpoint and str(target_endpoint).startswith(("http://", "https://")) and "xibalba.solutions" not in str(target_endpoint):
+        if target_endpoint:
+            # SSRF-guarded A2A egress. (The previous check was inverted: it
+            # fetched anything NOT containing "xibalba.solutions".) Now the
+            # target must pass the shared guard — https-public, or http
+            # loopback in local mode; DNS all-public; redirects re-validated
+            # — and, when SUPER_CORTEX_A2A_ALLOWED_HOSTS is set, its host
+            # must be allowlisted. A blocked target is a 400, never a
+            # silent simulated reply; only a network failure falls back.
             try:
-                async with httpx.AsyncClient(timeout=6.0) as client:
-                    resp = await client.post(target_endpoint, json=a2a_req)
-                    if resp.status_code == 200:
-                        return JSONResponse(resp.json())
+                resp = await safe_request(
+                    "POST", str(target_endpoint),
+                    json_body=a2a_req,
+                    local_mode=not m_cfg.require_auth,
+                    timeout=6.0,
+                    max_bytes=1024 * 1024,
+                    allowed_content_types=["application/json"],
+                    allowed_hosts=allowlist_from_env("SUPER_CORTEX_A2A_ALLOWED_HOSTS"),
+                )
+                if resp.status_code == 200:
+                    return JSONResponse(resp.json())
+            except SSRFError as e:
+                return JSONResponse({"error": f"target_endpoint blocked: {e}"}, status_code=400)
             except Exception as e:
                 logging.getLogger("super_cortex").warning(f"A2A remote talk failed: {e}; falling back to simulated response")
 
@@ -4992,57 +5629,79 @@ em {{ color: #94a3b8; }}
     # ------------------------------------------------------------------
     # Super-Cortex v2 Dual-Plane HTTP & WebSocket Delta Streaming Routes
     # ------------------------------------------------------------------
-    v2_ws_clients: set[WebSocket] = set()
+    # Tenant-keyed WS registry: tenant_id -> bounded per-client queues.
+    v2_ws_clients: dict[str | None, set[asyncio.Queue]] = {}
 
-    async def _broadcast_v2_delta(event_type: str, payload: dict[str, Any]) -> None:
-        if not v2_ws_clients:
+    async def _broadcast_v2_delta(
+        event_type: str,
+        payload: dict[str, Any],
+        tenant_id: str | None = None,
+    ) -> None:
+        resolved = tenant_id or _current_tenant.get()
+        if resolved is None and isinstance(payload, dict):
+            ns = str(payload.get("namespace") or "")
+            if ns.startswith("tenant:") and ns.count(":") >= 2:
+                resolved = ns.split(":", 2)[1]
+        if m_cfg.require_auth and not resolved:
+            return  # fail closed: no global delta fan-out when hosted
+        if _payload_tenant_mismatch(payload, resolved):
             return
-        msg = json.dumps({"type": event_type, "payload": payload, "ts_ms": int(time.time() * 1000)})
-        dead: list[WebSocket] = []
-        for ws in list(v2_ws_clients):
-            try:
-                await ws.send_text(msg)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            v2_ws_clients.discard(ws)
+        queues = list(v2_ws_clients.get(resolved, ()))
+        if not queues:
+            return
+        msg = json.dumps(
+            {"type": event_type, "payload": payload, "ts_ms": int(time.time() * 1000)},
+            default=str,
+        )
+        for queue in queues:
+            _enqueue_bounded(queue, msg)
 
-    def _build_v2_strata_snapshot(namespace: str | None = None) -> dict[str, Any]:
+    def _build_v2_strata_snapshot(
+        namespace: str | None = None,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any]:
         from .bitemporal_store import BitemporalLedger
         from .governance import CortexGovernanceEngine
 
         ledger = BitemporalLedger(cfg.db_path)
         gov = CortexGovernanceEngine(ledger)
-        with ledger._get_conn() as conn:
+        # Hosted: only namespaces owned by the caller's tenant are visible
+        # (tenant:{id}:… or the bare tenant id). A caller-supplied namespace
+        # outside the tenant yields an empty snapshot, never global data.
+        def _ns_predicate(column: str) -> tuple[str, tuple[str, ...]]:
+            clauses: list[str] = []
+            params: list[str] = []
             if namespace:
-                ns_rows = conn.execute(
-                    "SELECT * FROM cortex_namespaces WHERE namespace = ?", (namespace,)
-                ).fetchall()
-                tier_rows = conn.execute(
-                    """SELECT t.tier, f.status, COUNT(*) AS cnt
-                       FROM cortex_facts f
-                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-                       WHERE f.namespace = ?
-                       GROUP BY t.tier, f.status""",
-                    (namespace,),
-                ).fetchall()
-                bounds_row = conn.execute(
-                    "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
-                    "FROM cortex_facts WHERE namespace = ?",
-                    (namespace,),
-                ).fetchone()
-            else:
-                ns_rows = conn.execute("SELECT * FROM cortex_namespaces ORDER BY namespace ASC").fetchall()
-                tier_rows = conn.execute(
-                    """SELECT t.tier, f.status, COUNT(*) AS cnt
-                       FROM cortex_facts f
-                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-                       GROUP BY t.tier, f.status"""
-                ).fetchall()
-                bounds_row = conn.execute(
-                    "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
-                    "FROM cortex_facts"
-                ).fetchone()
+                clauses.append(f"{column} = ?")
+                params.append(namespace)
+            if tenant_id:
+                clauses.append(f"({column} = ? OR {column} LIKE ? ESCAPE '\\')")
+                params.append(tenant_id)
+                escaped = tenant_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                params.append(f"tenant:{escaped}:%")
+            return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
+
+        with ledger._get_conn() as conn:
+            ns_where, ns_params = _ns_predicate("namespace")
+            fact_where, fact_params = _ns_predicate("f.namespace")
+            bounds_where, bounds_params = _ns_predicate("namespace")
+            ns_rows = conn.execute(
+                f"SELECT * FROM cortex_namespaces{ns_where} ORDER BY namespace ASC", ns_params
+            ).fetchall()
+            tier_rows = conn.execute(
+                f"""SELECT t.tier, f.status, COUNT(*) AS cnt
+                   FROM cortex_facts f
+                   JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                   {fact_where}
+                   GROUP BY t.tier, f.status""",
+                fact_params,
+            ).fetchall()
+            bounds_row = conn.execute(
+                "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, "
+                "MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
+                f"FROM cortex_facts{bounds_where}",
+                bounds_params,
+            ).fetchone()
 
         counts = {"STAGING": 0, "EPISODIC": 0, "SEMANTIC": 0, "SUPERSEDED": 0, "TOMBSTONED": 0}
         for r in tier_rows:
@@ -5067,9 +5726,16 @@ em {{ color: #94a3b8; }}
             for r in ns_rows
         ]
         active_holds = gov.list_legal_holds(namespace, active_only=True)
+        if tenant_id:
+            active_holds = [
+                h for h in active_holds
+                if str(h.get("namespace") or "") == tenant_id
+                or str(h.get("namespace") or "").startswith(f"tenant:{tenant_id}:")
+            ]
         return {
             "counts": counts,
             "namespaces": namespaces,
+            "tenant_scoped": bool(tenant_id),
             "active_legal_holds_count": len(active_holds),
             "bitemporal_bounds": {
                 "min_valid_time": bounds_row["min_v"] if bounds_row else None,
@@ -5289,25 +5955,45 @@ em {{ color: #94a3b8; }}
 
     async def api_v2_strata_snapshot(request: Request) -> JSONResponse:
         ns = request.query_params.get("namespace")
-        return JSONResponse(_build_v2_strata_snapshot(ns))
+        tenant_id = (_identity(request) or {}).get("tenant_id")
+        return JSONResponse(_build_v2_strata_snapshot(ns, tenant_id=tenant_id))
 
     async def ws_v2_deltas(websocket: WebSocket) -> None:
+        # Origin check before accept (CSWSH): browsers always send Origin.
+        if not _origin_allowed(websocket.headers.get("origin"), websocket.headers.get("host")):
+            await websocket.close(code=4403)
+            return
+        identity = websocket.scope.get("cortex_identity")
+        tenant_id = identity.get("tenant_id") if isinstance(identity, dict) else None
         await websocket.accept()
-        v2_ws_clients.add(websocket)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=_BROADCAST_QUEUE_MAX)
+        v2_ws_clients.setdefault(tenant_id, set()).add(queue)
+
+        async def _sender() -> None:
+            while True:
+                await websocket.send_text(await queue.get())
+
+        sender = asyncio.create_task(_sender())
         try:
             await websocket.send_text(json.dumps({
                 "type": "STRATA_SNAPSHOT",
-                "payload": _build_v2_strata_snapshot(),
+                "payload": _build_v2_strata_snapshot(tenant_id=tenant_id),
                 "ts_ms": int(time.time() * 1000),
             }))
             while True:
                 data = await websocket.receive_text()
                 if data.strip().lower() == "ping":
-                    await websocket.send_text(json.dumps({"type": "PONG", "ts_ms": int(time.time() * 1000)}))
+                    _enqueue_bounded(queue, json.dumps(
+                        {"type": "PONG", "ts_ms": int(time.time() * 1000)}))
         except WebSocketDisconnect:
             pass
         finally:
-            v2_ws_clients.discard(websocket)
+            sender.cancel()
+            bucket = v2_ws_clients.get(tenant_id)
+            if bucket is not None:
+                bucket.discard(queue)
+                if not bucket:
+                    v2_ws_clients.pop(tenant_id, None)
 
     # ------------------------------------------------------------------
     # Super-Cortex v3: Zep (2501.13956v1), SAE (2503.05613v3),
@@ -5725,6 +6411,7 @@ em {{ color: #94a3b8; }}
         Route("/api/connectors/github/sync", api_connectors_github_repo, methods=["POST"]),
         Route("/api/connectors/github/oauth-url", api_connectors_github_oauth_url, methods=["GET"]),
         Route("/api/connectors/github/oauth-exchange", api_connectors_github_oauth_exchange, methods=["POST"]),
+        Route("/api/connectors/github/oauth-callback", api_oauth_callback, methods=["GET"]),
         Route("/api/connectors/github", api_connectors_github, methods=["POST"]),
         Route("/api/connectors/url", api_connectors_url, methods=["POST"]),
         Route("/api/connectors/file", api_connectors_file, methods=["POST"]),
@@ -5992,6 +6679,16 @@ em {{ color: #94a3b8; }}
             self.app = app
 
         async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            # Broadcast tenant context (P1#7): set for every request so
+            # handlers' broadcast_event calls resolve to the caller's tenant;
+            # None in local/public contexts (hosted tenantless events drop).
+            token = _current_tenant.set(None)
+            try:
+                await self._dispatch(scope, receive, send)
+            finally:
+                _current_tenant.reset(token)
+
+        async def _dispatch(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
             if scope.get("type") not in {"http", "websocket"} or not m_cfg.require_auth:
                 await self.app(scope, receive, send)
                 return
@@ -6040,6 +6737,7 @@ em {{ color: #94a3b8; }}
                     await self._deny(scope, send, 429, "Ingest rate limit exceeded")
                     return
             scope["cortex_identity"] = identity
+            _current_tenant.set(identity["tenant_id"])
             await self.app(scope, receive, send)
 
         async def _deny(self, scope: dict[str, Any], send: Any, status: int, error: str) -> None:

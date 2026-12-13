@@ -23,6 +23,10 @@ from .extract_cli import extract_app  # noqa: E402
 
 app.add_typer(extract_app, name="extract")
 
+from .hosted_cli import hosted_app  # noqa: E402
+
+app.add_typer(hosted_app, name="hosted")
+
 
 @app.command()
 def doctor() -> None:

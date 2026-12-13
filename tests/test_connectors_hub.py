@@ -607,8 +607,8 @@ async def test_image_scope_nodes_and_previews(tmp_path):
     assert fname == "logo.png"
 
     # Test ingest_github_complete_repo with image scope
-    connectors.get_github_tree = lambda r: {"tree": ["assets/logo.png", "README.md", "SPEC.txt"]}
-    connectors.get_github_file_content = lambda r, p: {
+    connectors.get_github_tree = lambda r, **kw: {"tree": ["assets/logo.png", "README.md", "SPEC.txt"]}
+    connectors.get_github_file_content = lambda r, p, **kw: {
         "repo": r,
         "path": p,
         "filename": p.split("/")[-1],
@@ -616,8 +616,8 @@ async def test_image_scope_nodes_and_previews(tmp_path):
         "size": 14,
         "is_binary": p.endswith(".png"),
     }
-    connectors.get_github_prs = lambda r, limit=20: {"prs": []}
-    connectors.get_github_commits = lambda r, limit=30: []
+    connectors.get_github_prs = lambda r, limit=20, **kw: {"prs": []}
+    connectors.get_github_commits = lambda r, limit=30, **kw: []
 
     res = await connectors.ingest_github_complete_repo(repo="XibalbaTechSol/mock-repo", scope="shared", sync_files=True)
     assert res["status"] == "ingested"

@@ -1,8 +1,8 @@
 """Deterministic secret/PII redaction and OpenTelemetry (OTLP/HTTP) trace & log ingestion for Super-Cortex."""
 from __future__ import annotations
 
-import gzip
 import json
+import os
 import re
 import struct
 import zlib
@@ -58,6 +58,151 @@ def redact_secrets(text: str) -> str:
     return scrubbed
 
 
+# ---------------------------------------------------------------------------
+# OTLP ingest limits (P1#6): bound bytes before/after decompression and the
+# number/size of spans, log records and attributes accepted per request.
+# Env overrides exist for operators with legitimately larger batches; the
+# defaults bound a single request to a few MiB of work.
+# ---------------------------------------------------------------------------
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+OTLP_MAX_COMPRESSED_BYTES = _env_int("SUPER_CORTEX_OTLP_MAX_COMPRESSED_BYTES", 2 * 1024 * 1024)
+OTLP_MAX_DECOMPRESSED_BYTES = _env_int("SUPER_CORTEX_OTLP_MAX_DECOMPRESSED_BYTES", 8 * 1024 * 1024)
+OTLP_MAX_SPANS_PER_REQUEST = _env_int("SUPER_CORTEX_OTLP_MAX_SPANS", 1000)
+OTLP_MAX_LOGS_PER_REQUEST = _env_int("SUPER_CORTEX_OTLP_MAX_LOGS", 1000)
+OTLP_MAX_RESOURCE_GROUPS = 100
+OTLP_MAX_SCOPE_GROUPS_PER_RESOURCE = 100
+OTLP_MAX_ATTRIBUTES = 64
+OTLP_MAX_ATTRIBUTE_KEY_CHARS = 256
+OTLP_MAX_ATTRIBUTE_VALUE_CHARS = 4096
+OTLP_MAX_ARRAY_ITEMS = 32
+OTLP_MAX_TEXT_CHARS = 8192
+
+
+class OtlpPayloadTooLarge(ValueError):
+    """OTLP payload exceeds a configured size/count cap (HTTP 413)."""
+
+
+# Attribute keys whose values are never persisted, whatever they contain:
+# pattern redaction alone misses opaque tokens/PHI under obvious key names.
+_SENSITIVE_ATTR_KEY = re.compile(
+    r"(?i)(password|passwd|secret|token|api[-_.]?key|access[-_.]?key|private[-_.]?key"
+    r"|authorization|cookie|credential|ssn|social[-_.]?security|mrn|medical[-_.]?record"
+    r"|date[-_.]?of[-_.]?birth|\bdob\b|patient|diagnosis|credit[-_.]?card|card[-_.]?number"
+    r"|email|phone|prompt|completion|gen_ai\.(input|output)|llm\.(input|output))",
+)
+
+_default_redactor: Any | None = None
+
+
+def _get_default_redactor() -> Any:
+    """Process-wide PII/PHI redactor used when a caller passes none.
+
+    Salt comes from SUPER_CORTEX_REDACTION_SALT when set (stable pseudonyms
+    across restarts); otherwise a random per-process salt — never a
+    predictable value such as a filesystem path.
+    """
+    global _default_redactor
+    if _default_redactor is None:
+        from .pii_redactor import DeterministicPiiPhiRedactor
+
+        salt = os.getenv("SUPER_CORTEX_REDACTION_SALT", "").strip()
+        _default_redactor = DeterministicPiiPhiRedactor(master_salt=salt or None)
+    return _default_redactor
+
+
+def scrub_otlp_text(redactor: Any, text: Any, *, namespace: str, max_chars: int = OTLP_MAX_TEXT_CHARS) -> str:
+    """Secrets + PII/PHI scrub for one OTLP string field, length-capped."""
+    value = "" if text is None else str(text)
+    if len(value) > max_chars:
+        value = value[:max_chars]
+    # Opaque credentials in URL query strings match no secret pattern.
+    value = re.sub(
+        r"(?i)([?&](?:token|access_token|api[-_]?key|key|secret|password|auth|signature|sig|code)=)[^&\s\"']+",
+        r"\1[REDACTED:URL_PARAM]",
+        value,
+    )
+    return redactor.scrub(value, namespace=namespace).scrubbed_text
+
+
+def scrub_otlp_attributes(redactor: Any, attrs: dict[str, Any], *, namespace: str) -> dict[str, Any]:
+    """Cap + scrub an attribute mapping: count, key/value size, sensitive
+    keys blanked, every remaining string secrets+PII/PHI scrubbed."""
+    out: dict[str, Any] = {}
+    for raw_key, raw_val in list(attrs.items())[:OTLP_MAX_ATTRIBUTES]:
+        key = scrub_otlp_text(redactor, raw_key, namespace=namespace,
+                              max_chars=OTLP_MAX_ATTRIBUTE_KEY_CHARS)
+        if _SENSITIVE_ATTR_KEY.search(str(raw_key)):
+            out[key] = "[REDACTED:SENSITIVE_ATTRIBUTE]"
+        else:
+            out[key] = _scrub_otlp_value(redactor, raw_val, namespace=namespace, depth=0)
+    return out
+
+
+def _scrub_otlp_value(redactor: Any, value: Any, *, namespace: str, depth: int) -> Any:
+    if isinstance(value, str):
+        return scrub_otlp_text(redactor, value, namespace=namespace,
+                               max_chars=OTLP_MAX_ATTRIBUTE_VALUE_CHARS)
+    if isinstance(value, dict):
+        if depth >= 3:
+            return "[REDACTED:DEPTH_LIMIT]"
+        return scrub_otlp_attributes(redactor, value, namespace=namespace)
+    if isinstance(value, (list, tuple)):
+        if depth >= 3:
+            return "[REDACTED:DEPTH_LIMIT]"
+        return [
+            _scrub_otlp_value(redactor, item, namespace=namespace, depth=depth + 1)
+            for item in list(value)[:OTLP_MAX_ARRAY_ITEMS]
+        ]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return scrub_otlp_text(redactor, value, namespace=namespace,
+                           max_chars=OTLP_MAX_ATTRIBUTE_VALUE_CHARS)
+
+
+def _count_otlp_records(payload: dict[str, Any], signal: str) -> int:
+    """Count spans/log records, enforcing group caps before any persistence."""
+    if signal == "logs":
+        groups = payload.get("resourceLogs") or payload.get("resource_logs") or []
+        scope_key, alt_scope_key, record_key, alt_record_key = (
+            "scopeLogs", "scope_logs", "logRecords", "log_records")
+        cap, label = OTLP_MAX_LOGS_PER_REQUEST, "log records"
+    else:
+        groups = payload.get("resourceSpans") or payload.get("resource_spans") or []
+        scope_key, alt_scope_key, record_key, alt_record_key = (
+            "scopeSpans", "scope_spans", "spans", "spans")
+        cap, label = OTLP_MAX_SPANS_PER_REQUEST, "spans"
+    if not isinstance(groups, list):
+        raise ValueError("OTLP payload groups must be a list")
+    if len(groups) > OTLP_MAX_RESOURCE_GROUPS:
+        raise OtlpPayloadTooLarge(f"OTLP payload exceeds {OTLP_MAX_RESOURCE_GROUPS} resource groups")
+    total = 0
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        scopes = group.get(scope_key) or group.get(alt_scope_key) or []
+        if not isinstance(scopes, list):
+            continue
+        if len(scopes) > OTLP_MAX_SCOPE_GROUPS_PER_RESOURCE:
+            raise OtlpPayloadTooLarge(
+                f"OTLP payload exceeds {OTLP_MAX_SCOPE_GROUPS_PER_RESOURCE} scope groups per resource")
+        for scope_group in scopes:
+            if not isinstance(scope_group, dict):
+                continue
+            records = scope_group.get(record_key) or scope_group.get(alt_record_key) or []
+            if isinstance(records, list):
+                total += len(records)
+                if total > cap:
+                    raise OtlpPayloadTooLarge(f"OTLP payload exceeds {cap} {label} per request")
+    return total
+
+
 def _extract_otlp_attr_value(val_obj: dict[str, Any] | Any) -> Any:
     if not isinstance(val_obj, dict):
         return val_obj
@@ -66,15 +211,18 @@ def _extract_otlp_attr_value(val_obj: dict[str, Any] | Any) -> Any:
             return val_obj[key]
     if "arrayValue" in val_obj and isinstance(val_obj["arrayValue"], dict):
         values = val_obj["arrayValue"].get("values") or []
-        return [_extract_otlp_attr_value(v) for v in values]
-    return str(val_obj)
+        return [_extract_otlp_attr_value(v) for v in list(values)[:OTLP_MAX_ARRAY_ITEMS]]
+    if "kvlistValue" in val_obj and isinstance(val_obj["kvlistValue"], dict):
+        return _otlp_attributes_to_dict(val_obj["kvlistValue"].get("values"))
+    return str(val_obj)[:OTLP_MAX_ATTRIBUTE_VALUE_CHARS]
 
 
 def _otlp_attributes_to_dict(attrs: list[dict[str, Any]] | None) -> dict[str, Any]:
     result: dict[str, Any] = {}
-    for item in attrs or []:
+    for item in list(attrs or [])[:OTLP_MAX_ATTRIBUTES]:
         if isinstance(item, dict) and "key" in item:
-            result[str(item["key"])] = _extract_otlp_attr_value(item.get("value", {}))
+            key = str(item["key"])[:OTLP_MAX_ATTRIBUTE_KEY_CHARS]
+            result[key] = _extract_otlp_attr_value(item.get("value", {}))
     return result
 
 
@@ -243,6 +391,19 @@ def _pb_decode_logs_request(buf: bytes) -> dict[str, Any]:
     return {"resourceLogs": resource_logs}
 
 
+def _decompress_capped(data: bytes, *, wbits: int) -> bytes:
+    decompressor = zlib.decompressobj(wbits)
+    out = decompressor.decompress(data, OTLP_MAX_DECOMPRESSED_BYTES + 1)
+    if len(out) > OTLP_MAX_DECOMPRESSED_BYTES or decompressor.unconsumed_tail:
+        raise OtlpPayloadTooLarge(
+            f"OTLP payload exceeds {OTLP_MAX_DECOMPRESSED_BYTES} decompressed bytes")
+    tail = decompressor.flush()
+    if len(out) + len(tail) > OTLP_MAX_DECOMPRESSED_BYTES:
+        raise OtlpPayloadTooLarge(
+            f"OTLP payload exceeds {OTLP_MAX_DECOMPRESSED_BYTES} decompressed bytes")
+    return out + tail
+
+
 def decode_otlp_payload(
     raw_bytes: bytes,
     *,
@@ -250,13 +411,25 @@ def decode_otlp_payload(
     content_encoding: str = "",
     signal: str = "traces",
 ) -> dict[str, Any]:
-    """Decode OTLP/HTTP payload supporting gzip/deflate, JSON, and Protobuf v1 wire format."""
+    """Decode OTLP/HTTP payload supporting gzip/deflate, JSON, and Protobuf v1 wire format.
+
+    Compressed and decompressed sizes are capped; decompression streams with
+    a hard output ceiling so a zip bomb never allocates its full expansion.
+    """
+    if len(raw_bytes) > OTLP_MAX_COMPRESSED_BYTES:
+        raise OtlpPayloadTooLarge(
+            f"OTLP payload exceeds {OTLP_MAX_COMPRESSED_BYTES} compressed bytes")
     data = raw_bytes
     enc = content_encoding.lower().strip()
+    if enc not in {"", "identity", "gzip", "deflate"}:
+        raise ValueError(f"Unsupported OTLP content-encoding: {enc}")
     if enc == "gzip" or (len(data) >= 2 and data[:2] == b"\x1f\x8b"):
-        data = gzip.decompress(data)
+        data = _decompress_capped(data, wbits=31)
     elif enc == "deflate":
-        data = zlib.decompress(data)
+        data = _decompress_capped(data, wbits=zlib.MAX_WBITS)
+    if len(data) > OTLP_MAX_DECOMPRESSED_BYTES:
+        raise OtlpPayloadTooLarge(
+            f"OTLP payload exceeds {OTLP_MAX_DECOMPRESSED_BYTES} decompressed bytes")
 
     ctype = content_type.lower()
     if "protobuf" in ctype or "x-protobuf" in ctype:
@@ -369,7 +542,15 @@ async def ingest_otlp_traces(
     evaluate_policies: bool = True,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Ingest OpenTelemetry OTLP/HTTP `resourceSpans` into typed Super-Cortex memories, causal edges, and live policy checks."""
+    """Ingest OpenTelemetry OTLP/HTTP `resourceSpans` into typed Super-Cortex memories, causal edges, and live policy checks.
+
+    Every persisted/broadcast/forwarded field (attributes, title, service,
+    span name, target, status) is secrets+PII/PHI scrubbed first; a default
+    redactor is used when the caller passes none.
+    """
+    _count_otlp_records(payload, "traces")  # caps enforced before persistence
+    if redactor is None:
+        redactor = _get_default_redactor()
     resource_spans = payload.get("resourceSpans") or payload.get("resource_spans") or []
     ingested_count = 0
     created_edges = 0
@@ -419,31 +600,64 @@ async def ingest_otlp_traces(
                 last_tool_by_trace[tid] = mid
 
     for rs in resource_spans:
+        if not isinstance(rs, dict):
+            continue
         res_attrs = _otlp_attributes_to_dict((rs.get("resource") or {}).get("attributes"))
-        service_name = str(res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-service")
-        scope = str(res_attrs.get("cortex.scope") or default_scope)
+        raw_scope = str(res_attrs.get("cortex.scope") or default_scope)[:256]
+        scope = raw_scope
         if tenant_id and not scope.startswith(f"tenant:{tenant_id}:"):
             scope = f"tenant:{tenant_id}:{scope}"
+        # Namespace for pseudonyms is the tenant scope; service identity is
+        # scrubbed before it is persisted, broadcast or used as agent_id.
+        service_name = scrub_otlp_text(
+            redactor,
+            res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-service",
+            namespace=scope, max_chars=256,
+        ) or "otlp-service"
         _hydrate_scope_spans(scope)
         scope_spans = rs.get("scopeSpans") or rs.get("scope_spans") or []
 
         for ss in scope_spans:
+            if not isinstance(ss, dict):
+                continue
             spans = ss.get("spans") or []
             for span in spans:
-                span_name = str(span.get("name") or "unnamed_span")
-                trace_id = str(span.get("traceId") or span.get("trace_id") or "")
-                span_id = str(span.get("spanId") or span.get("span_id") or "")
-                parent_span_id = str(span.get("parentSpanId") or span.get("parent_span_id") or "")
-                span_attrs = _otlp_attributes_to_dict(span.get("attributes"))
-                if redactor is not None:
-                    span_attrs = redactor.scrub_mapping(span_attrs, namespace=scope)
+                if not isinstance(span, dict):
+                    continue
+                span_name = scrub_otlp_text(
+                    redactor, span.get("name") or "unnamed_span",
+                    namespace=scope, max_chars=512) or "unnamed_span"
+                trace_id = scrub_otlp_text(
+                    redactor, span.get("traceId") or span.get("trace_id") or "",
+                    namespace=scope, max_chars=128)
+                span_id = scrub_otlp_text(
+                    redactor, span.get("spanId") or span.get("span_id") or "",
+                    namespace=scope, max_chars=128)
+                parent_span_id = scrub_otlp_text(
+                    redactor, span.get("parentSpanId") or span.get("parent_span_id") or "",
+                    namespace=scope, max_chars=128)
+                span_attrs = scrub_otlp_attributes(
+                    redactor, _otlp_attributes_to_dict(span.get("attributes")),
+                    namespace=scope)
                 status_obj = span.get("status") or {}
-                status_msg = str(status_obj.get("message") or status_obj.get("code") or "OK")
+                if not isinstance(status_obj, dict):
+                    status_obj = {}
+                status_msg = scrub_otlp_text(
+                    redactor, status_obj.get("message") or status_obj.get("code") or "OK",
+                    namespace=scope, max_chars=512)
 
                 cls_info = classify_otlp_span(span_name, span_attrs, parent_span_id)
+                # Classification derives action/target/model from scrubbed
+                # inputs; scrub again so no derived field can reintroduce PII.
+                for _field in ("action", "target", "model"):
+                    cls_info[_field] = scrub_otlp_text(
+                        redactor, cls_info.get(_field) or "", namespace=scope, max_chars=1024)
                 role = cls_info["role"]
                 classification_counts[role] = classification_counts.get(role, 0) + 1
-                clean_title = _format_otlp_title(service_name, span_name, role, cls_info, span_attrs, status_obj)
+                clean_title = scrub_otlp_text(
+                    redactor,
+                    _format_otlp_title(service_name, span_name, role, cls_info, span_attrs, status_obj),
+                    namespace=scope, max_chars=256)
                 node_type = role if role in ("tool_call", "thought_trace") else "memory"
 
                 summary_parts = [
@@ -452,11 +666,7 @@ async def ingest_otlp_traces(
                 for k, v in list(span_attrs.items())[:12]:
                     summary_parts.append(f"{k}={v}")
                 joined = " | ".join(summary_parts)
-                summary_text = (
-                    redactor.scrub(joined, namespace=scope).scrubbed_text
-                    if redactor is not None
-                    else redact_secrets(joined)
-                )
+                summary_text = scrub_otlp_text(redactor, joined, namespace=scope)
 
                 res = await cortex.remember(
                     text=summary_text,
@@ -598,38 +808,61 @@ async def ingest_otlp_logs(
     redactor: Any | None = None,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Ingest OpenTelemetry OTLP/JSON `resourceLogs` into Super-Cortex memories and provenance chains."""
+    """Ingest OpenTelemetry OTLP/JSON `resourceLogs` into Super-Cortex memories and provenance chains.
+
+    Log body, severity, service name and attributes are secrets+PII/PHI
+    scrubbed before persistence/broadcast/backend forwarding.
+    """
+    _count_otlp_records(payload, "logs")
+    if redactor is None:
+        redactor = _get_default_redactor()
     resource_logs = payload.get("resourceLogs") or payload.get("resource_logs") or []
     ingested_count = 0
     memory_ids: list[str] = []
+    ingested_events: list[dict[str, Any]] = []
 
     for rl in resource_logs:
+        if not isinstance(rl, dict):
+            continue
         res_attrs = _otlp_attributes_to_dict((rl.get("resource") or {}).get("attributes"))
-        service_name = str(res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-logger")
-        scope = str(res_attrs.get("cortex.scope") or default_scope)
+        scope = str(res_attrs.get("cortex.scope") or default_scope)[:256]
         if tenant_id and not scope.startswith(f"tenant:{tenant_id}:"):
             scope = f"tenant:{tenant_id}:{scope}"
+        service_name = scrub_otlp_text(
+            redactor,
+            res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-logger",
+            namespace=scope, max_chars=256,
+        ) or "otlp-logger"
         scope_logs = rl.get("scopeLogs") or rl.get("scope_logs") or []
 
         for sl in scope_logs:
+            if not isinstance(sl, dict):
+                continue
             log_records = sl.get("logRecords") or sl.get("log_records") or []
             for lr in log_records:
-                severity = str(lr.get("severityText") or lr.get("severity_text") or "INFO")
+                if not isinstance(lr, dict):
+                    continue
+                severity = scrub_otlp_text(
+                    redactor, lr.get("severityText") or lr.get("severity_text") or "INFO",
+                    namespace=scope, max_chars=64) or "INFO"
                 body_raw = _extract_otlp_attr_value(lr.get("body") or {})
-                body_str = str(body_raw or "").strip()
+                if isinstance(body_raw, (dict, list)):
+                    body_raw = _scrub_otlp_value(redactor, body_raw, namespace=scope, depth=0)
+                    body_str = json.dumps(body_raw, default=str)
+                else:
+                    body_str = str(body_raw or "").strip()
                 if not body_str:
                     continue
-                log_attrs = _otlp_attributes_to_dict(lr.get("attributes"))
-                if redactor is not None:
-                    log_attrs = redactor.scrub_mapping(log_attrs, namespace=scope)
-                trace_id = str(lr.get("traceId") or lr.get("trace_id") or "")
+                body_str = scrub_otlp_text(redactor, body_str, namespace=scope)
+                log_attrs = scrub_otlp_attributes(
+                    redactor, _otlp_attributes_to_dict(lr.get("attributes")),
+                    namespace=scope)
+                trace_id = scrub_otlp_text(
+                    redactor, lr.get("traceId") or lr.get("trace_id") or "",
+                    namespace=scope, max_chars=128)
 
                 raw_text = f"[OTLP Log:{severity}] {service_name}: {body_str}"
-                text = (
-                    redactor.scrub(raw_text, namespace=scope).scrubbed_text
-                    if redactor is not None
-                    else redact_secrets(raw_text)
-                )
+                text = scrub_otlp_text(redactor, raw_text, namespace=scope)
                 res = await cortex.remember(
                     text=text,
                     epistemic_class="fact",
@@ -640,6 +873,9 @@ async def ingest_otlp_logs(
                     metadata={
                         **({"tenant_id": tenant_id} if tenant_id else {}),
                         "otlp_type": "log",
+                        "title": scrub_otlp_text(
+                            redactor, f"{service_name}: {body_str[:80]}",
+                            namespace=scope, max_chars=256),
                         "service_name": service_name,
                         "severity": severity,
                         "trace_id": trace_id,
@@ -649,9 +885,20 @@ async def ingest_otlp_logs(
                 ingested_count += 1
                 if res.get("memory_id"):
                     memory_ids.append(res["memory_id"])
+                ingested_events.append({
+                    "memory_id": res.get("memory_id"),
+                    "title": scrub_otlp_text(
+                        redactor, f"{service_name}: {body_str[:80]}",
+                        namespace=scope, max_chars=256),
+                    "role": "log",
+                    "service_name": service_name,
+                    "scope": scope,
+                    "decision": "ALLOW",
+                })
 
     return {
         "status": "ok",
         "ingested_logs": ingested_count,
+        "events": ingested_events,
         "memory_ids": memory_ids,
     }

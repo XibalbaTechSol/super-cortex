@@ -39,6 +39,18 @@ services:
         sync: false
       - key: SUPER_CORTEX_INGEST_RATE_LIMIT_RPM
         value: "120"
+      # Secrets at rest (fail-closed hosted): set in dashboard, never commit.
+      # Generate each with: openssl rand -base64 32
+      - key: SUPER_CORTEX_SECRET_KEY
+        sync: false
+      - key: SUPER_CORTEX_SNAPSHOT_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPER_CORTEX_OPERATOR_EMAILS
+        sync: false
+      - key: SUPER_CORTEX_OPERATOR_TENANT_IDS
+        sync: false
       - key: CORTEX_MANAGED_ALLOW_SIGNUP
         value: "true"
       - key: CORTEX_STRIPE_LIVE
@@ -46,6 +58,9 @@ services:
       - key: STRIPE_SECRET_KEY
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      # Required in hosted mode: OAuth state signing (>=32 chars, random).
+      - key: SUPER_CORTEX_OAUTH_STATE_SECRET
         sync: false
       - key: STRIPE_PRO_MONTHLY_PRICE_ID
         sync: false
