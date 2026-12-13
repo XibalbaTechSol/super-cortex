@@ -354,7 +354,7 @@ Super-Cortex features an interactive 3D WebGL neural manifold engine built with 
 
 ## MCP Server Configuration
 
-Super-Cortex implements the Model Context Protocol (MCP) over both `stdio` and HTTP/SSE transports.
+Super-Cortex implements the Model Context Protocol (MCP) over `stdio` locally (44 tools, single-operator) and as a hosted Streamable HTTP subset at `POST /mcp` on the managed deployment (tenant-scoped memory/thought/OTel tools behind hosted auth), plus a minimal A2A surface (`GET /.well-known/agent-card.json`, `POST /a2a`). Hosted writes return Ed25519-signed, hash-chained receipts. See [docs/HOSTED_AGENT_PROTOCOLS.md](docs/HOSTED_AGENT_PROTOCOLS.md).
 
 ### Claude Code (`~/.claude.json` or `claude mcp add`)
 ```json
