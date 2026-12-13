@@ -127,6 +127,29 @@ def create_app(
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
     subscribers: list[asyncio.Queue] = []
 
+    # --- Hosted auth identity (populated by middleware when require_auth) ---
+    def _identity(request: Request) -> dict[str, Any] | None:
+        ident = request.scope.get("cortex_identity")
+        return ident if isinstance(ident, dict) else None
+
+    def _tenant_scope(identity: dict[str, Any] | None, scope: str | None) -> str:
+        raw = (scope or "shared").strip() or "shared"
+        if not identity:
+            return raw
+        prefix = f"tenant:{identity['tenant_id']}:"
+        return raw if raw.startswith(prefix) else prefix + raw
+
+    def _stamp_tenant(identity: dict[str, Any] | None, metadata: Any) -> dict[str, Any]:
+        meta = dict(metadata) if isinstance(metadata, dict) else {}
+        if identity:
+            # Tenant comes from the authenticated identity, never the client.
+            meta["tenant_id"] = identity["tenant_id"]
+            meta["auth_type"] = identity.get("auth_type")
+        return meta
+
+    def _legacy_visible(identity: dict[str, Any] | None) -> bool:
+        return bool(identity and m_cfg.legacy_tenant_id and identity["tenant_id"] == m_cfg.legacy_tenant_id)
+
     def _attach_session_cookie(response: Any, token: str) -> None:
         """The one place a first-party session cookie is issued (password, local, OAuth)."""
         response.set_cookie(
@@ -150,8 +173,17 @@ def create_app(
         scopes = cortex.list_scopes()
         agents = cortex.list_agents()
         sessions = cortex.get_session_distribution()
+        identity = _identity(request)
         with cortex.store._get_conn() as conn:
-            m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
+            if identity:
+                legacy = " OR json_extract(metadata_json, '$.tenant_id') IS NULL" if _legacy_visible(identity) else ""
+                m_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active' "
+                    f"AND (json_extract(metadata_json, '$.tenant_id') = ?{legacy})",
+                    (identity["tenant_id"],),
+                ).fetchone()[0]
+            else:
+                m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
             e_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
             r_cnt = conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
         return JSONResponse({
@@ -164,7 +196,7 @@ def create_app(
             "actor_did": cfg.actor_did,
             "scope_count": len(scopes),
             "agent_count": len(agents),
-            "profile_id": "tenant_xibalba_core",
+            "profile_id": (identity or {}).get("tenant_id", "tenant_xibalba_core"),
             "memories": int(m_cnt),
             "sessions": len(sessions),
             "entities": int(e_cnt),
@@ -1552,11 +1584,14 @@ def create_app(
         if not thought_text:
             return JSONResponse({"error": "thought_text is required"}, status_code=400)
 
+        identity = _identity(request)
         session_id = body.get("session_id") or "session_general"
+        if identity and not str(session_id).startswith(f"tenant:{identity['tenant_id']}:"):
+            session_id = f"tenant:{identity['tenant_id']}:{session_id}"
         prompt_context = body.get("prompt_context") or "Internal cognitive deliberation"
         step_phase = body.get("step_phase") or "deliberation"
         agent_id = body.get("agent_id") or "agy"
-        scope = body.get("scope") or body.get("scope_id") or f"agent:{agent_id}"
+        scope = _tenant_scope(identity, body.get("scope") or body.get("scope_id") or f"agent:{agent_id}")
 
         res = cortex.record_exchange(
             session_id=session_id,
@@ -1695,11 +1730,14 @@ def create_app(
         if not text:
             return JSONResponse({"error": "text is required"}, status_code=400)
 
+        identity = _identity(request)
         epistemic_class = body.get("epistemic_class")
         namespace = body.get("namespace")
-        scope = body.get("scope", "shared")
+        if identity and namespace and not str(namespace).startswith(f"tenant:{identity['tenant_id']}:"):
+            namespace = f"tenant:{identity['tenant_id']}:{namespace}"
+        scope = _tenant_scope(identity, body.get("scope", "shared")) if identity else body.get("scope", "shared")
         agent_id = body.get("agent_id")
-        metadata = body.get("metadata")
+        metadata = _stamp_tenant(identity, body.get("metadata"))
 
         res = await cortex.remember(
             text=text,
@@ -3132,15 +3170,28 @@ em {{ color: #94a3b8; }}
     async def api_memories(request: Request) -> JSONResponse:
         if request.method == "POST":
             return await api_remember(request)
+        identity = _identity(request)
         scope = request.query_params.get("scope")
+        if identity and scope and scope != "all":
+            scope = _tenant_scope(identity, scope)
         epistemic = request.query_params.get("epistemic")
         q = request.query_params.get("q")
-        limit = int(request.query_params.get("limit", 100))
-        mems = cortex.list_memories(scope=scope, epistemic_class=epistemic, search_query=q, limit=limit)
+        limit = max(1, min(int(request.query_params.get("limit", 100)), 500))
+        mems = cortex.list_memories(
+            scope=scope, epistemic_class=epistemic, search_query=q, limit=limit,
+            tenant_id=identity["tenant_id"] if identity else None,
+            include_legacy=_legacy_visible(identity),
+        )
         return JSONResponse({"memories": mems, "count": len(mems)})
 
     async def api_delete_memory(request: Request) -> JSONResponse:
         mem_id = request.path_params["memory_id"]
+        identity = _identity(request)
+        if identity:
+            rec = cortex.store.get_memory(mem_id)
+            owner = (rec.metadata or {}).get("tenant_id") if rec else None
+            if rec is None or (owner != identity["tenant_id"] and not (owner is None and _legacy_visible(identity))):
+                return JSONResponse({"error": "Memory not found"}, status_code=404)
         ok = await cortex.delete_memory(mem_id)
         if ok:
             await broadcast_event("memory_deleted", {"memory_id": mem_id})
@@ -3369,6 +3420,13 @@ em {{ color: #94a3b8; }}
 
     async def api_tenants_list(request: Request) -> JSONResponse:
         """Lists all commercial tenants and metrics or provisions a new tenant."""
+        identity = _identity(request)
+        if identity:
+            if request.method != "GET":
+                return JSONResponse({"error": "Tenant provisioning is operator-only"}, status_code=403)
+            own = cortex.store.get_tenant(identity["tenant_id"])
+            tenants = [own] if own else []
+            return JSONResponse({"tenants": tenants, "count": len(tenants)})
         if request.method == "GET":
             tenants = cortex.store.list_tenants()
             return JSONResponse({"tenants": tenants, "count": len(tenants)})
@@ -3394,12 +3452,19 @@ em {{ color: #94a3b8; }}
     async def api_tenant_keys_list(request: Request) -> JSONResponse:
         """Lists scoped tenant API keys or issues a new commercial API key."""
         tenant_id = request.path_params.get("tenant_id") if "tenant_id" in request.path_params else None
+        identity = _identity(request)
+        if identity:
+            if tenant_id and tenant_id != identity["tenant_id"]:
+                return JSONResponse({"error": "Cross-tenant access denied"}, status_code=403)
+            tenant_id = identity["tenant_id"]
         if request.method == "GET":
             keys = cortex.store.list_tenant_keys(tenant_id=tenant_id)
             return JSONResponse({"keys": keys, "count": len(keys)})
         elif request.method == "POST":
             body = await request.json()
-            t_id = tenant_id or body.get("tenant_id", "tenant_xibalba_core")
+            t_id = tenant_id or (identity["tenant_id"] if identity else body.get("tenant_id", "tenant_xibalba_core"))
+            if identity and body.get("tenant_id") and body["tenant_id"] != identity["tenant_id"]:
+                return JSONResponse({"error": "Cross-tenant access denied"}, status_code=403)
             label = body.get("label", "Agent Swarm Key")
             scopes = body.get("scopes", ["read:graph", "read:memory", "write:memory", "exec:deterministic"])
             rpm = int(body.get("rate_limit_rpm", 60))
@@ -3421,12 +3486,18 @@ em {{ color: #94a3b8; }}
     async def api_tenant_key_revoke(request: Request) -> JSONResponse:
         """Revokes an active tenant API key."""
         key_id = request.path_params.get("key_id", "")
-        success = cortex.store.revoke_tenant_key(key_id)
+        identity = _identity(request)
+        success = cortex.store.revoke_tenant_key(
+            key_id, tenant_id=identity["tenant_id"] if identity else None
+        )
         return JSONResponse({"status": "revoked" if success else "not_found", "key_id": key_id})
 
     async def api_tenant_usage(request: Request) -> JSONResponse:
         """Telemetry breakdown of request volume, zero-inference cache savings, and tier quota."""
         tenant_id = request.path_params.get("tenant_id", "")
+        identity = _identity(request)
+        if identity and tenant_id != identity["tenant_id"]:
+            return JSONResponse({"error": "Cross-tenant access denied"}, status_code=403)
         tenant = cortex.store.get_tenant(tenant_id)
         if not tenant:
             return JSONResponse({"error": "Tenant not found"}, status_code=404)
@@ -3838,11 +3909,19 @@ em {{ color: #94a3b8; }}
     def _resolve_auth_context(
         request: Request, *, allow_default_operator: bool = True
     ) -> tuple[dict[str, Any], dict[str, Any], str]:
+        identity = _identity(request)
+        if identity is not None:
+            if identity.get("account") is not None:
+                return identity["account"], identity["tenant"], identity.get("csrf_token", "")
+            raise PermissionError("Session authentication required")
         raw_token = _extract_session_token(request)
         if raw_token:
             resolved = managed.authenticate_session(raw_token)
             if resolved is not None:
                 return resolved
+        if m_cfg.require_auth:
+            # Hosted: no default-operator fallback, ever.
+            raise PermissionError("Authentication required")
         if allow_default_operator and request.query_params.get("strict_auth") != "1":
             return managed.default_operator_context()
         raise PermissionError("Authentication required")
@@ -3945,6 +4024,8 @@ em {{ color: #94a3b8; }}
 
     async def api_managed_local_connect(request: Request) -> JSONResponse:
         """Issue a session cookie for the seeded local operator account."""
+        if m_cfg.require_auth:
+            return JSONResponse({"error": "Local connect is disabled on hosted deployments"}, status_code=403)
         account, _, _ = managed.default_operator_context()
         sess = managed.create_session(account)
         pub_acc = managed._public_account(account)
@@ -3959,7 +4040,7 @@ em {{ color: #94a3b8; }}
 
     async def api_managed_me(request: Request) -> JSONResponse:
         try:
-            strict = request.query_params.get("strict_auth") == "1"
+            strict = request.query_params.get("strict_auth") == "1" or bool(m_cfg.require_auth)
             account, tenant, csrf_token = _resolve_auth_context(request, allow_default_operator=not strict)
             entitlement = managed.entitlement(tenant)
             usage = managed.usage(tenant)
@@ -4144,7 +4225,7 @@ em {{ color: #94a3b8; }}
                     TenantRecord(
                         id=tenant["id"],
                         name=f"{account['display_name']} Workspace",
-                        plan=tenant.get("plan", TenantPlan.FREE.value),
+                        plan=tenant.get("plan", TenantPlan.STARTER.value),
                     )
                 )
             key_rec, raw_key = cortex.store.create_tenant_key(
@@ -4159,10 +4240,10 @@ em {{ color: #94a3b8; }}
 
     async def api_managed_keys_revoke(request: Request) -> JSONResponse:
         try:
-            _resolve_auth_context(request)
+            _account, tenant, _csrf = _resolve_auth_context(request)
             body = await request.json()
             key_id = str(body.get("id") or body.get("key_id") or "")
-            revoked = cortex.store.revoke_tenant_key(key_id)
+            revoked = cortex.store.revoke_tenant_key(key_id, tenant_id=tenant["id"])
             return JSONResponse({"ok": revoked, "revoked": key_id})
         except PermissionError as exc:
             return JSONResponse({"error": str(exc)}, status_code=401)
@@ -4396,7 +4477,7 @@ em {{ color: #94a3b8; }}
             )
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP traces payload: {exc}"}, status_code=400)
-        res = await ingest_otlp_traces(cortex, payload)
+        res = await ingest_otlp_traces(cortex, payload, tenant_id=(_identity(request) or {}).get('tenant_id'))
         if res.get("ingested_spans", 0) > 0:
             await broadcast_event("otlp_telemetry", {
                 "signal": "traces",
@@ -4420,7 +4501,7 @@ em {{ color: #94a3b8; }}
             )
         except Exception as exc:
             return JSONResponse({"error": f"Invalid OTLP logs payload: {exc}"}, status_code=400)
-        res = await ingest_otlp_logs(cortex, payload)
+        res = await ingest_otlp_logs(cortex, payload, tenant_id=(_identity(request) or {}).get('tenant_id'))
         if res.get("ingested_logs", 0) > 0:
             await broadcast_event("otlp_telemetry", {
                 "signal": "logs",
@@ -5759,12 +5840,228 @@ em {{ color: #94a3b8; }}
     if resolved_dist.exists() and (resolved_dist / "index.html").exists():
         routes.append(Mount("/", StaticFiles(directory=str(resolved_dist), html=True), name="viewer"))
 
+    # -------------------------------------------------------------------------
+    # Hosted default-deny auth middleware
+    # -------------------------------------------------------------------------
+    # Local studio/stdio installs (require_auth=False) keep zero-friction
+    # behavior. Hosted deployments (non-localhost https public URL, Render,
+    # or SUPER_CORTEX_REQUIRE_AUTH=1) require an authenticated tenant
+    # identity on every API/OTel/WebSocket route outside a small public
+    # allowlist: managed session cookie/Bearer, tenant API key
+    # (Authorization: Bearer sc_live_... or x-api-key, hashed at rest,
+    # scoped), or Auth0/Supabase JWT.
+    _PUBLIC_EXACT: set[tuple[str, str]] = {
+        ("GET", "/healthz"),
+        ("GET", "/api/managed/plans"), ("GET", "/api/plans"),
+        ("POST", "/api/contact"),
+        ("POST", "/api/managed/signup"), ("POST", "/api/auth/signup"),
+        ("POST", "/api/managed/login"), ("POST", "/api/auth/login"),
+        ("POST", "/api/managed/logout"), ("POST", "/api/auth/logout"),
+        ("GET", "/api/managed/me"), ("GET", "/api/auth/me"),
+        ("GET", "/api/managed/oauth/providers"), ("GET", "/api/auth/oauth/providers"),
+        ("GET", "/api/shield/auth/providers"),
+        ("POST", "/api/managed/auth/auth0/session"), ("POST", "/api/auth/auth0/session"),
+        ("POST", "/api/managed/auth/supabase/session"), ("POST", "/api/auth/supabase/session"),
+        ("POST", "/api/auth/supabase"), ("POST", "/api/managed/auth/session"),
+        ("POST", "/api/shield/auth/supabase/session"),
+        ("POST", "/api/managed/stripe/webhook"),  # signature-verified in handler
+        ("POST", "/api/managed/device/pair/request"), ("POST", "/api/auth/device/pair/request"),
+        ("GET", "/auth"),
+    }
+    _PUBLIC_PREFIXES: tuple[tuple[str, str], ...] = (
+        ("GET", "/api/managed/oauth/"), ("GET", "/api/auth/oauth/"),
+        ("GET", "/api/shield/auth/oauth/"),
+        ("GET", "/api/managed/auth/auth0/authorize"), ("GET", "/api/auth/auth0/authorize"),
+        ("POST", "/api/managed/recovery/"), ("POST", "/api/auth/password/reset/"),
+        # Pairing status is redeemed with the secret device_code only.
+        ("GET", "/api/managed/device/pair/"), ("GET", "/api/auth/device/pair/"),
+    )
+    # Session-only surfaces: tenant API keys must never administer the tenant.
+    _SESSION_ONLY_PREFIXES = (
+        "/api/tenants", "/api/managed/keys", "/api/workspace", "/api/providers",
+        "/api/settings", "/api/purge", "/api/managed/purge", "/api/migrations",
+        "/api/managed/storage", "/api/demo", "/api/connectors/config",
+        "/api/managed/checkout", "/api/managed/portal", "/api/managed/profile",
+        "/api/managed/auth/events", "/api/auth/account", "/api/auth/events",
+        "/api/sessions/import", "/api/managed/local-connect",
+        "/api/compliance", "/api/managed/compliance",
+    )
+    _INGEST_PATHS = ("/v1/traces", "/v1/logs", "/api/otel/ingest", "/api/remember", "/api/thoughts", "/api/memories")
+    _rate_buckets: dict[str, list[float]] = {}
+
+    def _rate_limited(key: str, limit_rpm: int) -> bool:
+        now = time.monotonic()
+        bucket = [t for t in _rate_buckets.get(key, []) if now - t < 60.0]
+        if len(bucket) >= max(1, limit_rpm):
+            _rate_buckets[key] = bucket
+            return True
+        bucket.append(now)
+        _rate_buckets[key] = bucket
+        return False
+
+    def _is_public(method: str, path: str) -> bool:
+        if method == "OPTIONS":
+            return True
+        if (method, path) in _PUBLIC_EXACT:
+            return True
+        # Pairing approve/info are NOT public despite the status prefix.
+        if path.endswith("/approve") or (
+            ("/device/pair/" in path) and not path.endswith("/status") and not path.endswith("/request")
+        ):
+            return False
+        if any(method == m and path.startswith(p) for m, p in _PUBLIC_PREFIXES):
+            return True
+        # Static viewer / genuinely public pages.
+        if method in {"GET", "HEAD"} and not path.startswith(("/api/", "/v1/", "/cortex-api/", "/ws/")):
+            return True
+        return False
+
+    def _identity_from_claims(claims: dict[str, Any], provider: str) -> dict[str, Any] | None:
+        sub = str(claims.get("sub") or "").strip()
+        email = str(claims.get("email") or "").strip().lower()
+        if not email and sub:
+            email = f"{sub.replace('|', '.')}@auth0.local"
+        if not sub or not email:
+            return None
+        result = managed.oauth_login_or_register(
+            provider=provider,
+            provider_user_id=sub,
+            email=email,
+            display_name=str(claims.get("name") or claims.get("nickname") or email.split("@")[0]),
+        )
+        # JWT requests must not accumulate managed sessions.
+        managed.revoke_session(result["session"]["token"])
+        account = managed.get_account_by_id(result["account"]["id"]) or result["account"]
+        tenant = managed.tenant(account)
+        return {
+            "tenant_id": tenant["id"], "account_id": account["id"],
+            "account": account, "tenant": tenant, "csrf_token": "",
+            "auth_type": provider, "scopes": ["memory:read", "memory:write", "operator:admin"],
+        }
+
+    def _resolve_identity(scope: dict[str, Any]) -> dict[str, Any] | None:
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        bearer = ""
+        auth_hdr = headers.get("authorization", "")
+        if auth_hdr.lower().startswith("bearer "):
+            bearer = auth_hdr[7:].strip()
+        api_key = headers.get("x-api-key", "").strip() or (bearer if bearer.startswith("sc_live_") else "")
+        if api_key:
+            verified = cortex.store.verify_and_consume_key(api_key)
+            if verified:
+                return {
+                    "tenant_id": verified["tenant_id"], "account_id": None,
+                    "account": None, "tenant": {"id": verified["tenant_id"]},
+                    "csrf_token": "", "auth_type": "api_key",
+                    "scopes": verified.get("scopes") or [],
+                    "key_id": verified.get("key_id"),
+                    "rate_limit_rpm": verified.get("rate_limit_rpm"),
+                }
+            return None
+        cookie_token = ""
+        for part in headers.get("cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == SESSION_COOKIE_NAME:
+                cookie_token = value
+        session_token = bearer if bearer.startswith("cxs_") else cookie_token
+        if session_token:
+            resolved = managed.authenticate_session(session_token)
+            if resolved:
+                account, tenant, csrf = resolved
+                return {
+                    "tenant_id": tenant["id"], "account_id": account["id"],
+                    "account": account, "tenant": tenant, "csrf_token": csrf,
+                    "auth_type": "session_cookie" if session_token == cookie_token and not bearer else "session_bearer",
+                    "scopes": ["memory:read", "memory:write", "operator:admin"],
+                }
+            return None
+        if bearer.count(".") == 2:  # JWT: Auth0 first, then Supabase
+            if auth0_verifier.configured:
+                try:
+                    return _identity_from_claims(auth0_verifier.verify_token(bearer), "auth0")
+                except Exception:
+                    pass
+            try:
+                return _identity_from_claims(supabase_verifier.verify_token(bearer), "supabase")
+            except Exception:
+                return None
+        return None
+
+    class _HostedAuthMiddleware:
+        def __init__(self, app: Any) -> None:
+            self.app = app
+
+        async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope.get("type") not in {"http", "websocket"} or not m_cfg.require_auth:
+                await self.app(scope, receive, send)
+                return
+            method = str(scope.get("method") or "GET").upper()
+            path = str(scope.get("path") or "/")
+            if _is_public(method, path):
+                await self.app(scope, receive, send)
+                return
+            client = scope.get("client") or ("unknown", 0)
+            client_ip = str(client[0])
+            identity = _resolve_identity(scope)
+            if identity is None:
+                if _rate_limited(f"authfail:{client_ip}", 60):
+                    status, error = 429, "Too many authentication failures"
+                else:
+                    status, error = 401, "Authentication required"
+                await self._deny(scope, send, status, error)
+                return
+            # Cookie-authenticated mutations: same-origin check (CSRF defense
+            # compatible with the viewer, which sends no CSRF header).
+            if identity["auth_type"] == "session_cookie" and method not in {"GET", "HEAD", "OPTIONS"}:
+                headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+                origin = headers.get("origin", "")
+                if origin:
+                    from urllib.parse import urlparse
+                    if (urlparse(origin).hostname or "") != (headers.get("host", "").split(":")[0]):
+                        await self._deny(scope, send, 403, "Cross-origin request denied")
+                        return
+            if identity["auth_type"] == "api_key":
+                if any(path.startswith(p) for p in _SESSION_ONLY_PREFIXES) or "/device/pair/" in path:
+                    await self._deny(scope, send, 403, "Session authentication required")
+                    return
+                scopes = set(identity.get("scopes") or [])
+                if method in {"GET", "HEAD"}:
+                    allowed = scopes & {"memory:read", "read:memory", "read:graph", "read:*", "*"}
+                else:
+                    allowed = scopes & {"memory:write", "write:memory", "write:*", "*"}
+                if not allowed:
+                    await self._deny(scope, send, 403, "API key scope does not permit this operation")
+                    return
+            if method == "POST" and path in _INGEST_PATHS:
+                env_rpm = int(os.getenv("SUPER_CORTEX_INGEST_RATE_LIMIT_RPM", "120") or 120)
+                key_rpm = identity.get("rate_limit_rpm")
+                limit = min(env_rpm, int(key_rpm)) if key_rpm else env_rpm
+                if _rate_limited(f"ingest:{identity['tenant_id']}:{client_ip}", limit):
+                    await self._deny(scope, send, 429, "Ingest rate limit exceeded")
+                    return
+            scope["cortex_identity"] = identity
+            await self.app(scope, receive, send)
+
+        async def _deny(self, scope: dict[str, Any], send: Any, status: int, error: str) -> None:
+            if scope.get("type") == "websocket":
+                await send({"type": "websocket.close", "code": 4401})
+                return
+            body = json.dumps({"error": error}).encode()
+            headers = [(b"content-type", b"application/json")]
+            if status == 401:
+                headers.append((b"www-authenticate", b'Bearer realm="super-cortex"'))
+            if status == 429:
+                headers.append((b"retry-after", b"60"))
+            await send({"type": "http.response.start", "status": status, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+
     app = Starlette(routes=routes)
+    app.add_middleware(_HostedAuthMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins(),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Api-Key"],
     )
     return app
 

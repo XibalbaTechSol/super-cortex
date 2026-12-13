@@ -1704,14 +1704,27 @@ class ProvenanceStore:
         search_query: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
     ) -> list[dict[str, Any]]:
-        """List stored memories with filtering support."""
+        """List stored memories with filtering support.
+
+        tenant_id restricts to memories stamped with that tenant in metadata
+        (hosted isolation); include_legacy also admits unstamped pre-auth rows
+        for the configured legacy-claim tenant only.
+        """
         with self._get_conn() as conn:
             query = "SELECT * FROM memories WHERE lifecycle_status != 'archived'"
             params: list[Any] = []
             if scope and scope != "all":
                 query += " AND coalesce(json_extract(metadata_json, '$.scope'), 'shared') = ?"
                 params.append(scope)
+            if tenant_id:
+                if include_legacy:
+                    query += " AND (json_extract(metadata_json, '$.tenant_id') = ? OR json_extract(metadata_json, '$.tenant_id') IS NULL)"
+                else:
+                    query += " AND json_extract(metadata_json, '$.tenant_id') = ?"
+                params.append(tenant_id)
             if epistemic_class and epistemic_class != "all":
                 query += " AND epistemic_class = ?"
                 params.append(epistemic_class)
@@ -2115,9 +2128,15 @@ class ProvenanceStore:
                 })
             return results
 
-    def revoke_tenant_key(self, key_id: str) -> bool:
+    def revoke_tenant_key(self, key_id: str, tenant_id: str | None = None) -> bool:
         with self._get_conn() as conn:
-            cursor = conn.execute("UPDATE tenant_keys SET is_revoked = 1 WHERE key_id = ?", (key_id,))
+            if tenant_id:
+                cursor = conn.execute(
+                    "UPDATE tenant_keys SET is_revoked = 1 WHERE key_id = ? AND tenant_id = ?",
+                    (key_id, tenant_id),
+                )
+            else:
+                cursor = conn.execute("UPDATE tenant_keys SET is_revoked = 1 WHERE key_id = ?", (key_id,))
             conn.commit()
             return cursor.rowcount > 0
 
@@ -2130,7 +2149,7 @@ class ProvenanceStore:
                 """
                 SELECT k.key_id, k.tenant_id, k.key_prefix, k.label, k.scopes_json,
                        k.rate_limit_rpm, k.requests_count, k.zero_inference_tokens_saved,
-                       k.is_revoked, t.name as tenant_name, t.plan as tenant_plan, t.is_active as tenant_active
+                       k.is_revoked, k.expires_at, t.name as tenant_name, t.plan as tenant_plan, t.is_active as tenant_active
                 FROM tenant_keys k
                 JOIN tenants t ON k.tenant_id = t.id
                 WHERE k.key_hash = ?
@@ -2140,6 +2159,16 @@ class ProvenanceStore:
             r = cursor.fetchone()
             if not r or r["is_revoked"] or not r["tenant_active"]:
                 return None
+            if r["expires_at"]:
+                try:
+                    from datetime import datetime, timezone
+                    exp = datetime.fromisoformat(str(r["expires_at"]).replace("Z", "+00:00"))
+                    if exp.tzinfo is None:
+                        exp = exp.replace(tzinfo=timezone.utc)
+                    if datetime.now(timezone.utc) >= exp:
+                        return None
+                except ValueError:
+                    return None
 
             conn.execute(
                 """

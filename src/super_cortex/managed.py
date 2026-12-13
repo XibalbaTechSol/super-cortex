@@ -46,6 +46,12 @@ class ManagedConfig:
     require_email_verification: bool = False
     supabase_url: str = "https://ftspunijfgcbkuybobhf.supabase.co"
     supabase_jwt_audience: str = "authenticated"
+    # Hosted/default-deny mode. None = derive: required when the public URL is
+    # a non-localhost https URL or running on Render. Local studio/stdio
+    # installs keep zero-friction operator context.
+    require_auth: bool | None = None
+    # Tenant that may claim pre-auth legacy memories (no tenant_id stamp).
+    legacy_tenant_id: str = ""
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
     github_client_id: str = ""
@@ -54,6 +60,11 @@ class ManagedConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "home", Path(self.home).expanduser().resolve())
+        if self.require_auth is None:
+            from urllib.parse import urlparse
+            host = (urlparse(self.public_url).hostname or "").lower()
+            hosted = self.public_url.startswith("https://") and host not in {"localhost", "127.0.0.1", "::1"}
+            object.__setattr__(self, "require_auth", bool(hosted or os.getenv("RENDER")))
 
     @property
     def billing_ready(self) -> bool:
@@ -108,6 +119,13 @@ class ManagedConfig:
             allow_signup=allow_signup_raw in {"1", "true", "yes"},
             signup_daily_limit=int(os.getenv("CORTEX_MANAGED_SIGNUP_DAILY_LIMIT", "50")),
             require_email_verification=verify_raw in {"1", "true", "yes"},
+            require_auth=(
+                (os.getenv("SUPER_CORTEX_REQUIRE_AUTH") or os.getenv("CORTEX_MANAGED_REQUIRE_AUTH")).lower()
+                in {"1", "true", "yes"}
+                if (os.getenv("SUPER_CORTEX_REQUIRE_AUTH") or os.getenv("CORTEX_MANAGED_REQUIRE_AUTH"))
+                else None
+            ),
+            legacy_tenant_id=os.getenv("CORTEX_LEGACY_TENANT_ID", ""),
             supabase_url=os.getenv("SUPABASE_URL", "https://ftspunijfgcbkuybobhf.supabase.co"),
             supabase_jwt_audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
             google_client_id=google_cid,
@@ -332,7 +350,7 @@ class ManagedControl:
             conn.executescript(_MANAGED_SCHEMA)
             # Seed a default operator account if none exist so local studio has immediate operator context
             row = conn.execute("SELECT COUNT(*) AS c FROM accounts").fetchone()
-            if row and row["c"] == 0:
+            if row and row["c"] == 0 and not self.config.require_auth:
                 default_acc_id = "acc_xibalba_operator"
                 default_tenant_id = "tenant_xibalba_core"
                 salt, digest = _password_hash("xibalba-super-cortex-operator")
@@ -464,7 +482,7 @@ class ManagedControl:
                     TenantRecord(
                         id=tenant_id,
                         name=f"{clean_name} Workspace",
-                        plan=TenantPlan.FREE.value,
+                        plan=TenantPlan.STARTER.value,
                         rate_limit_rpm=60,
                         daily_quota_requests=PLANS["free"].retrievals_per_month,
                         metadata={"owner_email": norm_email, "account_id": account_id},
@@ -487,6 +505,14 @@ class ManagedControl:
             if not row:
                 raise PermissionError("Invalid email or password")
             account = dict(row)
+            if (
+                self.config.require_auth
+                and norm_email == "operator@xibalba.dev"
+                and os.getenv("CORTEX_ALLOW_DEFAULT_OPERATOR_LOGIN", "").lower() not in {"1", "true", "yes"}
+            ):
+                # Seeded local-studio operator has a source-visible password;
+                # never accept it on a hosted deployment.
+                raise PermissionError("Invalid email or password")
             if account.get("locked_until"):
                 locked_dt = datetime.fromisoformat(account["locked_until"])
                 if datetime.now(timezone.utc) < locked_dt:
@@ -720,15 +746,23 @@ class ManagedControl:
             "interval": 2,
         }
 
-    def get_pairing_request(self, code: str) -> dict[str, Any] | None:
+    def get_pairing_request(self, code: str, *, allow_user_code: bool = True) -> dict[str, Any] | None:
         code_clean = code.strip()
         if not code_clean:
             return None
         with self.db() as conn:
-            row = conn.execute(
-                "SELECT * FROM device_pairing_requests WHERE id=? OR user_code=?",
-                (code_clean, code_clean.upper()),
-            ).fetchone()
+            if allow_user_code:
+                row = conn.execute(
+                    "SELECT * FROM device_pairing_requests WHERE id=? OR user_code=?",
+                    (code_clean, code_clean.upper()),
+                ).fetchone()
+            else:
+                # Token redemption requires the secret device_code, never the
+                # short human user_code shown for approval.
+                row = conn.execute(
+                    "SELECT * FROM device_pairing_requests WHERE id=?",
+                    (code_clean,),
+                ).fetchone()
             if not row:
                 return None
             data = dict(row)
@@ -766,7 +800,7 @@ class ManagedControl:
                         TenantRecord(
                             id=tenant["id"],
                             name=f"{account['display_name']} Workspace",
-                            plan=tenant.get("plan", TenantPlan.FREE.value),
+                            plan=tenant.get("plan", TenantPlan.STARTER.value),
                         )
                     )
                 _, raw_token = self.provenance_store.create_tenant_key(
@@ -821,7 +855,7 @@ class ManagedControl:
         }
 
     def poll_pairing_status(self, code: str) -> dict[str, Any]:
-        req = self.get_pairing_request(code)
+        req = self.get_pairing_request(code, allow_user_code=False)
         if not req:
             raise KeyError("Pairing request not found")
         if req["status"] != "approved":
