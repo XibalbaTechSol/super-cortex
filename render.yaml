@@ -33,6 +33,12 @@ services:
         value: PK3wrtR5kJT9sAXfcQRYaJvsH0KfQw9r
       - key: CORTEX_MANAGED_DATABASE_URL
         sync: false
+      - key: SUPER_CORTEX_REQUIRE_AUTH
+        value: "1"
+      - key: CORTEX_LEGACY_TENANT_ID
+        sync: false
+      - key: SUPER_CORTEX_INGEST_RATE_LIMIT_RPM
+        value: "120"
       - key: CORTEX_MANAGED_ALLOW_SIGNUP
         value: "true"
       - key: CORTEX_STRIPE_LIVE

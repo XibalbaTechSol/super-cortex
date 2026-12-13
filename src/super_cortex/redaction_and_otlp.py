@@ -367,6 +367,7 @@ async def ingest_otlp_traces(
     default_scope: str = "shared",
     redactor: Any | None = None,
     evaluate_policies: bool = True,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Ingest OpenTelemetry OTLP/HTTP `resourceSpans` into typed Super-Cortex memories, causal edges, and live policy checks."""
     resource_spans = payload.get("resourceSpans") or payload.get("resource_spans") or []
@@ -421,6 +422,8 @@ async def ingest_otlp_traces(
         res_attrs = _otlp_attributes_to_dict((rs.get("resource") or {}).get("attributes"))
         service_name = str(res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-service")
         scope = str(res_attrs.get("cortex.scope") or default_scope)
+        if tenant_id and not scope.startswith(f"tenant:{tenant_id}:"):
+            scope = f"tenant:{tenant_id}:{scope}"
         _hydrate_scope_spans(scope)
         scope_spans = rs.get("scopeSpans") or rs.get("scope_spans") or []
 
@@ -463,6 +466,7 @@ async def ingest_otlp_traces(
                     session_id=f"otlp_trace_{trace_id[:16]}" if trace_id else None,
                     source_origin="otlp:traces",
                     metadata={
+                        **({"tenant_id": tenant_id} if tenant_id else {}),
                         "otlp_type": "span",
                         "type": node_type,
                         "title": clean_title,
@@ -592,6 +596,7 @@ async def ingest_otlp_logs(
     *,
     default_scope: str = "shared",
     redactor: Any | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Ingest OpenTelemetry OTLP/JSON `resourceLogs` into Super-Cortex memories and provenance chains."""
     resource_logs = payload.get("resourceLogs") or payload.get("resource_logs") or []
@@ -602,6 +607,8 @@ async def ingest_otlp_logs(
         res_attrs = _otlp_attributes_to_dict((rl.get("resource") or {}).get("attributes"))
         service_name = str(res_attrs.get("service.name") or res_attrs.get("agent.id") or "otlp-logger")
         scope = str(res_attrs.get("cortex.scope") or default_scope)
+        if tenant_id and not scope.startswith(f"tenant:{tenant_id}:"):
+            scope = f"tenant:{tenant_id}:{scope}"
         scope_logs = rl.get("scopeLogs") or rl.get("scope_logs") or []
 
         for sl in scope_logs:
@@ -631,6 +638,7 @@ async def ingest_otlp_logs(
                     session_id=f"otlp_trace_{trace_id[:16]}" if trace_id else None,
                     source_origin="otlp:logs",
                     metadata={
+                        **({"tenant_id": tenant_id} if tenant_id else {}),
                         "otlp_type": "log",
                         "service_name": service_name,
                         "severity": severity,

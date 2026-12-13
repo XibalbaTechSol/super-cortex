@@ -668,6 +668,8 @@ class SuperCortex:
         search_query: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
     ) -> list[dict[str, Any]]:
         """List stored memories across SQLite ledger with filtering."""
         return self.store.list_memories(
@@ -676,6 +678,8 @@ class SuperCortex:
             search_query=search_query,
             limit=limit,
             offset=offset,
+            tenant_id=tenant_id,
+            include_legacy=include_legacy,
         )
 
     async def delete_memory(self, memory_id: str) -> bool:
