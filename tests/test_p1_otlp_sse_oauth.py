@@ -313,6 +313,10 @@ def test_oauth_hosted_requires_state_secret(tmp_path, monkeypatch):
     client = _hosted_client(tmp_path, monkeypatch)
     resp = client.get("/api/managed/oauth/google/authorize", params={"json": "1"})
     assert resp.status_code == 503, resp.text
+    # End-user body must not disclose deployment configuration; the env-var
+    # name belongs in server logs / operator docs only.
+    assert "SUPER_CORTEX_OAUTH_STATE_SECRET" not in resp.text
+    assert "temporarily unavailable" in resp.json()["error"]
     monkeypatch.setenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "x" * 40)
     resp = client.get("/api/managed/oauth/google/authorize", params={"json": "1"})
     assert resp.status_code == 200, resp.text
@@ -404,3 +408,15 @@ def test_connector_oauth_state_and_pkce(tmp_path, monkeypatch):
     resp = client.get("/api/connectors/github/oauth-url",
                       params={"redirect_uri": "https://evil.example.com/cb"})
     assert resp.status_code == 400
+
+
+def test_viewer_signin_has_no_prefilled_or_quick_fill_login():
+    """Production sign-in UI must not ship prefilled credentials, quick-fill
+    chips, or a one-click local-operator login."""
+    from pathlib import Path
+
+    viewer = (Path(__file__).resolve().parents[1] / "viewer" / "index.html").read_text(
+        encoding="utf-8", errors="ignore")
+    for forbidden in ("quickFillAuth", "connectLocalOperatorQuick",
+                      "auth-quick-fill-chips", "Quick fill:", "local-connect"):
+        assert forbidden not in viewer
