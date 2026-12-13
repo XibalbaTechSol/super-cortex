@@ -4630,9 +4630,17 @@ em {{ color: #94a3b8; }}
         return _local_oauth_secret
 
     def _oauth_secret_error() -> JSONResponse:
+        # Operator detail goes to server logs only; end users get a generic
+        # message that does not disclose deployment configuration.
+        logger.error(
+            "OAuth authorize rejected: SUPER_CORTEX_OAUTH_STATE_SECRET is "
+            "unset or shorter than 32 chars in hosted mode; set it "
+            "(>=32 random chars, e.g. `openssl rand -base64 32`) in the "
+            "deployment environment (Render dashboard) and redeploy."
+        )
         return JSONResponse(
-            {"error": "OAuth is not configured: set SUPER_CORTEX_OAUTH_STATE_SECRET "
-                      "(>=32 chars) on this deployment"},
+            {"error": "Social sign-in is temporarily unavailable. "
+                      "Please try again later or sign in with email."},
             status_code=503,
         )
 

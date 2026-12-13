@@ -31208,7 +31208,7 @@ memory_extraction_submit
 
           <div id="auth-field-email-wrap" class="space-y-1">
             <label class="text-[10px] text-slate-300 uppercase font-bold block tracking-wider">Email</label>
-            <input id="auth-input-email" name="email" type="email" required aria-label="Account email address" autocomplete="username" placeholder="operator@xibalba.dev" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
+            <input id="auth-input-email" name="email" type="email" required aria-label="Account email address" autocomplete="username" placeholder="operator@organization.com" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
           </div>
 
           <div id="auth-field-name-wrap" class="hidden space-y-1">
@@ -31224,16 +31224,6 @@ memory_extraction_submit
             <input id="auth-input-password" name="password" type="password" minlength="10" aria-label="Account password" autocomplete="current-password" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
           </div>
 
-          <!-- Quick Fill Helper Chips (Shield Mirror) -->
-          <div id="auth-quick-fill-chips" class="flex items-center gap-1.5 text-[10px] text-slate-400 font-sans pt-0.5">
-            <span class="text-slate-500 font-mono text-[9px] uppercase">Quick fill:</span>
-            <button type="button" onclick="window.quickFillAuth('operator')" class="px-2 py-0.5 rounded-none bg-cyan-950/40 hover:bg-cyan-900/60 border border-cyan-800/60 text-cyan-300 font-mono text-[10px] transition-colors cursor-pointer">operator</button>
-            <button type="button" onclick="window.quickFillAuth('dev')" class="px-2 py-0.5 rounded-none bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-mono text-[10px] transition-colors cursor-pointer">dev</button>
-            <button type="button" onclick="window.connectLocalOperatorQuick()" class="ml-auto px-2 py-0.5 rounded-none bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 font-mono text-[10px] flex items-center gap-1 transition-colors cursor-pointer" title="One-click local operator session">
-              <span class="material-symbols-outlined text-[11px]">bolt</span>
-              <span>local-connect</span>
-            </button>
-          </div>
 
           <div id="cortex-auth-notice" class="hidden p-2 rounded-none border text-xs"></div>
 
@@ -31664,7 +31654,6 @@ memory_extraction_submit
       const backBtn = document.getElementById('auth-back-to-login');
       const tabLogin = document.getElementById('auth-tab-login');
       const tabSignup = document.getElementById('auth-tab-signup');
-      const quickChips = document.getElementById('auth-quick-fill-chips');
       const googleBtn = document.getElementById('google-sso-login-btn');
       const githubBtn = document.getElementById('github-sso-login-btn');
       const notice = document.getElementById('cortex-auth-notice');
@@ -31683,11 +31672,6 @@ memory_extraction_submit
         tabSignup.className = isSignup
           ? 'pb-2 border-b-2 border-cyan-400 text-cyan-300 font-bold -mb-[1px] cursor-pointer transition-all'
           : 'pb-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 -mb-[1px] cursor-pointer transition-all';
-      }
-
-      if (quickChips) {
-        if (mode === 'login') quickChips.classList.remove('hidden');
-        else quickChips.classList.add('hidden');
       }
 
       if (mode === 'signup') {
@@ -31720,27 +31704,6 @@ memory_extraction_submit
         if (backBtn) backBtn.classList.add('hidden');
         try { window.location.hash = '#signin'; } catch (e) {}
       }
-    };
-
-    window.quickFillAuth = function(role) {
-      const emailInput = document.getElementById('auth-input-email');
-      const passInput = document.getElementById('auth-input-password');
-      if (role === 'operator') {
-        if (emailInput) emailInput.value = 'operator@xibalba.dev';
-        if (passInput) passInput.value = 'xibalba-super-cortex-operator';
-      } else {
-        if (emailInput) emailInput.value = 'operator@xibalba.dev';
-        if (passInput) passInput.value = 'xibalba-super-cortex-operator';
-      }
-    };
-
-    window.connectLocalOperatorQuick = async function() {
-      try {
-        await fetch('/api/managed/local-connect', { method: 'POST' });
-      } catch (e) {}
-      localStorage.setItem('supercortex_operator_signed_in', 'true');
-      window.transitionFromAuthToGraph('Connected as Xibalba Executive Operator');
-      window.refreshOperatorSessionState(false);
     };
 
     window.submitCortexAuthForm = async function(e) {
