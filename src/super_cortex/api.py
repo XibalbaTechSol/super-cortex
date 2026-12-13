@@ -35,6 +35,7 @@ from .ais_reward import (
     evaluate_trajectory_rewards,
     multiplicative_reward,
 )
+from .agent_protocols import AgentProtocolHandlers
 from .classifier import classify_epistemic, classify_para, extract_triples
 from .compliance_and_spotcheck import (
     export_compliance_bundle,
@@ -6272,8 +6273,25 @@ em {{ color: #94a3b8; }}
         saved = cortex.store.save_workflow_definition(wf_def.to_dict())
         return JSONResponse({"status": "bound", "workflow": saved})
 
+    # Hosted agent protocols: Streamable HTTP MCP subset + A2A, behind the
+    # same hosted default-deny auth/tenant isolation as REST/OTLP.
+    agent_protocols = AgentProtocolHandlers(
+        cortex=cortex,
+        cfg=cfg,
+        public_url=m_cfg.public_url,
+        require_auth=bool(m_cfg.require_auth),
+        identity_of=_identity,
+        tenant_scope=_tenant_scope,
+        stamp_tenant=_stamp_tenant,
+        legacy_visible=_legacy_visible,
+        broadcast=broadcast_event,
+    )
+
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
+        Route("/mcp", agent_protocols.handle_mcp, methods=["GET", "POST", "DELETE"]),
+        Route("/a2a", agent_protocols.handle_a2a, methods=["GET", "POST"]),
+        Route("/.well-known/agent-card.json", agent_protocols.handle_agent_card, methods=["GET"]),
         Route("/readyz", api_readyz, methods=["GET"]),
         Route("/api/managed/plans", api_managed_plans, methods=["GET"]),
         Route("/api/plans", api_managed_plans, methods=["GET"]),
@@ -6573,7 +6591,7 @@ em {{ color: #94a3b8; }}
         "/api/sessions/import", "/api/managed/local-connect",
         "/api/compliance", "/api/managed/compliance",
     )
-    _INGEST_PATHS = ("/v1/traces", "/v1/logs", "/api/otel/ingest", "/api/remember", "/api/thoughts", "/api/memories")
+    _INGEST_PATHS = ("/v1/traces", "/v1/logs", "/api/otel/ingest", "/api/remember", "/api/thoughts", "/api/memories", "/mcp", "/a2a")
     _rate_buckets: dict[str, list[float]] = {}
 
     def _rate_limited(key: str, limit_rpm: int) -> bool:
@@ -6598,8 +6616,10 @@ em {{ color: #94a3b8; }}
             return False
         if any(method == m and path.startswith(p) for m, p in _PUBLIC_PREFIXES):
             return True
-        # Static viewer / genuinely public pages.
-        if method in {"GET", "HEAD"} and not path.startswith(("/api/", "/v1/", "/cortex-api/", "/ws/")):
+        # Static viewer / genuinely public pages (agent card included;
+        # /mcp and /a2a are authenticated agent surfaces, never public).
+        if method in {"GET", "HEAD"} and path not in {"/mcp", "/a2a"} \
+                and not path.startswith(("/api/", "/v1/", "/cortex-api/", "/ws/")):
             return True
         return False
 
@@ -6722,7 +6742,12 @@ em {{ color: #94a3b8; }}
                     await self._deny(scope, send, 403, "Session authentication required")
                     return
                 scopes = set(identity.get("scopes") or [])
-                if method in {"GET", "HEAD"}:
+                if path in {"/mcp", "/a2a"}:
+                    # JSON-RPC multiplexes reads and writes over POST; the
+                    # handler enforces read/write scope per tool/skill.
+                    allowed = scopes & {"memory:read", "read:memory", "read:graph", "read:*",
+                                        "memory:write", "write:memory", "write:*", "*"}
+                elif method in {"GET", "HEAD"}:
                     allowed = scopes & {"memory:read", "read:memory", "read:graph", "read:*", "*"}
                 else:
                     allowed = scopes & {"memory:write", "write:memory", "write:*", "*"}
@@ -6759,7 +6784,9 @@ em {{ color: #94a3b8; }}
         CORSMiddleware,
         allow_origins=_cors_origins(),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Api-Key"],
+        allow_headers=["Authorization", "Content-Type", "X-Api-Key",
+                       "Mcp-Session-Id", "MCP-Protocol-Version", "Accept"],
+        expose_headers=["Mcp-Session-Id"],
     )
     return app
 
