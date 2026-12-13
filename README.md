@@ -1,6 +1,6 @@
 # Super-Cortex (`super-cortex`)
 
-High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five-Paper Neuro-Symbolic Reasoning Core (v3)**, **Spectral-Causal Action Operator Manifold**, zero-CDN 3D neural manifold visualizer, and Model Context Protocol (MCP) server for the Xibalba ecosystem. Its memory backend is the **SuperCortex engine** (`super_cortex.engine`, see [docs/ENGINE.md](docs/ENGINE.md)), which serves the same HTTP API as Supermemory Local, so either backend works behind `SUPERMEMORY_URL`.
+High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five-Paper Neuro-Symbolic Reasoning Core (v3)**, **Spectral-Causal Action Operator Manifold**, zero-CDN 3D neural manifold visualizer, and Model Context Protocol (MCP) server for the Xibalba ecosystem. By default it runs **native/in-process** (`native_local`): `LocalCortexClient` over the on-disk provenance store, with no external daemon or URL required. Optionally, setting `SUPERMEMORY_URL` (or `SUPER_CORTEX_ENGINE_MODE=external_http`) switches to an HTTP backend — the **SuperCortex engine** (`super_cortex.engine`, see [docs/ENGINE.md](docs/ENGINE.md)) or Supermemory Local, which serve the same HTTP API.
 
 > **Bring your own model.** Learning memories from raw notes needs an LLM. Super-Cortex lets the agent you already run do it: your session claims pending documents, extracts memories with its own model, and submits them, so extraction costs nothing extra. Every memory must quote its source verbatim or it is rejected. See [Bring your own model](#bring-your-own-model-session-extraction).
 
@@ -32,7 +32,7 @@ flowchart LR
     end
 
     subgraph Ledger["3. Cryptographic Dual-Plane Storage"]
-        SM["SuperCortex Engine / Supermemory<br/>768-D Hybrid FTS5 + Vector RRF"]
+        SM["Native LocalCortexClient (default, lexical search)<br/>or optional Engine/Supermemory HTTP backend (FTS5 + vector)"]
         DB["Provenance Ledger (~/.super-cortex/provenance.db)<br/>Bitemporal Facts · SHA-256 Chain · 256-bit StateSMT"]
         MECH --> DB
         POP --> DB
@@ -160,7 +160,7 @@ super-cortex/
 ├── docs/                      # Architecture & engineering specifications
 ├── notebooks/                 # Spectral analysis & trajectory analytics notebooks
 ├── scripts/                   # Utility, AGY trace ingestion, and database seed scripts
-└── tests/                     # Full pytest validation suite (237 tests)
+└── tests/                     # Full pytest validation suite
 ```
 
 ---
@@ -186,7 +186,7 @@ super-cortex/
 
 ### Prerequisites
 - Python 3.12+ with `uv`
-- A memory backend at `SUPERMEMORY_URL` with its key in `SUPERMEMORY_API_KEY`: the SuperCortex engine ([docs/ENGINE.md](docs/ENGINE.md)), or Supermemory Local (default `http://127.0.0.1:6767`)
+- No memory backend required by default: `native_local` mode runs in-process against `~/.super-cortex/provenance.db`. Optional HTTP backend: set `SUPERMEMORY_URL` + `SUPERMEMORY_API_KEY` to point at the SuperCortex engine ([docs/ENGINE.md](docs/ENGINE.md), `127.0.0.1:6768`) or Supermemory Local (`127.0.0.1:6767`); session extraction requires this HTTP backend.
 
 ### Diagnostic Doctor
 Verify daemon connectivity, API key authorization, and database chain integrity:
@@ -208,7 +208,7 @@ uv run super-cortex context --scope shared --format json
 ```
 
 ### Direct Ingestion (CLI)
-Ingest web pages, local documentation, or markdown files into Supermemory Local and the provenance ledger:
+Ingest web pages, local documentation, or markdown files into the configured memory backend (native local by default) and the provenance ledger:
 ```bash
 # Ingest local file
 uv run super-cortex ingest ~/Documents/Notes/spec.md --scope shared
@@ -269,13 +269,13 @@ Super-Cortex provides a zero-install browser bookmarklet for 1-click ingestion o
 
 1. Open [http://127.0.0.1:4174/clipper.html](http://127.0.0.1:4174/clipper.html) in your browser.
 2. Drag the cyan **`⚡ Clip to Super-Cortex`** button to your browser's Bookmarks Bar.
-3. On any webpage, click the bookmarklet to scrape, extract epistemic rules, and anchor it into Supermemory Local in <100ms.
+3. On any webpage, click the bookmarklet to scrape, extract epistemic rules, and anchor it into Super-Cortex.
 
 ---
 
 ## Data Science, Graph ML & Reasoning Trajectory Hub
 
-Super-Cortex provides native, zero-dependency data science export capabilities, graph theory quantitative analytics, and AI reasoning trajectory dataset hubs. See [docs/DATA_SCIENCE.md](docs/DATA_SCIENCE.md) for full documentation.
+Super-Cortex provides native data science export capabilities (NetworkX/Polars/Pandas/PyG objects require those optional packages; otherwise dict/spec forms are returned), graph theory quantitative analytics, and AI reasoning trajectory dataset hubs. See [docs/DATA_SCIENCE.md](docs/DATA_SCIENCE.md) for full documentation.
 
 ### 1. Python SDK Interoperability
 ```python
@@ -332,7 +332,7 @@ grpo_samples = cortex.export_grpo_dataset(scope="shared") # RLVR verification sa
 
 ## 3D Manifold: Subgraph Folding, Custom Nodes, & Layout Optimization
 
-Super-Cortex features an interactive 3D WebGL neural manifold engine built with Three.js, supporting large-scale cognitive graphs (>1,600 nodes, 3,100 relations across 27+ scopes) at a guaranteed 60 FPS:
+Super-Cortex features an interactive 3D WebGL neural manifold engine built with Three.js, supporting large-scale cognitive graphs (>1,600 nodes, 3,100 relations across 27+ scopes) targeting 60 FPS on typical hardware:
 
 - **Scope Subgraph Folding & Hierarchical Clustering**:
   - Collapse entire scopes of member nodes into compact **Subgraph Super-Nodes** (or their equatorial orbital hubs).
@@ -345,9 +345,9 @@ Super-Cortex features an interactive 3D WebGL neural manifold engine built with 
   - Full modal studio (`+ Ingest Memory [C]`) to create custom nodes with arbitrary custom scopes (`POST /api/nodes`), dynamic key-value properties dictionaries, and directed/bidirectional relationships.
   - Automatic federation of custom scopes into equatorial orbital hubs.
   - Inline properties editing (`+ Add Prop`) and relationship connector in the Node Inspector drawer.
-- **3D Manifold Layout Tuning & Zero-Overlap Guarantees**:
+- **3D Manifold Layout Tuning & Collision Relaxation**:
   - Interactive tuning panel with sliders for `minNodePadding` (default 26u), `scopeSeparation` (default 150u), `typeSpread` (default 1.3x), `orbitScale`, `deckElevation`, `forceRepulsion`, and `autoFoldThreshold`.
-  - $O(N)$ 3D spatial voxel hash grid collision relaxation (`resolveNodeCollisions3D`) combined with harmonic Coulomb repulsion, mathematically guaranteeing zero node overlap across all layout modes (Galaxy, Concentric, Decks, Helix, Force, Spectral/Clusters, Chain-of-Thought).
+  - $O(N)$ 3D spatial voxel hash grid collision relaxation (`resolveNodeCollisions3D`) combined with harmonic Coulomb repulsion, designed to resolve node overlap across all layout modes (Galaxy, Concentric, Decks, Helix, Force, Spectral/Clusters, Chain-of-Thought).
   - Server-side parameter persistence via `GET /api/config/layout-params` and `POST /api/config/layout-params`.
 
 ---
@@ -362,7 +362,7 @@ Super-Cortex implements the Model Context Protocol (MCP) over both `stdio` and H
   "mcpServers": {
     "super-cortex": {
       "command": "uv",
-      "args": ["run", "--directory", "/home/xibalba/Projects/super-cortex", "super-cortex", "run", "--transport", "stdio"]
+      "args": ["run", "--directory", "/path/to/super-cortex", "super-cortex", "run", "--transport", "stdio"]
     }
   }
 }
@@ -374,7 +374,7 @@ Super-Cortex implements the Model Context Protocol (MCP) over both `stdio` and H
   "mcpServers": {
     "super-cortex": {
       "command": "uv",
-      "args": ["run", "--directory", "/home/xibalba/Projects/super-cortex", "super-cortex", "run", "--transport", "stdio"]
+      "args": ["run", "--directory", "/path/to/super-cortex", "super-cortex", "run", "--transport", "stdio"]
     }
   }
 }
@@ -386,7 +386,7 @@ Super-Cortex implements the Model Context Protocol (MCP) over both `stdio` and H
   "mcpServers": {
     "super_cortex": {
       "command": "uv",
-      "args": ["run", "--directory", "/home/xibalba/Projects/super-cortex", "super-cortex", "run", "--transport", "stdio"]
+      "args": ["run", "--directory", "/path/to/super-cortex", "super-cortex", "run", "--transport", "stdio"]
     }
   }
 }
@@ -409,6 +409,20 @@ systemctl --user start super-cortex-studio.service
 # Check status
 systemctl --user status super-cortex-studio.service
 ```
+
+---
+
+## Managed Plans
+
+The managed control plane catalog in code (`src/super_cortex/plans.py`) is:
+
+| Plan | Price | Memories | Writes/month | Retrievals/month |
+| :--- | ---: | ---: | ---: | ---: |
+| Free | $0/month | 1,000 | 250 | 1,000 |
+| Pro | $29/month | 25,000 | 5,000 | 25,000 |
+| Team | $149/month | 250,000 | 50,000 | 250,000 |
+
+Limits are enforced in code. Live billing depends on Stripe keys/prices being configured for a deployment; local/self-hosted use does not require a plan.
 
 ---
 

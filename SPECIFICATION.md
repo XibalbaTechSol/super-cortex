@@ -9,13 +9,13 @@ Super-Cortex is a cryptographic bitemporal Knowledge Graph memory engine, **Five
 |                          Agent Runtime Fleet                               |
 |        (Hermes 3, Claude Code, Antigravity, Open Interpreter)              |
 +-------------------------------------+--------------------------------------+
-                                      | FastMCP (stdio / SSE / Streamlit)
+                                      | MCPServer (mcp SDK, stdio)
                                       v
 +----------------------------------------------------------------------------+
 |                          Super-Cortex Engine                               |
 |                                                                            |
 |   +--------------------------------------------------------------------+   |
-|   |         FastMCP Server & Zero-CDN Offline Studio (:4174)           |   |
+|   |         MCPServer & Zero-CDN Offline Studio (:4174)                |   |
 |   +----------------------------------+---------------------------------+   |
 |                                      |                                     |
 |                 +--------------------+-------------------+                 |
@@ -23,7 +23,7 @@ Super-Cortex is a cryptographic bitemporal Knowledge Graph memory engine, **Five
 |   +----------------------------+           +---------------------------+   |
 |   | Provenance Ledger & SMT    |           | Semantic Memory Engine    |   |
 |   | - SHA-256 Hash Chain       |           | - Native LocalCortexClient|   |
-|   | - 256-bit Sparse Merkle    |           | - 768-D Hybrid FTS5 + RRF |   |
+|   | - 256-bit Sparse Merkle    |           | - Lexical search (native) |   |
 |   |   Tree (StateSMT)          |           | - Verbatim Source Quotes  |   |
 |   | - Bitemporal SOP Facts     |           | - Zero External Daemons   |   |
 |   | - SQLite Engine            |           |   Required                |   |
@@ -31,10 +31,11 @@ Super-Cortex is a cryptographic bitemporal Knowledge Graph memory engine, **Five
 +----------------------------------------------------------------------------+
                  |                                         |
                  v                                         v
-    ~/.super-cortex/provenance.db             Local In-Memory SQLite FTS5
+    ~/.super-cortex/provenance.db (on-disk)   Same provenance.db (native_local)
+                                              Optional engine: ~/.super-cortex/engine.db (FTS5 + sqlite-vec)
 ```
 
-Super-Cortex runs 100% standalone via in-process `LocalCortexClient` backed by `ProvenanceStore`, completely removing external daemon dependencies.
+Super-Cortex runs standalone by default (`native_local`) via in-process `LocalCortexClient` backed by on-disk `ProvenanceStore` (`~/.super-cortex/provenance.db`), with lexical search and no external daemon. Setting `SUPERMEMORY_URL` / `SUPER_CORTEX_ENGINE_MODE=external_http` instead uses the separate engine service (FTS5 + sqlite-vec, embedder-dependent dimensions) or Supermemory over HTTP. There is no Streamlit component.
 
 ---
 
@@ -85,7 +86,7 @@ The authoritative truth state of all active memories is indexed by a 256-bit Spa
 
 ## 4. Epistemic Classification & Action Manifold
 
-Stored memories are strictly typed across 7 epistemic categories:
+Stored memories are strictly typed across 8 epistemic categories:
 - **`fact`**: Empirically verified or ground-truth assertion with source quote.
 - **`inference`**: Derived conclusion from causal or neuro-symbolic reasoning.
 - **`assumption`**: Operating premise with pending verification.
@@ -93,5 +94,6 @@ Stored memories are strictly typed across 7 epistemic categories:
 - **`goal`**: Desired target state or agent directive.
 - **`observation`**: Runtime telemetry or sensor event.
 - **`rule`**: Binding policy constraint or compliance guardrail.
+- **`decision`**: A recorded choice or commitment.
 
 State transitions follow auditable lifecycle paths: `active` $\rightarrow$ `superseded`, `contradicted`, `quarantined`, or `forgotten` (soft-deleted from index, preserved in cryptographic event log).

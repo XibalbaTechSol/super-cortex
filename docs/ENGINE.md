@@ -1,8 +1,11 @@
 # SuperCortex engine
 
-The SuperCortex engine (`super_cortex.engine`) is Super-Cortex's own memory backend. It replaces
-Supermemory Local behind the same HTTP API, so the MCP server, the studio and the CLI switch
-backends by changing one URL. Nothing in the client changes.
+The SuperCortex engine (`super_cortex.engine`) is Super-Cortex's own optional HTTP memory backend.
+It is **not** the default: clients default to `native_local` (in-process `LocalCortexClient` over
+`provenance.db`, no URL needed). Setting `SUPERMEMORY_URL` (or
+`SUPER_CORTEX_ENGINE_MODE=external_http`) switches the MCP server, studio and CLI to an HTTP
+backend — this engine or Supermemory Local, which serve the same HTTP API. Session extraction
+requires the HTTP backend.
 
 | | Supermemory Local | SuperCortex engine |
 |---|---|---|
@@ -123,8 +126,7 @@ date months-old facts to the day it ran.
 
 ## Moving clients from Supermemory to the engine
 
-The client reads `SUPERMEMORY_URL` and `SUPERMEMORY_API_KEY`. Moving a client means pointing both at
-the engine:
+In HTTP mode the client reads `SUPERMEMORY_URL` and `SUPERMEMORY_API_KEY` (unset = native_local default). Moving a client to the engine means pointing both at it:
 
 1. Run the engine alongside Supermemory, and mirror existing memories into it (for example from
    `provenance.db`, keeping each memory's `id` as the document id so later direct writes upsert
@@ -146,4 +148,4 @@ at start and need a restart to switch.
 `super_cortex.retrieval_eval` runs identical queries against both servers (recall@k, MRR), and
 `POST /ns/{ns}/profile` can be called on both for a side-by-side profile. On the Phase 2 evaluation
 set, engine chunk recall@10 was 0.873 against Supermemory's 0.740, and memory recall@10 was 0.580
-against 0.393.
+against 0.393. (Phase 2 evaluation-set results, not a current performance guarantee.)

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import secrets
 import time
 import uuid
@@ -96,6 +97,22 @@ from .redaction_and_otlp import ingest_otlp_logs, ingest_otlp_traces, redact_sec
 from .stripe_gateway import BillingUnavailable
 
 logger = logging.getLogger(__name__)
+
+
+_DEFAULT_CORS_ORIGINS = [
+    "http://127.0.0.1:4174", "http://localhost:4174",
+    "http://127.0.0.1:5173", "http://localhost:5173",
+    "http://127.0.0.1:10000", "http://localhost:10000",
+]
+
+
+def _cors_origins() -> list[str]:
+    """Allowed CORS origins: SUPER_CORTEX_CORS_ORIGINS (comma-separated)
+    overrides the localhost-only defaults. Never defaults to "*"."""
+    raw = os.getenv("SUPER_CORTEX_CORS_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return list(_DEFAULT_CORS_ORIGINS)
 
 
 def create_app(
@@ -224,16 +241,15 @@ def create_app(
             return JSONResponse(res)
 
     async def api_mcp_config(request: Request) -> JSONResponse:
-        repo_dir = str(Path(__file__).resolve().parent.parent.parent)
         config_payload = {
             "claude_code": {
                 "mcpServers": {
                     "super_cortex": {
-                        "command": "/home/xibalba/.local/bin/super-cortex",
+                        "command": "super-cortex",
                         "args": ["run", "--transport", "stdio"],
                         "env": {
                             "SUPERMEMORY_URL": cfg.supermemory_url,
-                            "SUPERMEMORY_API_KEY": cfg.supermemory_api_key,
+                            "SUPERMEMORY_API_KEY": "<set-your-api-key>",
                             "SUPER_CORTEX_DB_PATH": str(cfg.db_path),
                             "SUPER_CORTEX_DEFAULT_NAMESPACE": cfg.default_namespace,
                             "SUPER_CORTEX_ACTOR_DID": cfg.actor_did,
@@ -244,11 +260,11 @@ def create_app(
             "antigravity": {
                 "mcpServers": {
                     "super_cortex": {
-                        "command": "/home/xibalba/.local/bin/super-cortex",
+                        "command": "super-cortex",
                         "args": ["run", "--transport", "stdio"],
                         "env": {
                             "SUPERMEMORY_URL": cfg.supermemory_url,
-                            "SUPERMEMORY_API_KEY": cfg.supermemory_api_key,
+                            "SUPERMEMORY_API_KEY": "<set-your-api-key>",
                             "SUPER_CORTEX_DB_PATH": str(cfg.db_path),
                             "SUPER_CORTEX_DEFAULT_NAMESPACE": cfg.default_namespace,
                             "SUPER_CORTEX_ACTOR_DID": cfg.actor_did,
@@ -259,11 +275,11 @@ def create_app(
             "cursor": {
                 "mcpServers": {
                     "super_cortex": {
-                        "command": "/home/xibalba/.local/bin/super-cortex",
+                        "command": "super-cortex",
                         "args": ["run", "--transport", "stdio"],
                         "env": {
                             "SUPERMEMORY_URL": cfg.supermemory_url,
-                            "SUPERMEMORY_API_KEY": cfg.supermemory_api_key,
+                            "SUPERMEMORY_API_KEY": "<set-your-api-key>",
                             "SUPER_CORTEX_DB_PATH": str(cfg.db_path),
                             "SUPER_CORTEX_DEFAULT_NAMESPACE": cfg.default_namespace,
                             "SUPER_CORTEX_ACTOR_DID": cfg.actor_did,
@@ -272,7 +288,7 @@ def create_app(
                 }
             },
             "environment": {
-                "repo_path": repo_dir,
+                "repo_path": "<path-to-super-cortex-checkout>",
                 "supermemory_local_url": cfg.supermemory_url,
                 "sqlite_ledger_path": str(cfg.db_path),
                 "actor_did": cfg.actor_did,
@@ -5746,9 +5762,9 @@ em {{ color: #94a3b8; }}
     app = Starlette(routes=routes)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=_cors_origins(),
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
     return app
 

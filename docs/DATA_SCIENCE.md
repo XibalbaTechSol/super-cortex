@@ -1,6 +1,8 @@
 # Super-Cortex // Data Science, Graph ML & Reasoning Trajectory Hub
 
-Super-Cortex provides native, zero-dependency data science interoperability, graph-theoretical quantitative analytics, and AI reasoning trajectory dataset exports for machine learning researchers and quantitative developers.
+Super-Cortex provides native data science interoperability, graph-theoretical quantitative analytics, and AI reasoning trajectory dataset exports for machine learning researchers and quantitative developers.
+
+> **Optional dependencies:** NetworkX, Polars/Pandas, and PyTorch Geometric are not bundled dependencies. The `to_networkx` / `to_polars` / `to_pandas` / `to_pyg` methods return real objects from those libraries only when they are installed; otherwise they return plain dict/spec forms. REST export endpoints always return JSON/CSV/GraphML specs.
 
 ---
 
@@ -60,7 +62,7 @@ All endpoints support an optional `?scope=<scope>` filter (`all`, `shared`, or `
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/analytics/summary` | Executive topological scorecard: density, modularity $Q$, clustering coefficients, top PageRank hubs, and top betweenness bridges. |
-| `GET` | `/api/analytics/communities` | Louvain-style greedy modularity maximization partitions with cluster sizes and hub nodes. |
+| `GET` | `/api/analytics/communities` | Label-propagation community partitions (`detect_communities_lpa`) with cluster sizes and hub nodes. |
 | `GET` | `/api/analytics/centrality?metric=pagerank\|betweenness\|degree` | Ranked node centrality metrics. |
 | `GET` | `/api/analytics/spectral` | Graph Laplacian eigenvalues, Fiedler algebraic connectivity ($\lambda_2$), and Fiedler vector coordinates. |
 
@@ -81,7 +83,7 @@ Runnable notebooks are located in the [`notebooks/`](../notebooks/) directory:
    - Connects to Super-Cortex REST API.
    - Computes Graph Laplacian $L = D - A$ spectrum.
    - Evaluates algebraic connectivity $\lambda_2$ and spectral gap.
-   - Plots degree distribution and Louvain community partitions with NetworkX and Matplotlib.
+   - Plots degree distribution and label-propagation community partitions with NetworkX and Matplotlib (optional notebook dependencies).
 
 2. **[`02_gnn_node_classification.ipynb`](../notebooks/02_gnn_node_classification.ipynb)**:
    - Ingests graph tensors (`edge_index`, `y`, `node_types`) into `torch_geometric.data.Data`.

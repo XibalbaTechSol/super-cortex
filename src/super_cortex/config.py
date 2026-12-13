@@ -8,7 +8,7 @@ DEFAULT_ENGINE_MODE = "native_local"
 DEFAULT_SUPERMEMORY_URL = "http://127.0.0.1:6767"  # Legacy optional HTTP backend (unused in native_local mode)
 DEFAULT_DB_PATH = Path.home() / ".super-cortex" / "provenance.db"
 DEFAULT_SUPERMEMORY_KEY_FILE = Path.home() / ".supermemory" / "api-key"
-DEFAULT_ACTOR_DID = "did:integrity:68fed1331613937555a59398223e8e87520a87dd0305aac4fd7ecdc32a14a861"
+DEFAULT_ACTOR_DID = "did:example:super-cortex-actor"  # placeholder; set SUPER_CORTEX_ACTOR_DID
 
 
 def resolve_api_key() -> str:
