@@ -9,6 +9,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .secrets_at_rest import (
+    SECRET_KEY_ENV,
+    decrypt_text,
+    encrypt_text,
+    is_encrypted_text,
+    resolve_key,
+)
 from .models import (
     AgentRecord,
     EntityRecord,
@@ -103,10 +110,55 @@ def verify_merkle_proof(leaf_hash: str, proof: list[dict[str, str]], expected_ro
 class ProvenanceStore:
     """Cryptographic provenance ledger and entity graph backed by SQLite."""
 
-    def __init__(self, db_path: Path | str) -> None:
+    def __init__(self, db_path: Path | str, *, hosted: bool | None = None) -> None:
         self.db_path = Path(db_path)
+        # None = derive from env (secrets_at_rest.hosted_mode); api.create_app
+        # pins this to ManagedConfig.require_auth.
+        self.hosted = hosted
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+        # P1#5 migration: encrypt any legacy plaintext provider keys.
+        # Hosted without SUPER_CORTEX_SECRET_KEY this raises (fail-closed)
+        # rather than leaving plaintext keys in a hosted DB.
+        self.migrate_plaintext_provider_keys()
+        try:
+            self.db_path.chmod(0o600)
+        except OSError:
+            pass
+
+    def _secret_key(self) -> bytes:
+        return resolve_key(
+            SECRET_KEY_ENV, hosted=self.hosted,
+            local_key_path=self.db_path.parent / ".local-secret-key")
+
+    def _encrypt_provider_key(self, provider_id: str, api_key: str) -> str:
+        if not api_key or is_encrypted_text(api_key):
+            return api_key or ""
+        return encrypt_text(api_key, self._secret_key(), aad=f"provider:{provider_id}")
+
+    def _decrypt_provider_key(self, provider_id: str, stored: str) -> str:
+        if not stored:
+            return ""
+        if not is_encrypted_text(stored):
+            return stored  # legacy plaintext; migrated on init/save
+        return decrypt_text(stored, self._secret_key(), aad=f"provider:{provider_id}")
+
+    def migrate_plaintext_provider_keys(self) -> int:
+        """Encrypt legacy plaintext providers.api_key rows in place. Returns count."""
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT id, api_key FROM providers").fetchall()
+            plaintext = [(r["id"], r["api_key"]) for r in rows
+                         if r["api_key"] and not is_encrypted_text(str(r["api_key"]))]
+            if not plaintext:
+                return 0
+            key = self._secret_key()  # hosted fail-closed before any write
+            for provider_id, api_key in plaintext:
+                conn.execute(
+                    "UPDATE providers SET api_key=? WHERE id=?",
+                    (encrypt_text(str(api_key), key, aad=f"provider:{provider_id}"), provider_id),
+                )
+            conn.commit()
+            return len(plaintext)
 
     def _get_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
@@ -332,10 +384,10 @@ class ProvenanceStore:
             if cursor.fetchone()["count"] == 0:
                 import os
                 now = utc_now_iso()
+                # Env provider keys are resolved at read time (_resolve_env_key)
+                # and are never written into the DB.
                 gemini_env = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
                 anthropic_env = os.getenv("ANTHROPIC_API_KEY") or ""
-                openai_env = os.getenv("OPENAI_API_KEY") or ""
-                groq_env = os.getenv("GROQ_API_KEY") or ""
 
                 has_gemini = bool(gemini_env)
                 default_providers = [
@@ -343,7 +395,7 @@ class ProvenanceStore:
                         "gemini",
                         "Google Gemini",
                         ProviderType.GEMINI.value,
-                        gemini_env,
+                        "",  # env keys resolved at read, never persisted
                         "https://generativelanguage.googleapis.com/v1beta",
                         "gemini-2.5-flash",
                         1 if has_gemini else 0,
@@ -355,7 +407,7 @@ class ProvenanceStore:
                         "anthropic",
                         "Anthropic Claude",
                         ProviderType.ANTHROPIC.value,
-                        anthropic_env,
+                        "",  # env keys resolved at read, never persisted
                         "https://api.anthropic.com/v1",
                         "claude-3-7-sonnet-20250219",
                         1 if (not has_gemini and anthropic_env) else 0,
@@ -367,7 +419,7 @@ class ProvenanceStore:
                         "openai",
                         "OpenAI",
                         ProviderType.OPENAI.value,
-                        openai_env,
+                        "",  # env keys resolved at read, never persisted
                         "https://api.openai.com/v1",
                         "gpt-4o",
                         0,
@@ -379,7 +431,7 @@ class ProvenanceStore:
                         "groq",
                         "Groq LPU",
                         ProviderType.GROQ.value,
-                        groq_env,
+                        "",  # env keys resolved at read, never persisted
                         "https://api.groq.com/openai/v1",
                         "llama-3.3-70b-versatile",
                         0,
@@ -1798,7 +1850,8 @@ class ProvenanceStore:
                     sett = json.loads(r["settings_json"]) if r["settings_json"] else {}
                 except Exception:
                     sett = {}
-                resolved_key = self._resolve_env_key(r["provider_type"], r["api_key"] or "")
+                resolved_key = self._resolve_env_key(
+                    r["provider_type"], self._decrypt_provider_key(r["id"], r["api_key"] or ""))
                 providers.append(
                     ProviderRecord(
                         id=r["id"],
@@ -1828,7 +1881,8 @@ class ProvenanceStore:
                 sett = json.loads(r["settings_json"]) if r["settings_json"] else {}
             except Exception:
                 sett = {}
-            resolved_key = self._resolve_env_key(r["provider_type"], r["api_key"] or "")
+            resolved_key = self._resolve_env_key(
+                    r["provider_type"], self._decrypt_provider_key(r["id"], r["api_key"] or ""))
             return ProviderRecord(
                 id=r["id"],
                 name=r["name"],
@@ -1859,7 +1913,8 @@ class ProvenanceStore:
                 sett = json.loads(r["settings_json"]) if r["settings_json"] else {}
             except Exception:
                 sett = {}
-            resolved_key = self._resolve_env_key(r["provider_type"], r["api_key"] or "")
+            resolved_key = self._resolve_env_key(
+                    r["provider_type"], self._decrypt_provider_key(r["id"], r["api_key"] or ""))
             return ProviderRecord(
                 id=r["id"],
                 name=r["name"],
@@ -1896,7 +1951,7 @@ class ProvenanceStore:
                     record.id,
                     record.name,
                     record.provider_type,
-                    record.api_key,
+                    self._encrypt_provider_key(record.id, record.api_key),
                     record.base_url,
                     record.default_model,
                     1 if record.is_active else 0,

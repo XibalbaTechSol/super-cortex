@@ -1,10 +1,13 @@
 """Auth0 ID/Access-token verification and authorization URL generation for Super-Cortex."""
 from __future__ import annotations
 
+import hmac
+import json
 import logging
 import os
 from typing import Any
 import urllib.parse
+import urllib.request
 
 import jwt
 from jwt.jwks_client import PyJWKClient
@@ -51,25 +54,85 @@ class Auth0Verifier:
         self,
         provider: str = "google",
         redirect_to: str = "",
-        nonce: str = "cortex_auth0_nonce",
+        nonce: str = "",
+        state: str = "",
+        code_challenge: str = "",
     ) -> str:
+        """Authorization-code + PKCE URL (no implicit tokens in the fragment).
+
+        `redirect_to` is the server callback URI; the caller must have
+        validated any post-login redirect separately and stored state/nonce/
+        verifier server-side. The callback URI must be in the Auth0
+        application's Allowed Callback URLs.
+        """
         if not self.configured:
             raise Auth0Error("Auth0 domain and client_id must be configured")
+        if not state or not nonce or not code_challenge:
+            raise Auth0Error("Auth0 authorization requires state, nonce and PKCE challenge")
         provider_norm = provider.strip().lower()
         params: dict[str, str] = {
             "client_id": self.client_id,
-            "response_type": "token id_token",
+            "response_type": "code",
             "redirect_uri": redirect_to.strip(),
             "scope": "openid profile email",
             "nonce": nonce,
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
         }
+        if self.audience:
+            params["audience"] = self.audience
         if provider_norm == "google":
             params["connection"] = "google-oauth2"
         elif provider_norm == "github":
             params["connection"] = "github"
         return f"https://{self.domain}/authorize?{urllib.parse.urlencode(params)}"
 
-    def verify_token(self, token: str) -> dict[str, Any]:
+    def exchange_code(
+        self,
+        code: str,
+        *,
+        redirect_uri: str,
+        code_verifier: str,
+        expected_nonce: str = "",
+    ) -> dict[str, Any]:
+        """Exchange an authorization code at Auth0's token endpoint and
+        return verified ID-token claims (nonce checked when expected)."""
+        if not self.configured:
+            raise Auth0Error("Auth0 is not configured")
+        data: dict[str, str] = {
+            "grant_type": "authorization_code",
+            "client_id": self.client_id,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": code_verifier,
+        }
+        client_secret = os.getenv("AUTH0_CLIENT_SECRET", "").strip()
+        if client_secret:
+            data["client_secret"] = client_secret
+        req = urllib.request.Request(
+            f"https://{self.domain}/oauth/token",
+            data=urllib.parse.urlencode(data).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded",
+                     "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                payload = json.loads(resp.read(65536).decode("utf-8"))
+        except Exception as exc:
+            raise Auth0Error(f"Auth0 code exchange failed: {exc}") from exc
+        id_token = str(payload.get("id_token") or "")
+        if not id_token:
+            raise Auth0Error("Auth0 code exchange returned no id_token")
+        claims = self.verify_token(id_token)
+        if expected_nonce:
+            presented = str(claims.get("nonce") or "")
+            if not presented or not hmac.compare_digest(presented, expected_nonce):
+                raise Auth0Error("Auth0 ID token nonce mismatch")
+        return claims
+
+    def verify_token(self, token: str, *, expected_nonce: str = "") -> dict[str, Any]:
         if not self.configured or self._jwks_client is None:
             raise Auth0Error("Auth0 is not configured")
         cleaned = token.strip()
@@ -92,7 +155,12 @@ class Auth0Verifier:
             else:
                 decode_options["verify_aud"] = False
 
-            return jwt.decode(cleaned, signing_key.key, **decode_kwargs)
+            claims = jwt.decode(cleaned, signing_key.key, **decode_kwargs)
+            if expected_nonce:
+                presented = str(claims.get("nonce") or "")
+                if not presented or not hmac.compare_digest(presented, expected_nonce):
+                    raise Auth0Error("Auth0 ID token nonce mismatch")
+            return claims
         except Exception as exc:
             logger.warning("Auth0 JWT verification failed: %s", exc)
             raise Auth0Error(f"Invalid or expired Auth0 token: {exc}") from exc

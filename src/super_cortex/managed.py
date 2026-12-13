@@ -91,7 +91,10 @@ class ManagedConfig:
         verify_raw = os.getenv("CORTEX_REQUIRE_EMAIL_VERIFICATION", "false").lower()
         google_cid = os.getenv("GOOGLE_CLIENT_ID") or os.getenv("SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID") or ""
         google_csec = os.getenv("GOOGLE_CLIENT_SECRET") or os.getenv("SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET") or ""
-        if not google_cid or not google_csec:
+        # P1#5: local client-secret files are operator-local only; hosted
+        # deployments must supply GOOGLE_CLIENT_ID/SECRET via env.
+        from .secrets_at_rest import hosted_mode as _hosted_mode
+        if (not google_cid or not google_csec) and not _hosted_mode():
             for candidate_json in (
                 Path.home() / ".config" / "xibalba-secrets" / "client_secret_209789763691-lu1kmbqgbr21b35j0gcve5g6caskv5k2.apps.googleusercontent.com.json",
                 Path.home() / "client_secret_209789763691-n8hbn67l7u1a61rd8fp077r45i36tu36.apps.googleusercontent.com.json",

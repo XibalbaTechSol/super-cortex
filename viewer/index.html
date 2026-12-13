@@ -33422,6 +33422,44 @@ memory_extraction_submit
       // Exchange Auth0 / Supabase OAuth redirect (#id_token=...&access_token=... or #error=...) into HttpOnly session cookie
       const rawHash = window.location.hash || '';
       let oauthFailure = null;
+      // Single-use OAuth state bound to this flow (Supabase broker) and
+      // Auth0 authorization-code returns (?code=&state=) are completed
+      // server-side; both are scrubbed from the URL immediately.
+      const startupParams = new URLSearchParams(window.location.search);
+      const oauthState = startupParams.get('oauth_state') || startupParams.get('state') || '';
+      const oauthCode = startupParams.get('code') || '';
+      const cleanSearch = (() => {
+        const q = new URLSearchParams(window.location.search);
+        q.delete('oauth_state'); q.delete('state');
+        if (oauthState) q.delete('code');
+        const qs = q.toString();
+        return qs ? `?${qs}` : '';
+      })();
+      if (oauthCode && oauthState && !rawHash.includes('access_token=')) {
+        try {
+          const sr = await fetch('/api/managed/auth/auth0/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ code: oauthCode, state: oauthState })
+          });
+          if (sr.ok) {
+            localStorage.setItem('supercortex_operator_signed_in', 'true');
+            history.replaceState(null, '', window.location.pathname + cleanSearch + '#console');
+            await window.refreshOperatorSessionState(false);
+            window.closeLandingOverlay();
+            window.closeAuthOverlay();
+            window.showToast('Signed in via OAuth 2.0');
+            return;
+          }
+          let reason = `sign-in failed (HTTP ${sr.status})`;
+          try { reason = (await sr.json()).error || reason; } catch (_) {}
+          oauthFailure = reason;
+        } catch (e) {
+          oauthFailure = 'could not reach the sign-in service';
+        }
+        history.replaceState(null, '', window.location.pathname + cleanSearch);
+      }
       if (rawHash.includes('error=') || rawHash.includes('error_description=')) {
         const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
         oauthFailure = hashParams.get('error_description') || hashParams.get('error');
@@ -33436,11 +33474,11 @@ memory_extraction_submit
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               credentials: 'include',
-              body: JSON.stringify({ id_token: idToken, access_token: supaToken })
+              body: JSON.stringify({ id_token: idToken, access_token: supaToken, oauth_state: oauthState || undefined })
             });
             if (sr.ok) {
               localStorage.setItem('supercortex_operator_signed_in', 'true');
-              history.replaceState(null, '', window.location.pathname + window.location.search + '#console');
+              history.replaceState(null, '', window.location.pathname + cleanSearch + '#console');
               await window.refreshOperatorSessionState(false);
               window.closeLandingOverlay();
               window.closeAuthOverlay();
@@ -33456,7 +33494,7 @@ memory_extraction_submit
           }
         }
         // Never leave a bearer token in the address bar, success or not.
-        history.replaceState(null, '', window.location.pathname + window.location.search);
+        history.replaceState(null, '', window.location.pathname + cleanSearch);
       }
       if (oauthFailure) {
         // A failed OAuth return is a sign-in attempt, not a first visit: show the form and why.

@@ -30,6 +30,24 @@ from typing import Any
 import httpx
 
 from super_cortex.memory import SuperCortex
+from super_cortex.secrets_at_rest import (
+    SECRET_KEY_ENV,
+    decrypt_text,
+    encrypt_text,
+    is_encrypted_text,
+    resolve_key,
+    write_private_text,
+)
+from super_cortex.ssrf_guard import (
+    SSRFError,
+    allowlist_from_env,
+    configured_workspace_dir,
+    hosted_mode_from_env,
+    is_secret_path,
+    read_workspace_file,
+    resolve_workspace_file,
+    safe_request,
+)
 
 
 def utc_now_iso() -> str:
@@ -128,24 +146,173 @@ def _extract_docx_content(docx_bytes: bytes) -> tuple[str, str, int]:
 
 
 class SuperCortexConnectors:
-    def __init__(self, cortex: SuperCortex) -> None:
+    def __init__(
+        self,
+        cortex: SuperCortex,
+        *,
+        hosted: bool | None = None,
+        workspace_dir: Path | str | None = None,
+        ssrf_transport: Any = None,
+        ssrf_resolver: Any = None,
+    ) -> None:
         self.cortex = cortex
         self.state_file = self.cortex.config.db_path.parent / "connectors_state.json"
+        # Hosted (multi-tenant) mode disables every local-path read and
+        # loopback fetch; local studio mode keeps them inside the
+        # configured workspace directory only. See ssrf_guard.
+        self.hosted = hosted_mode_from_env() if hosted is None else bool(hosted)
+        self.workspace_dir = configured_workspace_dir(
+            workspace_dir if workspace_dir is not None else self.cortex.config.db_path.parent
+        )
+        self._ssrf_transport = ssrf_transport
+        self._ssrf_resolver = ssrf_resolver
+        # P1#5 migration: encrypt legacy plaintext connector secrets and
+        # tighten connectors_state.json to 0600. Hosted without
+        # SUPER_CORTEX_SECRET_KEY this raises (fail-closed).
+        self._migrate_state_file()
+
+    @property
+    def _local_mode(self) -> bool:
+        return not self.hosted
+
+    async def _guarded_get(self, url: str, **kwargs: Any):
+        kwargs.setdefault("local_mode", self._local_mode)
+        kwargs.setdefault("transport", self._ssrf_transport)
+        kwargs.setdefault("resolver", self._ssrf_resolver)
+        return await safe_request("GET", url, **kwargs)
+
+    def _read_mirror_bytes(self, file_id: str, *, max_bytes: int = 10 * 1024 * 1024) -> bytes:
+        """Workspace-mirror local read: hosted-disabled, workspace-only,
+        no dotfiles/secrets, size-capped. Returns b"" when not permitted."""
+        if self.hosted:
+            return b""
+        try:
+            data, _ = read_workspace_file(
+                file_id, workspace_dir=self.workspace_dir, max_bytes=max_bytes
+            )
+            return data
+        except (SSRFError, OSError):
+            return b""
+
+    async def _drive_get_bytes(self, url: str, headers: dict[str, str]) -> bytes:
+        """Fixed-host Google Drive fetch with redirect/size/type guards."""
+        try:
+            resp = await self._guarded_get(
+                url,
+                headers=headers,
+                timeout=20.0,
+                max_bytes=10 * 1024 * 1024,
+                allowed_content_types=[
+                    "application/pdf", "application/octet-stream", "text/*",
+                    "image/*",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/vnd.google-apps.document",
+                    "application/vnd.google-apps.spreadsheet",
+                ],
+            )
+        except Exception:
+            return b""
+        return resp.content if resp.status_code == 200 else b""
 
     # -------------------------------------------------------------------------
     # PERSISTENT CONNECTOR STATE & SYNC LEDGER
     # -------------------------------------------------------------------------
+    # -- P1#5: per-tenant, encrypted connector credentials -----------------
+    # State layout: legacy top-level "configs" is the local operator bucket;
+    # each hosted tenant gets state["tenants"][tenant_id]["configs"] and can
+    # neither read nor overwrite another tenant's or the operator's tokens.
+    # Secret-looking fields are AES-256-GCM encrypted (AAD-bound to bucket,
+    # connector and field) and the file is written atomically at 0600.
+    @staticmethod
+    def _is_secret_field(name: str) -> bool:
+        lowered = name.lower()
+        return any(marker in lowered for marker in ("token", "secret", "password", "api_key", "apikey"))
+
+    def _secret_key(self) -> bytes:
+        return resolve_key(
+            SECRET_KEY_ENV, hosted=self.hosted,
+            local_key_path=self.state_file.parent / ".local-secret-key")
+
+    def _is_local_operator(self, tenant_id: str | None) -> bool:
+        """Env/file/gh credential fallbacks exist only for the local operator."""
+        return tenant_id is None and not self.hosted
+
+    def _configs_for(self, state: dict[str, Any], tenant_id: str | None,
+                     *, create: bool = False) -> dict[str, Any]:
+        if tenant_id:
+            tenants = state.setdefault("tenants", {}) if create else state.get("tenants", {})
+            bucket = tenants.setdefault(tenant_id, {}) if create else tenants.get(tenant_id, {})
+            return bucket.setdefault("configs", {}) if create else bucket.get("configs", {})
+        if self.hosted:
+            return {}  # hosted call without a tenant never touches operator config
+        return state.setdefault("configs", {}) if create else state.get("configs", {})
+
+    def _bucket_label(self, tenant_id: str | None) -> str:
+        return f"tenant:{tenant_id}" if tenant_id else "operator"
+
+    def _encrypt_config_secrets(self, bucket_label: str, connector_id: str,
+                                config: dict[str, Any]) -> None:
+        plaintext = {k: v for k, v in config.items()
+                     if self._is_secret_field(k) and isinstance(v, str)
+                     and v and not is_encrypted_text(v)}
+        if not plaintext:
+            return
+        key = self._secret_key()  # hosted fail-closed before any write
+        for field_name, value in plaintext.items():
+            config[field_name] = encrypt_text(
+                value, key, aad=f"connector:{bucket_label}:{connector_id}:{field_name}")
+
+    def _get_config(self, connector_id: str, tenant_id: str | None = None) -> dict[str, Any]:
+        """Decrypted copy of one connector config for exactly this bucket."""
+        raw = self._configs_for(self._load_state(), tenant_id).get(connector_id, {})
+        config = dict(raw) if isinstance(raw, dict) else {}
+        bucket = self._bucket_label(tenant_id)
+        for field_name, value in list(config.items()):
+            if self._is_secret_field(field_name) and isinstance(value, str) and value:
+                config[field_name] = decrypt_text(
+                    value, self._secret_key(),
+                    aad=f"connector:{bucket}:{connector_id}:{field_name}")
+        return config
+
+    def _migrate_state_file(self) -> None:
+        if not self.state_file.exists():
+            return
+        try:
+            state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except Exception:
+            return  # malformed state: leave it; _load_state defaults safely
+        if isinstance(state, dict):
+            self._save_state(state)
+
     def _load_state(self) -> dict[str, Any]:
         if self.state_file.exists():
             try:
-                return json.loads(self.state_file.read_text(encoding="utf-8"))
+                os.chmod(self.state_file, 0o600)
+            except OSError:
+                pass
+            try:
+                state = json.loads(self.state_file.read_text(encoding="utf-8"))
+                if isinstance(state, dict):
+                    state.setdefault("configs", {})
+                    state.setdefault("stats", {})
+                    state.setdefault("history", [])
+                    return state
             except Exception:
                 pass
         return {"configs": {}, "stats": {}, "history": []}
 
     def _save_state(self, state: dict[str, Any]) -> None:
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        self.state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        # Safety net: no plaintext secret field reaches disk, whichever
+        # caller assembled the state (incl. legacy migration).
+        for connector_id, config in (state.get("configs") or {}).items():
+            if isinstance(config, dict):
+                self._encrypt_config_secrets("operator", connector_id, config)
+        for tenant_id, bucket in (state.get("tenants") or {}).items():
+            for connector_id, config in ((bucket or {}).get("configs") or {}).items():
+                if isinstance(config, dict):
+                    self._encrypt_config_secrets(f"tenant:{tenant_id}", connector_id, config)
+        state["version"] = 2
+        write_private_text(self.state_file, json.dumps(state, indent=2))
 
     def _record_sync(
         self,
@@ -156,6 +323,7 @@ class SuperCortexConnectors:
         items_ingested: int = 1,
         memory_ids: list[str] | None = None,
         scope: str = "shared",
+        tenant_id: str | None = None,
     ) -> None:
         state = self._load_state()
         stats = state.setdefault("stats", {}).setdefault(
@@ -177,29 +345,43 @@ class SuperCortexConnectors:
                 "items_ingested": items_ingested,
                 "memory_ids": memory_ids or [],
                 "scope": scope,
+                "tenant_id": tenant_id,
                 "timestamp": utc_now_iso(),
             },
         )
         state["history"] = history[:50]
         self._save_state(state)
 
-    def save_connector_config(self, connector_id: str, config_data: dict[str, Any]) -> dict[str, Any]:
+    def save_connector_config(self, connector_id: str, config_data: dict[str, Any],
+                              tenant_id: str | None = None) -> dict[str, Any]:
+        if self.hosted and not tenant_id:
+            raise PermissionError("connector config requires a tenant in hosted mode")
         state = self._load_state()
-        current = state.setdefault("configs", {}).get(connector_id, {})
+        configs = self._configs_for(state, tenant_id, create=True)
+        current = dict(configs.get(connector_id, {}))
         current.update(config_data)
         current["updated_at"] = utc_now_iso()
-        state["configs"][connector_id] = current
-        self._save_state(state)
-        return {"status": "configured", "connector_id": connector_id, "config": {k: ("***" if "token" in k or "secret" in k else v) for k, v in current.items()}}
+        configs[connector_id] = current
+        self._save_state(state)  # encrypts secret fields, writes 0600
+        return {"status": "configured", "connector_id": connector_id,
+                "config": {k: ("***" if self._is_secret_field(k) else v)
+                           for k, v in current.items()}}
 
-    def get_sync_history(self, limit: int = 25) -> list[dict[str, Any]]:
-        state = self._load_state()
-        return state.get("history", [])[:limit]
+    def get_sync_history(self, limit: int = 25, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        history = self._load_state().get("history", [])
+        if tenant_id is not None or self.hosted:
+            history = [h for h in history if h.get("tenant_id") == tenant_id]
+        return history[:limit]
 
     # -------------------------------------------------------------------------
     # DISCOVERY & STATUS CATALOG
     # -------------------------------------------------------------------------
-    def _discover_google_oauth_client(self) -> dict[str, Any]:
+    def _discover_google_oauth_client(self, tenant_id: str | None = None) -> dict[str, Any]:
+        # File-based client secrets (~/.hermes, ~/.config/xibalba-secrets)
+        # are operator-local only; hosted tenants use env-configured OAuth
+        # client credentials (the hosted app's own client) instead.
+        if not self._is_local_operator(tenant_id):
+            return {}
         home = Path.home()
         candidates: list[Path] = [
             home / ".config" / "cortex" / "google_oauth.json",
@@ -226,15 +408,19 @@ class SuperCortexConnectors:
                     continue
         return {}
 
-    def _discover_google_access_token(self) -> tuple[str, str]:
-        """Discover active Google Workspace OAuth access token."""
-        state = self._load_state()
-        g_cfg = state.get("configs", {}).get("google_workspace", {})
-        token = (g_cfg.get("access_token") or os.getenv("GOOGLE_WORKSPACE_ACCESS_TOKEN", "")).strip()
+    def _discover_google_access_token(self, tenant_id: str | None = None) -> tuple[str, str]:
+        """Google access token for exactly this tenant (or local operator)."""
+        g_cfg = self._get_config("google_workspace", tenant_id)
+        token = str(g_cfg.get("access_token") or "").strip()
         account = g_cfg.get("account_email", "")
         if token:
             return token, account
-        # Check ~/.hermes/google_token.json or ~/.config/cortex/google_token.json
+        if not self._is_local_operator(tenant_id):
+            return "", ""
+        token = os.getenv("GOOGLE_WORKSPACE_ACCESS_TOKEN", "").strip()
+        if token:
+            return token, account
+        # Local operator only: ~/.hermes/google_token.json or ~/.config/cortex/google_token.json
         for tp in [Path.home() / ".hermes" / "google_token.json", Path.home() / ".config" / "cortex" / "google_token.json"]:
             if tp.exists():
                 try:
@@ -247,7 +433,9 @@ class SuperCortexConnectors:
                     pass
         return "", ""
 
-    def _check_gh_cli_authenticated(self) -> tuple[bool, str]:
+    def _check_gh_cli_authenticated(self, tenant_id: str | None = None) -> tuple[bool, str]:
+        if not self._is_local_operator(tenant_id):
+            return False, ""  # never spend the operator's gh auth hosted/for a tenant
         try:
             out = subprocess.check_output(
                 ["gh", "api", "user", "--jq", ".login"],
@@ -261,7 +449,7 @@ class SuperCortexConnectors:
             pass
         return False, ""
 
-    def get_connectors_status(self) -> list[dict[str, Any]]:
+    def get_connectors_status(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
         """Return all 10 connectors, active configurations, live auth status, and telemetry stats."""
         home = Path.home()
         docs_path = home / "Documents"
@@ -271,10 +459,17 @@ class SuperCortexConnectors:
 
         state = self._load_state()
         stats_map = state.get("stats", {})
-        cfg_map = state.get("configs", {})
+        local_operator = self._is_local_operator(tenant_id)
+        if not local_operator:
+            # Hosted/tenant view: no operator filesystem probing.
+            docs_path = projects_path = claude_history = agy_history = Path("/nonexistent")
+        cfg_map = {
+            cid: self._get_config(cid, tenant_id)
+            for cid in ("google_workspace", "github")
+        }
 
-        gh_authed, gh_user = self._check_gh_cli_authenticated()
-        google_client = self._discover_google_oauth_client()
+        gh_authed, gh_user = self._check_gh_cli_authenticated(tenant_id)
+        google_client = self._discover_google_oauth_client(tenant_id)
         google_cfg = cfg_map.get("google_workspace", {})
 
         def _enrich(item: dict[str, Any]) -> dict[str, Any]:
@@ -305,7 +500,7 @@ class SuperCortexConnectors:
                 "description": "Live synchronization with GitHub repositories, pull requests, issues, release notes, and README specifications via authenticated gh CLI & REST API.",
                 "category": "code",
                 "icon": "terminal",
-                "status": "connected" if gh_authed else "ready",
+                "status": "connected" if (gh_authed or cfg_map.get("github", {}).get("token")) else "ready",
                 "capabilities": ["Repos", "Pull Requests", "Issues", "Commits", "READMEs"],
                 "account": gh_user or cfg_map.get("github", {}).get("owner", "XibalbaTechSol"),
                 "last_sync": utc_now_iso(),
@@ -422,9 +617,9 @@ class SuperCortexConnectors:
     # -------------------------------------------------------------------------
     # 1. GOOGLE WORKSPACE CONNECTOR (Drive, Docs, Sheets, Gmail, Calendar)
     # -------------------------------------------------------------------------
-    def get_google_oauth_url(self, redirect_uri: str) -> dict[str, Any]:
-        client = self._discover_google_oauth_client()
-        state_cfg = self._load_state().get("configs", {}).get("google_workspace", {})
+    def get_google_oauth_url(self, redirect_uri: str, *, state: str = "", code_challenge: str = "", tenant_id: str | None = None) -> dict[str, Any]:
+        client = self._discover_google_oauth_client(tenant_id)
+        state_cfg = self._get_config("google_workspace", tenant_id)
         client_id = state_cfg.get("client_id") or client.get("client_id") or os.getenv("GOOGLE_CLIENT_ID", "")
         if not client_id:
             return {"configured": False, "error": "No Google OAuth client_id found"}
@@ -458,6 +653,11 @@ class SuperCortexConnectors:
             "access_type": "offline",
             "prompt": "consent",
         }
+        if state:
+            params["state"] = state
+        if code_challenge:
+            params["code_challenge"] = code_challenge
+            params["code_challenge_method"] = "S256"
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(params)
         return {
             "configured": True,
@@ -466,9 +666,9 @@ class SuperCortexConnectors:
             "redirect_uri": target_redirect_uri,
         }
 
-    def exchange_google_oauth_code(self, code: str, redirect_uri: str) -> dict[str, Any]:
+    def exchange_google_oauth_code(self, code: str, redirect_uri: str, *, code_verifier: str = "", tenant_id: str | None = None) -> dict[str, Any]:
         """Exchange Google OAuth authorization code for access and refresh tokens."""
-        client = self._discover_google_oauth_client()
+        client = self._discover_google_oauth_client(tenant_id)
         client_id = client.get("client_id") or os.getenv("GOOGLE_CLIENT_ID", "")
         client_secret = client.get("client_secret") or os.getenv("GOOGLE_CLIENT_SECRET", "")
         if not client_id:
@@ -483,6 +683,7 @@ class SuperCortexConnectors:
                         "client_secret": client_secret,
                         "redirect_uri": redirect_uri,
                         "grant_type": "authorization_code",
+                        **({"code_verifier": code_verifier} if code_verifier else {}),
                     },
                 )
                 if r.status_code == 200:
@@ -504,7 +705,7 @@ class SuperCortexConnectors:
                         "refresh_token": refresh_token,
                         "account_email": account_email,
                         "authenticated_at": utc_now_iso(),
-                    })
+                    }, tenant_id=tenant_id)
                     return {"success": True, "account_email": account_email}
                 else:
                     return {"success": False, "error": f"Token exchange failed: {r.text[:200]}"}
@@ -518,9 +719,10 @@ class SuperCortexConnectors:
         mime_type: str | None = None,
         page_size: int = 50,
         access_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Search and browse Google Drive files and directories via OAuth or local mirrored workspace."""
-        token, account = self._discover_google_access_token()
+        token, account = self._discover_google_access_token(tenant_id)
         if access_token:
             token = access_token.strip()
 
@@ -566,9 +768,10 @@ class SuperCortexConnectors:
             except Exception:
                 pass
 
-        # Also search/list local workspace mirrored documents in ~/Documents
+        # Also search/list local workspace mirrored documents in ~/Documents.
+        # Hosted tenants must never enumerate the operator's filesystem.
         docs_root = Path.home() / "Documents"
-        if docs_root.exists():
+        if not self.hosted and docs_root.exists():
             clean_q_lower = query.strip().lower()
             search_dirs = [Path(folder_id)] if folder_id and Path(folder_id).is_dir() else [
                 docs_root / "Business",
@@ -640,9 +843,9 @@ class SuperCortexConnectors:
             "drive_searched": drive_searched,
         }
 
-    def list_google_workspace_items(self) -> dict[str, Any]:
+    def list_google_workspace_items(self, tenant_id: str | None = None) -> dict[str, Any]:
         """List available Google Workspace documents from Drive API (if token active) + local Workspace mirrors."""
-        res = self.search_google_drive(query="", page_size=35)
+        res = self.search_google_drive(query="", page_size=35, tenant_id=tenant_id)
         return {"items": res["items"], "oauth_token_active": res["oauth_token_active"], "account": res.get("account")}
 
     async def _ingest_single_drive_file(
@@ -661,13 +864,13 @@ class SuperCortexConnectors:
         # 1. PDF Document
         if mime_type == "application/pdf" or name.lower().endswith(".pdf"):
             pdf_bytes = b""
-            if source == "workspace_mirror" and Path(file_id).is_file():
-                pdf_bytes = Path(file_id).read_bytes()
+            if source == "workspace_mirror":
+                pdf_bytes = self._read_mirror_bytes(file_id)
             else:
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-                    r = await client.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers=headers)
-                    if r.status_code == 200:
-                        pdf_bytes = r.content
+                pdf_bytes = await self._drive_get_bytes(
+                    f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}?alt=media",
+                    headers,
+                )
 
             if pdf_bytes:
                 text, pages, meta_title = _extract_pdf_text_and_pages(pdf_bytes)
@@ -700,13 +903,13 @@ class SuperCortexConnectors:
         # 2. DOCX Word Document
         if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" or name.lower().endswith(".docx"):
             docx_bytes = b""
-            if source == "workspace_mirror" and Path(file_id).is_file():
-                docx_bytes = Path(file_id).read_bytes()
+            if source == "workspace_mirror":
+                docx_bytes = self._read_mirror_bytes(file_id)
             else:
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-                    r = await client.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers=headers)
-                    if r.status_code == 200:
-                        docx_bytes = r.content
+                docx_bytes = await self._drive_get_bytes(
+                    f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}?alt=media",
+                    headers,
+                )
 
             if docx_bytes:
                 plain_text, html_doc, para_count = _extract_docx_content(docx_bytes)
@@ -738,13 +941,13 @@ class SuperCortexConnectors:
         is_img = any(name.lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")) or mime_type.startswith("image/")
         if is_img:
             img_bytes = b""
-            if source == "workspace_mirror" and Path(file_id).is_file():
-                img_bytes = Path(file_id).read_bytes()
+            if source == "workspace_mirror":
+                img_bytes = self._read_mirror_bytes(file_id)
             else:
-                async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-                    r = await client.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers=headers)
-                    if r.status_code == 200:
-                        img_bytes = r.content
+                img_bytes = await self._drive_get_bytes(
+                    f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}?alt=media",
+                    headers,
+                )
 
             if img_bytes:
                 suf = Path(name).suffix or ".png"
@@ -773,26 +976,26 @@ class SuperCortexConnectors:
         # 4. Google Doc / Sheet / Markdown
         if mime_type == "application/vnd.google-apps.spreadsheet" or name.lower().endswith(".csv"):
             csv_text = ""
-            if source == "workspace_mirror" and Path(file_id).is_file():
-                csv_text = Path(file_id).read_text(encoding="utf-8", errors="ignore")
+            if source == "workspace_mirror":
+                csv_text = self._read_mirror_bytes(file_id).decode("utf-8", errors="ignore")
             else:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    r = await client.get(f"https://www.googleapis.com/drive/v3/files/{file_id}/export?mimeType=text/csv", headers=headers)
-                    if r.status_code == 200:
-                        csv_text = r.text
+                csv_text = (await self._drive_get_bytes(
+                    f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}/export?mimeType=text/csv",
+                    headers,
+                )).decode("utf-8", errors="ignore")
             if csv_text:
                 csv_res = await self.ingest_csv(csv_text=csv_text, source_name=name, scope=scope)
                 return {"id": file_id, "name": name, "type": "spreadsheet", "memory_id": csv_res["memory"]["memory_id"]}
 
         # 5. Text / Markdown / HTML / Code file
         extracted_text = ""
-        if source == "workspace_mirror" and Path(file_id).is_file():
-            extracted_text = Path(file_id).read_text(encoding="utf-8", errors="ignore")[:12000]
+        if source == "workspace_mirror":
+            extracted_text = self._read_mirror_bytes(file_id).decode("utf-8", errors="ignore")[:12000]
         else:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                r = await client.get(f"https://www.googleapis.com/drive/v3/files/{file_id}/export?mimeType=text/plain", headers=headers)
-                if r.status_code == 200:
-                    extracted_text = r.text[:12000]
+            extracted_text = (await self._drive_get_bytes(
+                f"https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id, safe='')}/export?mimeType=text/plain",
+                headers,
+            )).decode("utf-8", errors="ignore")[:12000]
 
         if extracted_text:
             suf = Path(name).suffix.lower()
@@ -825,12 +1028,13 @@ class SuperCortexConnectors:
         items: list[dict[str, Any]],
         scope: str = "shared",
         access_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Ingest multiple files or directories selected by the user into the knowledge graph."""
-        token, _ = self._discover_google_access_token()
+        token, _ = self._discover_google_access_token(tenant_id)
         if access_token:
             token = access_token.strip()
-            self.save_connector_config("google_workspace", {"access_token": token})
+            self.save_connector_config("google_workspace", {"access_token": token}, tenant_id=tenant_id)
 
         headers: dict[str, str] = {"User-Agent": "SuperCortex-GoogleWorkspace/1.0"}
         if token:
@@ -931,9 +1135,10 @@ class SuperCortexConnectors:
         query: str = "",
         max_results: int = 25,
         access_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Search and list upcoming Google Calendar events."""
-        token, _ = self._discover_google_access_token()
+        token, _ = self._discover_google_access_token(tenant_id)
         if access_token:
             token = access_token.strip()
 
@@ -1055,9 +1260,10 @@ class SuperCortexConnectors:
         query: str = "is:important",
         max_results: int = 15,
         access_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Search and list Gmail message threads."""
-        token, _ = self._discover_google_access_token()
+        token, _ = self._discover_google_access_token(tenant_id)
         if access_token:
             token = access_token.strip()
 
@@ -1173,13 +1379,14 @@ class SuperCortexConnectors:
         target: str = "",
         scope: str = "shared",
         access_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Ingest Google Docs, Sheets, Drive files, Gmail threads, or Calendar events."""
-        state = self._load_state()
-        g_cfg = state.get("configs", {}).get("google_workspace", {})
-        token = (access_token or g_cfg.get("access_token") or os.getenv("GOOGLE_WORKSPACE_ACCESS_TOKEN", "")).strip()
+        discovered, _account = self._discover_google_access_token(tenant_id)
+        token = (access_token or discovered or "").strip()
         if access_token:
-            self.save_connector_config("google_workspace", {"access_token": access_token.strip()})
+            self.save_connector_config(
+                "google_workspace", {"access_token": access_token.strip()}, tenant_id=tenant_id)
 
         headers: dict[str, str] = {"User-Agent": "SuperCortex-GoogleWorkspace/1.0"}
         if token:
@@ -1188,10 +1395,19 @@ class SuperCortexConnectors:
         # Mode A: Google Doc / Sheet URL or ID (works for public/shared links AND OAuth-authenticated docs!)
         if mode == "doc_url" and target.strip():
             raw_target = target.strip()
-            # Check if target is a local workspace mirror path
-            if raw_target.startswith("/") and Path(raw_target).is_file():
-                p = Path(raw_target)
-                text_body = p.read_text(encoding="utf-8", errors="ignore")[:3000]
+            # Local workspace mirror path: disabled in hosted mode; in
+            # local mode only inside the configured workspace directory,
+            # never dotfiles/secrets (see ssrf_guard.resolve_workspace_file).
+            if raw_target.startswith(("/", "~", "file://", "./", "../")):
+                if self.hosted:
+                    raise ValueError(
+                        "Local-path Google Workspace ingest is disabled in hosted mode; "
+                        "provide a Google Doc/Sheet URL or ID"
+                    )
+                data, p = read_workspace_file(
+                    raw_target, workspace_dir=self.workspace_dir, max_bytes=1024 * 1024
+                )
+                text_body = data.decode("utf-8", errors="ignore")[:3000]
                 full_text = f"Google Workspace Mirror [{p.name}]:\n\n{text_body}"
                 res = await self.cortex.remember(
                     text=full_text,
@@ -1209,12 +1425,21 @@ class SuperCortexConnectors:
                 )
                 return {"status": "ingested", "title": p.name, "bytes": len(text_body), "memory": res}
 
-            # Extract Google Doc or Sheet ID from URL if URL given
-            doc_id = raw_target
+            # Extract Google Doc or Sheet ID from URL if URL given. Only a
+            # docs.google.com URL or a bare document ID is accepted; any
+            # other URL/host is rejected rather than fetched.
             is_sheet = "spreadsheets" in raw_target
             m = re.search(r"/d/([a-zA-Z0-9_-]{15,})", raw_target)
             if m:
+                if "://" in raw_target and urllib.parse.urlparse(raw_target).hostname not in {
+                    "docs.google.com", "drive.google.com",
+                }:
+                    raise ValueError("Google Workspace target must be a docs.google.com URL or document ID")
                 doc_id = m.group(1)
+            elif re.fullmatch(r"[a-zA-Z0-9_-]{15,}", raw_target):
+                doc_id = raw_target
+            else:
+                raise ValueError("Google Workspace target must be a docs.google.com URL or document ID")
 
             export_url = (
                 f"https://docs.google.com/spreadsheets/d/{doc_id}/export?format=csv"
@@ -1223,27 +1448,32 @@ class SuperCortexConnectors:
             )
             extracted_text = ""
             doc_title = f"Google {'Sheet' if is_sheet else 'Doc'} {doc_id[:12]}"
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-                resp = await client.get(export_url, headers=headers)
-                if resp.status_code == 200 and len(resp.text.strip()) > 0 and "<!DOCTYPE html>" not in resp.text[:100]:
-                    extracted_text = resp.text.strip()[:3000]
-                elif token:
-                    # Fallback to Drive v3 export / metadata
-                    meta_r = await client.get(
-                        f"https://www.googleapis.com/drive/v3/files/{doc_id}",
-                        params={"fields": "id,name,mimeType,description"},
-                        headers=headers,
+            resp = await self._guarded_get(
+                export_url, headers=headers, timeout=15.0,
+                max_bytes=2 * 1024 * 1024,
+                allowed_content_types=["text/plain", "text/csv", "text/html"],
+            )
+            if resp.status_code == 200 and len(resp.text.strip()) > 0 and "<!DOCTYPE html>" not in resp.text[:100]:
+                extracted_text = resp.text.strip()[:3000]
+            elif token:
+                # Fallback to Drive v3 export / metadata
+                meta_r = await self._guarded_get(
+                    f"https://www.googleapis.com/drive/v3/files/{doc_id}",
+                    params={"fields": "id,name,mimeType,description"},
+                    headers=headers, timeout=15.0, max_bytes=256 * 1024,
+                    allowed_content_types=["application/json"],
+                )
+                if meta_r.status_code == 200:
+                    meta = meta_r.json()
+                    doc_title = meta.get("name", doc_title)
+                    exp_r = await self._guarded_get(
+                        f"https://www.googleapis.com/drive/v3/files/{doc_id}/export",
+                        params={"mimeType": "text/csv" if is_sheet else "text/plain"},
+                        headers=headers, timeout=15.0, max_bytes=2 * 1024 * 1024,
+                        allowed_content_types=["text/plain", "text/csv"],
                     )
-                    if meta_r.status_code == 200:
-                        meta = meta_r.json()
-                        doc_title = meta.get("name", doc_title)
-                        exp_r = await client.get(
-                            f"https://www.googleapis.com/drive/v3/files/{doc_id}/export",
-                            params={"mimeType": "text/csv" if is_sheet else "text/plain"},
-                            headers=headers,
-                        )
-                        if exp_r.status_code == 200:
-                            extracted_text = exp_r.text.strip()[:3000]
+                    if exp_r.status_code == 200:
+                        extracted_text = exp_r.text.strip()[:3000]
 
             if not extracted_text:
                 raise ValueError(
@@ -1352,12 +1582,14 @@ class SuperCortexConnectors:
                 return {"status": "synced", "service": "calendar", "events_synced": len(ev_lines), "memory": res}
 
         # Default Drive / Workspace Mirror Sync
-        ws_items = self.list_google_workspace_items()["items"]
+        ws_items = self.list_google_workspace_items(tenant_id)["items"]
         ingested_memories: list[dict[str, Any]] = []
         for item in ws_items[:3]:
-            if item["source"] == "workspace_mirror" and Path(item["id"]).is_file():
+            if item["source"] == "workspace_mirror":
                 p = Path(item["id"])
-                content = p.read_text(encoding="utf-8", errors="ignore")[:1800]
+                content = self._read_mirror_bytes(item["id"]).decode("utf-8", errors="ignore")[:1800]
+                if not content:
+                    continue
                 mem = await self.cortex.remember(
                     text=f"Google Workspace Synced Document [{p.name}]:\n\n{content}",
                     scope=scope,
@@ -1383,13 +1615,18 @@ class SuperCortexConnectors:
     # -------------------------------------------------------------------------
     # 2. GITHUB CONNECTOR (OAuth, Public Search, & Complete Repo Graph Nodes)
     # -------------------------------------------------------------------------
-    def _discover_github_token(self) -> str:
-        """Discover GitHub personal access token or OAuth token."""
-        token = (
-            self._load_state().get("configs", {}).get("github", {}).get("token")
-            or os.getenv("GITHUB_TOKEN", "")
-            or os.getenv("GH_TOKEN", "")
-        ).strip()
+    def _discover_github_token(self, tenant_id: str | None = None) -> str:
+        """GitHub token for exactly this tenant (or local operator).
+
+        Env (GITHUB_TOKEN/GH_TOKEN) and `gh auth token` fallbacks are
+        local-operator only: hosted tenants never spend operator credentials.
+        """
+        token = str(self._get_config("github", tenant_id).get("token") or "").strip()
+        if token:
+            return token
+        if not self._is_local_operator(tenant_id):
+            return ""
+        token = (os.getenv("GITHUB_TOKEN", "") or os.getenv("GH_TOKEN", "")).strip()
         if token:
             return token
         try:
@@ -1405,15 +1642,14 @@ class SuperCortexConnectors:
             pass
         return ""
 
-    def get_github_oauth_url(self, redirect_uri: str) -> dict[str, Any]:
+    def get_github_oauth_url(self, redirect_uri: str, *, state: str = "", code_challenge: str = "", tenant_id: str | None = None) -> dict[str, Any]:
         """Generate GitHub OAuth 2.0 authorization URL."""
         home = Path.home()
         client_id = os.getenv("GITHUB_CLIENT_ID", "")
-        state = self._load_state()
-        cfg_id = state.get("configs", {}).get("github", {}).get("client_id")
+        cfg_id = self._get_config("github", tenant_id).get("client_id")
         if cfg_id:
             client_id = cfg_id
-        if not client_id:
+        if not client_id and self._is_local_operator(tenant_id):
             for p in [home / ".config" / "cortex" / "github_oauth.json", home / ".config" / "xibalba-secrets" / "github_oauth.json"]:
                 if p.exists():
                     try:
@@ -1424,42 +1660,53 @@ class SuperCortexConnectors:
                     except Exception:
                         pass
         if not client_id:
-            client_id = "Iv23liSuperCortexDev"
+            return {"configured": False, "error": "No GitHub OAuth client_id configured"}
+        # Classic OAuth has no read-only private-repo scope: `repo` is the
+        # minimum that keeps private-repo ingest working (public_repo would
+        # break it). Operators who only ingest public repos can narrow via
+        # SUPER_CORTEX_GITHUB_OAUTH_SCOPE="public_repo read:user user:email".
         params = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
-            "scope": "repo read:user user:email",
+            "scope": os.getenv("SUPER_CORTEX_GITHUB_OAUTH_SCOPE", "").strip()
+                     or "repo read:user user:email",
         }
+        if state:
+            params["state"] = state
+        if code_challenge:
+            params["code_challenge"] = code_challenge
+            params["code_challenge_method"] = "S256"
         url = "https://github.com/login/oauth/authorize?" + urllib.parse.urlencode(params)
         return {"configured": True, "auth_url": url, "client_id": client_id}
 
-    def exchange_github_oauth_code(self, code: str, redirect_uri: str) -> dict[str, Any]:
+    def exchange_github_oauth_code(self, code: str, redirect_uri: str, *, code_verifier: str = "", tenant_id: str | None = None) -> dict[str, Any]:
         """Exchange GitHub OAuth code for access token."""
         token_url = "https://github.com/login/oauth/access_token"
         client_id = os.getenv("GITHUB_CLIENT_ID", "")
         client_secret = os.getenv("GITHUB_CLIENT_SECRET", "")
-        home = Path.home()
-        for p in [home / ".config" / "cortex" / "github_oauth.json", home / ".config" / "xibalba-secrets" / "github_oauth.json"]:
-            if p.exists():
-                try:
-                    d = json.loads(p.read_text(encoding="utf-8"))
-                    client_id = client_id or d.get("client_id", "")
-                    client_secret = client_secret or d.get("client_secret", "")
-                except Exception:
-                    pass
+        if self._is_local_operator(tenant_id):
+            home = Path.home()
+            for p in [home / ".config" / "cortex" / "github_oauth.json", home / ".config" / "xibalba-secrets" / "github_oauth.json"]:
+                if p.exists():
+                    try:
+                        d = json.loads(p.read_text(encoding="utf-8"))
+                        client_id = client_id or d.get("client_id", "")
+                        client_secret = client_secret or d.get("client_secret", "")
+                    except Exception:
+                        pass
         try:
             with httpx.Client(timeout=10.0) as client:
                 r = client.post(
                     token_url,
-                    data={"client_id": client_id, "client_secret": client_secret, "code": code, "redirect_uri": redirect_uri},
+                    data={"client_id": client_id, "client_secret": client_secret, "code": code, "redirect_uri": redirect_uri, **({"code_verifier": code_verifier} if code_verifier else {})},
                     headers={"Accept": "application/json"},
                 )
                 if r.status_code == 200:
                     d = r.json()
                     access_token = d.get("access_token")
                     if access_token:
-                        self.save_connector_config("github", {"token": access_token, "authenticated_at": utc_now_iso()})
-                        return {"success": True, "token": access_token[:8] + "..."}
+                        self.save_connector_config("github", {"token": access_token, "authenticated_at": utc_now_iso()}, tenant_id=tenant_id)
+                        return {"success": True}  # never echo any part of the token
                 return {"success": False, "error": r.text[:200]}
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -1469,13 +1716,14 @@ class SuperCortexConnectors:
         query: str,
         sort: str = "stars",
         limit: int = 15,
+        tenant_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search public repositories on GitHub by query keyword, topic, or language."""
         clean_q = query.strip()
         if not clean_q:
             return []
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "SuperCortex-GitHubSearch/1.0",
@@ -1484,6 +1732,8 @@ class SuperCortexConnectors:
             headers["Authorization"] = f"Bearer {token}"
 
         try:
+            if not self._is_local_operator(tenant_id):
+                raise RuntimeError("gh CLI is local-operator only")
             q_enc = urllib.parse.quote(clean_q)
             out = subprocess.check_output(
                 [
@@ -1550,6 +1800,7 @@ class SuperCortexConnectors:
         sync_prs: bool = True,
         sync_commits: bool = True,
         max_files: int = 50,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Ingest complete repository from GitHub into a central analyzable 3D Repository node with scoped file manifolds."""
         clean_repo = repo.strip()
@@ -1560,7 +1811,7 @@ class SuperCortexConnectors:
         if "/" not in clean_repo:
             clean_repo = f"XibalbaTechSol/{clean_repo}"
 
-        token = github_token or self._discover_github_token()
+        token = github_token or self._discover_github_token(tenant_id)
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "SuperCortex-GitHubComplete/1.0",
@@ -1646,7 +1897,7 @@ class SuperCortexConnectors:
 
             # Fallback to local checkout if tree is empty
             if not tree_files:
-                local_tree = self.get_github_tree(clean_repo)
+                local_tree = self.get_github_tree(clean_repo, tenant_id=tenant_id)
                 tree_files = local_tree.get("tree", [])
                 if tree_files:
                     top_dirs = set()
@@ -1774,7 +2025,7 @@ class SuperCortexConnectors:
                     mime_str = mimetypes.guess_type(f_path)[0] or f"image/{f_ext.lstrip('.')}"
                     f_url = f"/api/connectors/file/preview?repo={clean_repo}&path={f_path}"
 
-                    local_p = self._resolve_local_repo(clean_repo)
+                    local_p = self._resolve_local_repo(clean_repo) if self._is_local_operator(tenant_id) else None
                     f_size = 0
                     if local_p:
                         img_p = (local_p / f_path).resolve()
@@ -1824,7 +2075,7 @@ class SuperCortexConnectors:
             async def _ingest_file_node(f_path: str, target_scope: str, file_kind: str, mime_str: str, is_txt_flag: bool = False):
                 nonlocal ingested_files_count
                 try:
-                    f_res = self.get_github_file_content(clean_repo, f_path)
+                    f_res = self.get_github_file_content(clean_repo, f_path, tenant_id=tenant_id)
                     content_str = (f_res.get("content") or "").strip()
                     if not content_str or f_res.get("is_binary"):
                         return
@@ -1891,7 +2142,7 @@ class SuperCortexConnectors:
         # ---------------------------------------------------------------------
         ingested_prs_count = 0
         if sync_prs:
-            prs_data = self.get_github_prs(clean_repo, limit=20)
+            prs_data = self.get_github_prs(clean_repo, limit=20, tenant_id=tenant_id)
             prs_list = prs_data.get("prs", [])
             for pr in prs_list:
                 try:
@@ -1946,7 +2197,7 @@ class SuperCortexConnectors:
         # ---------------------------------------------------------------------
         ingested_commits_count = 0
         if sync_commits:
-            commits_data = self.get_github_commits(clean_repo, limit=20)
+            commits_data = self.get_github_commits(clean_repo, limit=20, tenant_id=tenant_id)
             commits_list = commits_data.get("commits", []) if isinstance(commits_data, dict) else (commits_data if isinstance(commits_data, list) else [])
             for c in commits_list:
                 try:
@@ -2018,9 +2269,11 @@ class SuperCortexConnectors:
             "scopes": [repo_scope, txt_scope, docs_scope, code_scope, config_scope, prs_scope, commits_scope],
             "memory": mem,
         }
-    def list_github_repos(self, owner: str = "XibalbaTechSol", limit: int = 15) -> dict[str, Any]:
+    def list_github_repos(self, owner: str = "XibalbaTechSol", limit: int = 15, tenant_id: str | None = None) -> dict[str, Any]:
         """List live GitHub repositories via authenticated gh CLI or GitHub REST API."""
         try:
+            if not self._is_local_operator(tenant_id):
+                raise RuntimeError("gh CLI is local-operator only")
             out = subprocess.check_output(
                 [
                     "gh",
@@ -2042,10 +2295,7 @@ class SuperCortexConnectors:
             pass
 
         # Fallback to GitHub REST API
-        token = (
-            self._load_state().get("configs", {}).get("github", {}).get("token")
-            or os.getenv("GITHUB_TOKEN", "")
-        )
+        token = self._discover_github_token(tenant_id)
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "SuperCortex-GitHubConnector/1.0"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -2097,14 +2347,14 @@ class SuperCortexConnectors:
             return cand
         return None
 
-    def get_github_tree(self, repo: str, branch: str = ""):
+    def get_github_tree(self, repo: str, branch: str = "", tenant_id: str | None = None):
         """Get repository file tree either from local checkout or GitHub API."""
         import subprocess, json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
 
-        local_p = self._resolve_local_repo(clean_repo)
+        local_p = self._resolve_local_repo(clean_repo) if self._is_local_operator(tenant_id) else None
         if local_p:
             try:
                 out = subprocess.check_output(
@@ -2124,7 +2374,7 @@ class SuperCortexConnectors:
                 pass
 
         # Remote fallback
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "SuperCortex-GitHubTree/1.0",
@@ -2151,19 +2401,35 @@ class SuperCortexConnectors:
             return {"repo": clean_repo, "tree": [], "error": str(e)}
         return {"repo": clean_repo, "tree": [], "count": 0}
 
-    def get_github_file_content(self, repo: str, path: str):
+    @staticmethod
+    def _validate_repo_path(repo: str, path: str) -> tuple[str, str]:
+        """Reject traversal / secret paths before any local or API read."""
+        clean_repo = repo.strip().removeprefix("https://github.com/").rstrip("/")
+        if "/" not in clean_repo:
+            clean_repo = f"XibalbaTechSol/{clean_repo}"
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", clean_repo):
+            raise ValueError(f"Invalid repository: {repo}")
+        clean_path = path.strip().lstrip("/")
+        parts = clean_path.split("/")
+        if not clean_path or any(part in {"", ".", ".."} for part in parts):
+            raise ValueError(f"Invalid repository path: {path}")
+        if is_secret_path(clean_path):
+            raise ValueError("Dotfiles and secret-bearing files cannot be read through this endpoint")
+        return clean_repo, clean_path
+
+    def get_github_file_content(self, repo: str, path: str, tenant_id: str | None = None):
         """Fetch file content from local repository or remote GitHub API."""
         from pathlib import Path
-        clean_repo = repo.strip()
-        clean_path = path.strip().lstrip("/")
-        if "/" not in clean_repo and not clean_repo.startswith("http"):
-            clean_repo = f"XibalbaTechSol/{clean_repo}"
+        clean_repo, clean_path = self._validate_repo_path(repo, path)
 
-        local_p = self._resolve_local_repo(clean_repo)
+        # Hosted tenants never read the operator's local checkouts.
+        local_p = self._resolve_local_repo(clean_repo) if self._is_local_operator(tenant_id) else None
         if local_p:
             file_path = (local_p / clean_path).resolve()
             if not file_path.is_relative_to(local_p.resolve()) or not file_path.exists() or file_path.is_dir():
                 raise FileNotFoundError(f"File {clean_path} not found in {clean_repo}")
+            if file_path.stat().st_size > 10 * 1024 * 1024:
+                raise ValueError(f"File {clean_path} exceeds the 10 MiB preview cap")
             try:
                 content = file_path.read_text(encoding="utf-8")
                 return {
@@ -2186,17 +2452,19 @@ class SuperCortexConnectors:
                     "is_binary": True
                 }
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {
             "Accept": "application/vnd.github.raw+json",
             "User-Agent": "SuperCortex-GitHubFile/1.0",
         }
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        url = f"https://api.github.com/repos/{clean_repo}/contents/{clean_path}"
-        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        url = f"https://api.github.com/repos/{clean_repo}/contents/{urllib.parse.quote(clean_path, safe='/')}"
+        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             r = client.get(url, headers=headers)
             if r.status_code == 200:
+                if len(r.content) > 10 * 1024 * 1024:
+                    raise ValueError(f"File {clean_path} exceeds the 10 MiB preview cap")
                 return {
                     "repo": clean_repo,
                     "path": clean_path,
@@ -2208,42 +2476,43 @@ class SuperCortexConnectors:
                 }
             raise FileNotFoundError(f"Failed to fetch {clean_path} from GitHub: {r.status_code}")
 
-    def get_github_file_bytes(self, repo: str, path: str) -> tuple[bytes, str]:
+    def get_github_file_bytes(self, repo: str, path: str, tenant_id: str | None = None) -> tuple[bytes, str]:
         """Fetch raw binary bytes and filename from local repository or remote GitHub API."""
         from pathlib import Path
-        clean_repo = repo.strip()
-        clean_path = path.strip().lstrip("/")
-        if "/" not in clean_repo and not clean_repo.startswith("http"):
-            clean_repo = f"XibalbaTechSol/{clean_repo}"
+        clean_repo, clean_path = self._validate_repo_path(repo, path)
 
-        local_p = self._resolve_local_repo(clean_repo)
+        local_p = self._resolve_local_repo(clean_repo) if self._is_local_operator(tenant_id) else None
         if local_p:
             file_path = (local_p / clean_path).resolve()
             if file_path.is_relative_to(local_p.resolve()) and file_path.exists() and file_path.is_file():
+                if file_path.stat().st_size > 10 * 1024 * 1024:
+                    raise ValueError(f"File {clean_path} exceeds the 10 MiB preview cap")
                 return file_path.read_bytes(), file_path.name
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {
             "Accept": "application/vnd.github.raw+json",
             "User-Agent": "SuperCortex-GitHubFile/1.0",
         }
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        url = f"https://api.github.com/repos/{clean_repo}/contents/{clean_path}"
-        with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+        url = f"https://api.github.com/repos/{clean_repo}/contents/{urllib.parse.quote(clean_path, safe='/')}"
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
             r = client.get(url, headers=headers)
             if r.status_code == 200:
+                if len(r.content) > 10 * 1024 * 1024:
+                    raise ValueError(f"File {clean_path} exceeds the 10 MiB preview cap")
                 return r.content, Path(clean_path).name
             raise FileNotFoundError(f"Failed to fetch {clean_path} from GitHub: {r.status_code}")
 
-    def get_github_commits(self, repo: str, limit: int = 30):
+    def get_github_commits(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch recent commit lineage for a repository."""
         import subprocess, json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
 
-        local_p = self._resolve_local_repo(clean_repo)
+        local_p = self._resolve_local_repo(clean_repo) if self._is_local_operator(tenant_id) else None
         if local_p:
             try:
                 out = subprocess.check_output(
@@ -2268,6 +2537,8 @@ class SuperCortexConnectors:
                 pass
 
         try:
+            if not self._is_local_operator(tenant_id):
+                raise RuntimeError("gh CLI is local-operator only")
             out = subprocess.check_output(
                 ["gh", "api", f"repos/{clean_repo}/commits?per_page={limit}"],
                 text=True,
@@ -2289,7 +2560,7 @@ class SuperCortexConnectors:
         except Exception:
             pass
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "SuperCortex-GitHub/1.0"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -2314,13 +2585,15 @@ class SuperCortexConnectors:
             return {"repo": clean_repo, "commits": [], "error": str(e)}
         return {"repo": clean_repo, "commits": [], "count": 0}
 
-    def get_github_prs(self, repo: str, limit: int = 30):
+    def get_github_prs(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch pull requests with status and details."""
         import subprocess, json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
         try:
+            if not self._is_local_operator(tenant_id):
+                raise RuntimeError("gh CLI is local-operator only")
             out = subprocess.check_output(
                 ["gh", "pr", "list", "--repo", clean_repo, f"--limit={limit}", "--state=all", "--json=number,title,state,author,url,updatedAt,mergedAt"],
                 text=True,
@@ -2330,7 +2603,7 @@ class SuperCortexConnectors:
         except Exception:
             pass
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "SuperCortex-GitHub/1.0"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -2356,13 +2629,15 @@ class SuperCortexConnectors:
             return {"repo": clean_repo, "prs": [], "error": str(e)}
         return {"repo": clean_repo, "prs": [], "count": 0}
 
-    def get_github_issues(self, repo: str, limit: int = 30):
+    def get_github_issues(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch issues for a repository."""
         import subprocess, json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
         try:
+            if not self._is_local_operator(tenant_id):
+                raise RuntimeError("gh CLI is local-operator only")
             out = subprocess.check_output(
                 ["gh", "issue", "list", "--repo", clean_repo, f"--limit={limit}", "--state=all", "--json=number,title,state,author,url,updatedAt,labels"],
                 text=True,
@@ -2372,7 +2647,7 @@ class SuperCortexConnectors:
         except Exception:
             pass
 
-        token = self._discover_github_token()
+        token = self._discover_github_token(tenant_id)
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "SuperCortex-GitHub/1.0"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -2408,6 +2683,7 @@ class SuperCortexConnectors:
         include_prs: bool = True,
         include_issues: bool = False,
         github_token: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """Fetch live repository metadata, commits, pull requests, and issues from GitHub and ingest."""
         clean_repo = repo.strip()
@@ -2419,7 +2695,7 @@ class SuperCortexConnectors:
             clean_repo = f"XibalbaTechSol/{clean_repo}"
 
         if github_token:
-            self.save_connector_config("github", {"token": github_token.strip(), "last_repo": clean_repo})
+            self.save_connector_config("github", {"token": github_token.strip(), "last_repo": clean_repo}, tenant_id=tenant_id)
 
         sections: list[str] = [f"GitHub Repository Intelligence [{clean_repo}]:"]
         ingested_memories: list[dict[str, Any]] = []
@@ -2427,6 +2703,8 @@ class SuperCortexConnectors:
         # 1. Fetch Commits via gh api or REST
         if include_commits:
             try:
+                if not self._is_local_operator(tenant_id):
+                    raise RuntimeError("gh CLI is local-operator only")
                 commits_out = subprocess.check_output(
                     [
                         "gh",
@@ -2447,6 +2725,8 @@ class SuperCortexConnectors:
         # 2. Fetch Pull Requests
         if include_prs:
             try:
+                if not self._is_local_operator(tenant_id):
+                    raise RuntimeError("gh CLI is local-operator only")
                 prs_out = subprocess.check_output(
                     [
                         "gh",
@@ -2488,6 +2768,8 @@ class SuperCortexConnectors:
         # 3. Fetch Issues
         if include_issues:
             try:
+                if not self._is_local_operator(tenant_id):
+                    raise RuntimeError("gh CLI is local-operator only")
                 issues_out = subprocess.check_output(
                     [
                         "gh",
@@ -2516,6 +2798,8 @@ class SuperCortexConnectors:
         # 4. Fetch README snippet
         if include_readme:
             try:
+                if not self._is_local_operator(tenant_id):
+                    raise RuntimeError("gh CLI is local-operator only")
                 readme_out = subprocess.check_output(
                     ["gh", "repo", "view", clean_repo, "--json", "description,url,defaultBranchRef"],
                     text=True,
@@ -2566,12 +2850,29 @@ class SuperCortexConnectors:
         agent_id: str | None = None,
         tags: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Fetch URL, strip HTML tags cleanly, extract cognitive metadata, and ingest."""
-        headers = {"User-Agent": "SuperCortex-WebClipper/1.0 (+http://127.0.0.1:4174)"}
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(url, headers=headers)
-            resp.raise_for_status()
-            html = resp.text
+        """Fetch URL, strip HTML tags cleanly, extract cognitive metadata, and ingest.
+
+        SSRF-guarded (ssrf_guard.safe_request): https-only for public hosts
+        (http loopback only in local mode), DNS answers must all be public,
+        redirects re-validated (max 3), 15s timeout, 2 MiB cap, text
+        content-types only.
+        """
+        headers = {"User-Agent": "SuperCortex-WebClipper/1.0"}
+        resp = await self._guarded_get(
+            url,
+            headers=headers,
+            timeout=15.0,
+            max_bytes=2 * 1024 * 1024,
+            allowed_content_types=[
+                "text/html", "application/xhtml+xml", "text/plain",
+                "text/markdown", "text/csv", "application/json",
+            ],
+        )
+        resp.raise_for_status()
+        html = resp.text
+        # Never persist signed-URL query strings / fragments.
+        _parts = urllib.parse.urlparse(resp.url)
+        url = urllib.parse.urlunparse((_parts.scheme, _parts.netloc, _parts.path, "", "", ""))
 
         title_match = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
         title = title_match.group(1).strip() if title_match else url
@@ -2661,15 +2962,29 @@ class SuperCortexConnectors:
         max_files: int = 8,
         scope: str = "shared",
     ) -> dict[str, Any]:
-        """Scan a local directory and ingest matching notes/documents."""
-        target_dir = Path(directory_path).expanduser().resolve()
+        """Scan a local directory and ingest matching notes/documents.
+
+        Hosted-disabled; local mode only inside the configured workspace
+        directory, skipping dotfiles and secret-bearing files.
+        """
+        if self.hosted:
+            raise ValueError("Local directory ingest is disabled in hosted mode")
+        raw_dir = (directory_path or "").strip()
+        candidate = Path(raw_dir).expanduser()
+        if not candidate.is_absolute():
+            candidate = self.workspace_dir / candidate
+        target_dir = candidate.resolve()
+        if target_dir != self.workspace_dir and self.workspace_dir not in target_dir.parents:
+            raise ValueError("Directory is outside the configured workspace directory")
         if not target_dir.exists() or not target_dir.is_dir():
             raise ValueError(f"Directory not found: {directory_path}")
 
         files = sorted(target_dir.rglob(glob_pattern))[: max(1, min(max_files, 25))]
         memories: list[dict[str, Any]] = []
         for p in files:
-            if not p.is_file():
+            if not p.is_file() or is_secret_path(p.relative_to(self.workspace_dir)):
+                continue
+            if p.stat().st_size > 1024 * 1024:
                 continue
             body = p.read_text(encoding="utf-8", errors="ignore")[:2200]
             if not body.strip():
@@ -3409,10 +3724,26 @@ class SuperCortexConnectors:
             "User-Agent": "SuperCortex-SPARQL/1.0 (https://github.com/XibalbaTechSol/super-cortex)",
             "Accept": "application/sparql-results+json",
         }
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            r = await client.get(endpoint_url, params={"query": clean_q, "format": "json"}, headers=headers)
-            r.raise_for_status()
-            data = r.json()
+        # SSRF-guarded + endpoint allowlist (override with
+        # SUPER_CORTEX_SPARQL_ALLOWED_HOSTS, comma-separated, "*.suffix"
+        # supported, "*" = any public https host).
+        allowed_hosts = allowlist_from_env(
+            "SUPER_CORTEX_SPARQL_ALLOWED_HOSTS",
+            default=["query.wikidata.org", "dbpedia.org"],
+        )
+        r = await self._guarded_get(
+            endpoint_url,
+            params={"query": clean_q, "format": "json"},
+            headers=headers,
+            timeout=20.0,
+            max_bytes=2 * 1024 * 1024,
+            allowed_content_types=[
+                "application/sparql-results+json", "application/json",
+            ],
+            allowed_hosts=allowed_hosts,
+        )
+        r.raise_for_status()
+        data = r.json()
 
         vars_list = data.get("head", {}).get("vars", [])
         bindings = data.get("results", {}).get("bindings", [])
@@ -3469,8 +3800,11 @@ class SuperCortexConnectors:
     # -------------------------------------------------------------------------
     # UNIFIED SYNC DISPATCHER (FOR 1-CLICK CARD SYNC BUTTONS)
     # -------------------------------------------------------------------------
-    async def sync_connector(self, connector_id: str, scope: str = "shared", **kwargs: Any) -> dict[str, Any]:
+    async def sync_connector(self, connector_id: str, scope: str = "shared",
+                             tenant_id: str | None = None, **kwargs: Any) -> dict[str, Any]:
         """Trigger deterministic sync for any of the 11 connectors."""
+        if self.hosted and connector_id in {"git_repos", "local_files", "agent_transcripts"}:
+            raise ValueError(f"Connector '{connector_id}' reads local files and is disabled in hosted mode")
         if connector_id == "public_datasets":
             return await self.ingest_public_dataset(
                 dataset_id=kwargs.get("dataset_id") or "demo_ai_control",
@@ -3480,10 +3814,11 @@ class SuperCortexConnectors:
             return await self.ingest_github(
                 repo=kwargs.get("repo") or "XibalbaTechSol/super-cortex",
                 scope=scope,
+                tenant_id=tenant_id,
             )
 
         if connector_id == "google_workspace":
-            return await self.ingest_google_workspace(mode="drive_sync", scope=scope)
+            return await self.ingest_google_workspace(mode="drive_sync", scope=scope, tenant_id=tenant_id)
 
         if connector_id == "git_repos":
             projects_dir = Path.home() / "Projects"
@@ -3573,6 +3908,7 @@ class SuperCortexConnectors:
         scope: str = "shared",
         max_commits: int = 50,
         max_prs: int = 40,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
         """
         Ingest the complete git tree (branches, pull requests, merges, commits)
@@ -3582,6 +3918,10 @@ class SuperCortexConnectors:
         import os
         import re
         import subprocess
+
+        if not self._is_local_operator(tenant_id):
+            # Reads a local checkout + operator gh auth: local operator only.
+            raise PermissionError("git tree manifold ingest is local-operator only")
 
         results: dict[str, Any] = {
             "prs_ingested": 0,
