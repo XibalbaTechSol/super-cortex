@@ -6,14 +6,14 @@ from xibalba_auth0 import Auth0Error, Auth0Verifier
 
 
 def test_auth0_verifier_builds_google_and_github_urls() -> None:
-    verifier = Auth0Verifier("dev-xibalba-solutions.us.auth0.com", client_id="client_123")
+    verifier = Auth0Verifier("dev-17fzdbemoh2eupfy.us.auth0.com", client_id="client_123")
     assert verifier.configured is True
-    assert verifier.issuer == "https://dev-xibalba-solutions.us.auth0.com/"
+    assert verifier.issuer == "https://dev-17fzdbemoh2eupfy.us.auth0.com/"
 
     google_url = verifier.get_authorization_url(
         "google", "https://cortex-managed-pilot.onrender.com/api/managed/oauth/auth0/callback",
         nonce="n1", state="state-1", code_challenge="challenge-1")
-    assert "https://dev-xibalba-solutions.us.auth0.com/authorize?" in google_url
+    assert "https://dev-17fzdbemoh2eupfy.us.auth0.com/authorize?" in google_url
     assert "connection=google-oauth2" in google_url
     # Authorization-code + PKCE only: no implicit tokens in the fragment.
     assert "response_type=code" in google_url
@@ -32,6 +32,6 @@ def test_auth0_verifier_builds_google_and_github_urls() -> None:
 
 
 def test_auth0_verifier_rejects_empty_token() -> None:
-    verifier = Auth0Verifier("dev-xibalba-solutions.us.auth0.com", client_id="client_123")
+    verifier = Auth0Verifier("dev-17fzdbemoh2eupfy.us.auth0.com", client_id="client_123")
     with pytest.raises(Auth0Error):
         verifier.verify_token("")
