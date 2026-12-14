@@ -84,7 +84,7 @@ from .managed import (
 )
 from .memory import SuperCortex
 from .models import ProviderRecord, ProviderType
-from .auth0_auth import Auth0Error, Auth0Verifier
+from xibalba_auth0 import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     GitHubOAuthProvider,
     GoogleOAuthProvider,
