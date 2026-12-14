@@ -30,7 +30,43 @@ class _FakeSMTP:
         type(self).sent.append(message)
 
 
+def test_send_contact_email_via_resend_when_key_present(monkeypatch):
+    """Free-plan Render has no SMTP egress; Resend HTTPS is the primary path."""
+    import io
+    import json as _json
+    import urllib.request as _urlreq
+
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    monkeypatch.setenv("CONTACT_INBOX", "inbox@example.com")
+    captured = {}
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    def fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["auth"] = req.headers.get("Authorization")
+        captured["body"] = _json.loads(req.data.decode())
+        return _Resp(b'{"id":"test-id"}')
+
+    monkeypatch.setattr("super_cortex.managed.urllib.request.urlopen", fake_urlopen)
+    delivered = ManagedControl.send_contact_email(
+        name="Jane Visitor", email="jane@example.com",
+        organization="Acme", message="Interested in Cortex.",
+    )
+    assert delivered is True
+    assert captured["url"] == "https://api.resend.com/emails"
+    assert captured["auth"] == "Bearer re_test_key"
+    assert captured["body"]["to"] == ["inbox@example.com"]
+    assert captured["body"]["reply_to"] == "jane@example.com"
+
+
 def test_send_contact_email_via_shared_gmail(monkeypatch):
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
     monkeypatch.setenv("CORTEX_SMTP_HOST", "smtp.gmail.com")
     monkeypatch.setenv("CORTEX_SMTP_PORT", "587")
     monkeypatch.setenv("CORTEX_SMTP_USERNAME", "shared@gmail.example")

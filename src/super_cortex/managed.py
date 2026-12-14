@@ -12,6 +12,8 @@ import smtplib
 import sqlite3
 import ssl
 import time
+import urllib.error
+import urllib.request
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -1316,13 +1318,45 @@ class ManagedControl:
     def send_contact_email(
         *, name: str, email: str, organization: str = "", message: str = ""
     ) -> bool:
-        """Relay a landing contact inquiry to the shared inbox via Gmail SMTP.
+        """Relay a landing contact inquiry to the shared inbox.
 
-        Uses the one shared Gmail credential (CORTEX_SMTP_* env — the same
-        mailbox every Render service sends from). Returns False (without
-        raising) when SMTP is unconfigured or delivery fails; the inquiry is
-        already persisted either way.
+        Preferred path is Resend HTTPS (RESEND_API_KEY): Render free-plan
+        services have no outbound SMTP egress (Errno 101 verified live).
+        Falls back to Gmail SMTP (CORTEX_SMTP_* env, the shared mailbox).
+        Returns False (without raising) when unconfigured or delivery
+        fails; the inquiry is already persisted either way.
         """
+        inbox = os.environ.get("CONTACT_INBOX", "jacob@xibalbasolutions.com").strip()
+        api_key = os.environ.get("RESEND_API_KEY", "").strip()
+        if api_key:
+            payload = {
+                "from": os.environ.get("RESEND_FROM") or os.environ.get("CORTEX_EMAIL_FROM") or "onboarding@resend.dev",
+                "to": [inbox],
+                "subject": f"Cortex contact inquiry from {name}",
+                "text": f"Name: {name}\nEmail: {email}\nOrganization: {organization or '-'}\n\n{message}\n",
+                "reply_to": email,
+            }
+            req = urllib.request.Request(
+                "https://api.resend.com/emails",
+                data=json.dumps(payload).encode(),
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "xibalba-contact-relay/1.0",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    resp.read()
+                return True
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[:200]
+                log.warning("contact email delivery failed (Resend HTTP %s): %s", exc.code, detail)
+                return False
+            except (OSError, urllib.error.URLError) as exc:
+                log.warning("contact email delivery failed (Resend): %s", exc)
+                return False
         host = os.environ.get("CORTEX_SMTP_HOST", "").strip()
         username = os.environ.get("CORTEX_SMTP_USERNAME", "").strip()
         password = os.environ.get("CORTEX_SMTP_PASSWORD", "")
