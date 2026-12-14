@@ -13,6 +13,7 @@ from super_cortex.config import SuperCortexConfig
 from super_cortex.crypto_agility import generate_test_keypair, sign_with_suite
 from super_cortex.managed import ManagedConfig
 from super_cortex.store import canonical_json
+from xibalba_auth0 import Auth0Verifier
 
 BASE = "https://cortex-managed-pilot.onrender.com"
 AGENT_DID = "did:integrity:muse-jacob"
@@ -36,9 +37,16 @@ def _client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(app, raise_server_exceptions=False, base_url=BASE)
 
 
-def _signup_and_key(client: TestClient, email: str, scopes=("memory:read", "memory:write")) -> tuple[dict, dict]:
-    resp = client.post("/api/managed/signup", json={
-        "email": email, "password": "correct horse battery staple", "display_name": email})
+def _signin_and_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, email: str,
+    scopes=("memory:read", "memory:write"),
+) -> tuple[dict, dict]:
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
     me = client.get("/api/managed/me").json()
     raw = client.post("/api/managed/keys", json={"label": "agent", "scopes": list(scopes)}).json()["raw_key"]
@@ -78,7 +86,7 @@ def test_mcp_a2a_unauthenticated_401_and_card_public(tmp_path, monkeypatch):
 
 def test_mcp_initialize_list_remember_recall_receipt(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    me, headers = _signup_and_key(client, "mcp@example.com")
+    me, headers = _signin_and_key(client, monkeypatch, "mcp@example.com")
     anon = _anon(client)
 
     init = _mcp(anon, headers, "initialize", {"protocolVersion": "2025-06-18",
@@ -137,7 +145,7 @@ def test_mcp_initialize_list_remember_recall_receipt(tmp_path, monkeypatch):
 
 def test_a2a_message_send_tasks_get_and_signed_envelope(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    me, headers = _signup_and_key(client, "a2a@example.com")
+    me, headers = _signin_and_key(client, monkeypatch, "a2a@example.com")
     anon = _anon(client)
 
     sk, pubkey, did = generate_test_keypair("ed25519")
@@ -179,7 +187,7 @@ def test_a2a_message_send_tasks_get_and_signed_envelope(tmp_path, monkeypatch):
 
 def test_cross_tenant_denial_and_readonly_key(tmp_path, monkeypatch):
     client_a = _client(tmp_path, monkeypatch)
-    me_a, headers_a = _signup_and_key(client_a, "a2@example.com")
+    me_a, headers_a = _signin_and_key(client_a, monkeypatch, "a2@example.com")
     anon = _anon(client_a)
     out = _call(anon, headers_a, "memory_remember",
                 {"text": "tenant A eta secret", "agent_did": AGENT_DID})
@@ -190,7 +198,7 @@ def test_cross_tenant_denial_and_readonly_key(tmp_path, monkeypatch):
     task_id = task_resp.json()["result"]["id"]
 
     client_b = _anon(client_a)
-    _me_b, headers_b = _signup_and_key(client_b, "b2@example.com")
+    _me_b, headers_b = _signin_and_key(client_b, monkeypatch, "b2@example.com")
     recalled = _call(anon, headers_b, "memory_recall", {"memory_id": memory_id})
     assert recalled["isError"] is True
     searched = _call(anon, headers_b, "memory_search", {"query": "eta secret"})
@@ -200,7 +208,7 @@ def test_cross_tenant_denial_and_readonly_key(tmp_path, monkeypatch):
     assert "error" in got.json()
 
     # Read-only key: tools/list + search work, remember is scope-denied.
-    _me_ro, headers_ro = _signup_and_key(_anon(client_a), "ro@example.com",
+    _me_ro, headers_ro = _signin_and_key(_anon(client_a), monkeypatch, "ro@example.com",
                                          scopes=("memory:read",))
     assert _mcp(anon, headers_ro, "tools/list").status_code == 200
     denied = _call(anon, headers_ro, "memory_remember", {"text": "should not persist theta"})

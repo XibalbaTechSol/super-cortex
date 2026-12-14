@@ -14,6 +14,7 @@ from super_cortex.config import SuperCortexConfig
 from super_cortex.connectors import SuperCortexConnectors
 from super_cortex.managed import ManagedConfig
 from super_cortex.memory import SuperCortex
+from xibalba_auth0 import Auth0Verifier
 from super_cortex.ssrf_guard import (
     SSRFError,
     safe_request,
@@ -44,6 +45,16 @@ def _local_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient
     return TestClient(app, raise_server_exceptions=False)
 
 
+def _signin(client: TestClient, monkeypatch: pytest.MonkeyPatch, email: str) -> None:
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
+    assert resp.status_code == 200, resp.text
+
+
 def _hosted_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("RENDER", raising=False)
     app = create_app(
@@ -55,12 +66,7 @@ def _hosted_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
     )
     client = TestClient(app, raise_server_exceptions=False,
                         base_url="https://cortex-managed-pilot.onrender.com")
-    resp = client.post("/api/managed/signup", json={
-        "email": "tenant@example.com",
-        "password": "correct horse battery staple",
-        "display_name": "tenant",
-    })
-    assert resp.status_code == 200, resp.text
+    _signin(client, monkeypatch, "tenant@example.com")
     return client
 
 
@@ -410,12 +416,7 @@ def test_hosted_preview_file_id_cross_tenant_404(tmp_path, monkeypatch):
 
     other = TestClient(client.app, raise_server_exceptions=False,
                        base_url="https://cortex-managed-pilot.onrender.com")
-    resp = other.post("/api/managed/signup", json={
-        "email": "other@example.com",
-        "password": "correct horse battery staple",
-        "display_name": "other",
-    })
-    assert resp.status_code == 200, resp.text
+    _signin(other, monkeypatch, "other@example.com")
     r = other.get("/api/connectors/file/preview",
                   params={"file_id": mem_id, "format": "json"})
     assert r.status_code == 404

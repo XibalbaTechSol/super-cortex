@@ -167,8 +167,10 @@ def test_workspace_sharing_rbac(tmp_path):
     m_cfg = ManagedConfig(home=tmp_path)
     ctrl = ManagedControl(m_cfg)
 
-    # Initial operator registration
-    signup = ctrl.register(email="owner@xibalba.dev", password="Owner Password 123", display_name="Workspace Owner")
+    # Initial operator sign-in through Auth0 (the only identity broker)
+    signup = ctrl.oauth_login_or_register(
+        provider="auth0", provider_user_id="auth0|owner-1",
+        email="owner@xibalba.dev", display_name="Workspace Owner")
     tenant_id = signup["account"]["profile_id"]
     owner_acc_id = signup["account"]["id"]
 
@@ -195,8 +197,10 @@ def test_workspace_sharing_rbac(tmp_path):
             inviter_account_id="acc_stranger",
         )
 
-    # Engineer registers & accepts invitation
-    eng_signup = ctrl.register(email="engineer@xibalba.dev", password="Engineer Pass 123", display_name="Lead Engineer")
+    # Engineer signs in through Auth0 & accepts invitation
+    eng_signup = ctrl.oauth_login_or_register(
+        provider="auth0", provider_user_id="auth0|engineer-1",
+        email="engineer@xibalba.dev", display_name="Lead Engineer")
     eng_acc_id = eng_signup["account"]["id"]
 
     accept = ctrl.accept_workspace_invitation(invite["invite_token"], eng_acc_id)

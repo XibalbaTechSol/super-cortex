@@ -92,14 +92,19 @@ def test_stripe_webhook_signature_verification():
         gw.verify_event(payload, header, now=now + 999)
 
 
-def test_user_account_lifecycle_and_password_reset(tmp_path):
+def test_user_account_lifecycle_via_auth0_identity(tmp_path):
     store = ProvenanceStore(tmp_path / "prov.db")
-    cfg = ManagedConfig(home=tmp_path / "managed", allow_signup=True)
+    cfg = ManagedConfig(home=tmp_path / "managed")
     ctrl = ManagedControl(cfg, store=store)
 
-    # Register user
-    reg = ctrl.register(email="alice@xibalba.dev", password="super-secret-password-123", display_name="Alice Vance")
-    assert reg["verification_required"] is False
+    # Auth0 is the only identity broker: a verified identity creates the
+    # account and opens a managed session.
+    reg = ctrl.oauth_login_or_register(
+        provider="auth0",
+        provider_user_id="auth0|alice-1",
+        email="alice@xibalba.dev",
+        display_name="Alice Vance",
+    )
     assert reg["account"]["email"] == "alice@xibalba.dev"
     assert reg["account"]["display_name"] == "Alice Vance"
     token = reg["session"]["token"]
@@ -112,22 +117,20 @@ def test_user_account_lifecycle_and_password_reset(tmp_path):
     assert tenant["plan"] == "free"
     assert csrf == reg["session"]["csrf_token"]
 
-    # Password reset flow
-    reset_tok = ctrl.request_password_reset("alice@xibalba.dev")
-    assert reset_tok is not None
-    ctrl.confirm_password_reset(reset_tok, "new-operator-password-456")
-
-    # Old session is revoked after password reset
-    assert ctrl.authenticate_session(token) is None
-
-    # Login with new password succeeds
-    login_res = ctrl.login(email="alice@xibalba.dev", password="new-operator-password-456")
-    assert login_res["account"]["email"] == "alice@xibalba.dev"
+    # A later sign-in with the same Auth0 identity reuses the account and
+    # mints a fresh session.
+    again = ctrl.oauth_login_or_register(
+        provider="auth0",
+        provider_user_id="auth0|alice-1",
+        email="alice@xibalba.dev",
+    )
+    assert again["account"]["id"] == reg["account"]["id"]
+    assert ctrl.authenticate_session(again["session"]["token"]) is not None
 
 
 def test_agent_device_pairing_flow(tmp_path):
     store = ProvenanceStore(tmp_path / "prov.db")
-    cfg = ManagedConfig(home=tmp_path / "managed", allow_signup=True)
+    cfg = ManagedConfig(home=tmp_path / "managed")
     ctrl = ManagedControl(cfg, store=store)
 
     account, tenant, _ = ctrl.default_operator_context()
@@ -171,12 +174,13 @@ def test_stripe_subscription_checkout_webhook_and_quotas(tmp_path):
         stripe_webhook_secret="whsec_" + "a1b2c3d4e5f6",
         pro_price_id="price_pro_monthly_29",
         team_price_id="price_team_monthly_149",
-        allow_signup=True,
     )
     fake_stripe = FakeStripeGateway(cfg)
     ctrl = ManagedControl(cfg, stripe=fake_stripe, store=store)
 
-    reg = ctrl.register(email="bob@xibalba.dev", password="bob-secure-password-999", display_name="Bob Quant")
+    reg = ctrl.oauth_login_or_register(
+        provider="auth0", provider_user_id="auth0|bob-1",
+        email="bob@xibalba.dev", display_name="Bob Quant")
     account = ctrl.get_account_by_id(reg["account"]["id"])
     assert account is not None
 

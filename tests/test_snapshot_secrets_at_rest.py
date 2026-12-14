@@ -28,6 +28,7 @@ from super_cortex.secrets_at_rest import (
     resolve_key,
 )
 from super_cortex.store import ProvenanceStore
+from xibalba_auth0 import Auth0Verifier
 
 KEY_B64 = base64.b64encode(b"k" * 32).decode()
 SNAP_KEY_B64 = base64.b64encode(b"s" * 32).decode()
@@ -352,10 +353,13 @@ def _hosted_client(tmp_path, monkeypatch, **env) -> TestClient:
                       base_url="https://cortex-managed-pilot.onrender.com")
 
 
-def _signup(client: TestClient, email: str) -> dict:
-    resp = client.post("/api/managed/signup", json={
-        "email": email, "password": "correct horse battery staple",
-        "display_name": email})
+def _signin(client: TestClient, monkeypatch, email: str) -> dict:
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
     return client.get("/api/managed/me").json()
 
@@ -363,7 +367,7 @@ def _signup(client: TestClient, email: str) -> dict:
 def test_api_snapshot_operator_only_and_connector_config_tenant_bound(tmp_path, monkeypatch):
     client = _hosted_client(
         tmp_path, monkeypatch, SUPER_CORTEX_OPERATOR_EMAILS="operator@example.com")
-    _signup(client, "tenant@example.com")
+    _signin(client, monkeypatch, "tenant@example.com")
     # Ordinary tenant session cannot trigger whole-DB backup/restore.
     assert client.post("/api/managed/storage/snapshot",
                        json={"action": "backup"}).status_code == 403
@@ -382,7 +386,7 @@ def test_api_snapshot_operator_only_and_connector_config_tenant_bound(tmp_path, 
 
     operator = TestClient(client.app, raise_server_exceptions=False,
                           base_url="https://cortex-managed-pilot.onrender.com")
-    _signup(operator, "operator@example.com")
+    _signin(operator, monkeypatch, "operator@example.com")
     resp = operator.post("/api/managed/storage/snapshot", json={"action": "backup"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["backed_up"] is True and resp.json()["encrypted"] is True

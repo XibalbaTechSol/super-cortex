@@ -27,6 +27,7 @@ from super_cortex.inference import (
 from super_cortex.managed import ManagedConfig
 from super_cortex.models import ProviderRecord, ProviderType
 from super_cortex.store import SuperCortexStore
+from xibalba_auth0 import Auth0Verifier
 
 GEMINI_KEY = "gemini-test-key-0123456789abcdef"
 FAKE_SECRETS = [
@@ -315,10 +316,13 @@ def _hosted_client(tmp_path: Path, monkeypatch) -> TestClient:
                       base_url="https://cortex-managed-pilot.onrender.com")
 
 
-def _signup(client: TestClient, email: str) -> str:
-    resp = client.post("/api/managed/signup", json={
-        "email": email, "password": "correct horse battery staple", "display_name": email,
-    })
+def _signin(client: TestClient, monkeypatch, email: str) -> str:
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
     return client.get("/api/managed/me").json()["tenant_id"]
 
@@ -330,10 +334,10 @@ async def _fake_rag(store, query, scope, provider, **kwargs):
 
 def test_api_chat_and_graph_ops_pass_authenticated_tenant(tmp_path, monkeypatch):
     client_a = _hosted_client(tmp_path, monkeypatch)
-    tenant_a = _signup(client_a, "a@example.com")
+    tenant_a = _signin(client_a, monkeypatch, "a@example.com")
     client_b = TestClient(client_a.app, raise_server_exceptions=False,
                           base_url="https://cortex-managed-pilot.onrender.com")
-    tenant_b = _signup(client_b, "b@example.com")
+    tenant_b = _signin(client_b, monkeypatch, "b@example.com")
     assert tenant_a != tenant_b
 
     seen = {}
@@ -375,7 +379,7 @@ def test_api_chat_and_graph_ops_pass_authenticated_tenant(tmp_path, monkeypatch)
 
 def test_api_graph_error_is_generic_and_log_scrubbed(tmp_path, monkeypatch, caplog):
     client = _hosted_client(tmp_path, monkeypatch)
-    _signup(client, "err@example.com")
+    _signin(client, monkeypatch, "err@example.com")
 
     async def boom(store, scope, focus, provider, **kwargs):
         raise RuntimeError(f"upstream https://x.test/?key={GEMINI_KEY} alice@example.com")

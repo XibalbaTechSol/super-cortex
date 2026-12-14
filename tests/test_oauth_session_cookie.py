@@ -1,8 +1,9 @@
 """OAuth sign-in must end with a session cookie, not a server error.
 
-Regression: the Supabase session exchange and the direct OAuth callback both called an
-undefined `_attach_session_cookie`, so every Google/GitHub sign-in returned 500 and the viewer
-fell back to the landing page.
+Regression: the session exchange and the OAuth callback both called an
+undefined `_attach_session_cookie`, so every Google/GitHub sign-in returned
+500 and the viewer fell back to the landing page. Auth0 is now the only
+identity broker.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from starlette.testclient import TestClient
 from super_cortex.api import SESSION_COOKIE_NAME, create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.managed import ManagedConfig
-from super_cortex.oauth_and_storage import SupabaseAuthVerifier
+from xibalba_auth0 import Auth0Verifier
 
 
 def _client(tmp_path: Path) -> TestClient:
@@ -23,13 +24,13 @@ def _client(tmp_path: Path) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_supabase_session_exchange_sets_cookie_and_signs_in(tmp_path: Path, monkeypatch) -> None:
-    claims = {"email": "ada@example.com", "sub": "supa-user-1",
+def test_auth0_session_exchange_sets_cookie_and_signs_in(tmp_path: Path, monkeypatch) -> None:
+    claims = {"email": "ada@example.com", "sub": "auth0|ada-1",
               "user_metadata": {"full_name": "Ada"}, "app_metadata": {"provider": "google"}}
-    monkeypatch.setattr(SupabaseAuthVerifier, "verify_token", lambda self, token: claims)
+    monkeypatch.setattr(Auth0Verifier, "verify_token", lambda self, token, *, expected_nonce="": claims)
     client = _client(tmp_path)
 
-    r = client.post("/api/managed/auth/supabase/session", json={"access_token": "header.payload.sig"})
+    r = client.post("/api/managed/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert r.status_code == 200, r.text
     assert SESSION_COOKIE_NAME in r.cookies
     me = client.get("/api/managed/me?strict_auth=1")
