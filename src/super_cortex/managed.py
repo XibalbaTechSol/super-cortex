@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import time
 import uuid
 from contextlib import contextmanager
@@ -1309,6 +1311,50 @@ class ManagedControl:
                 (inquiry_id, clean_name, clean_email, organization.strip()[:160], clean_message, _now_iso()),
             )
         return {"ok": True, "id": inquiry_id, "message": "Your inquiry has been received by Xibalba Solutions."}
+
+    @staticmethod
+    def send_contact_email(
+        *, name: str, email: str, organization: str = "", message: str = ""
+    ) -> bool:
+        """Relay a landing contact inquiry to the shared inbox via Gmail SMTP.
+
+        Uses the one shared Gmail credential (CORTEX_SMTP_* env — the same
+        mailbox every Render service sends from). Returns False (without
+        raising) when SMTP is unconfigured or delivery fails; the inquiry is
+        already persisted either way.
+        """
+        host = os.environ.get("CORTEX_SMTP_HOST", "").strip()
+        username = os.environ.get("CORTEX_SMTP_USERNAME", "").strip()
+        password = os.environ.get("CORTEX_SMTP_PASSWORD", "")
+        sender = os.environ.get("CORTEX_SMTP_FROM", username).strip()
+        if not host or not username or not password or not sender:
+            return False
+        try:
+            port = int(os.environ.get("CORTEX_SMTP_PORT", "587"))
+        except ValueError:
+            return False
+        from email.message import EmailMessage
+
+        msg = EmailMessage()
+        msg["From"] = sender
+        msg["To"] = os.environ.get("CONTACT_INBOX", "jacob@xibalbasolutions.com").strip()
+        msg["Reply-To"] = email
+        msg["Subject"] = f"Cortex contact inquiry from {name}"
+        msg.set_content(
+            f"Name: {name}\nEmail: {email}\nOrganization: {organization or '-'}\n\n{message}\n"
+        )
+        try:
+            context = ssl.create_default_context()
+            with smtplib.SMTP(host, port, timeout=15) as client:
+                client.ehlo()
+                client.starttls(context=context)
+                client.ehlo()
+                client.login(username, password)
+                client.send_message(msg)
+        except (OSError, smtplib.SMTPException) as exc:
+            log.warning("contact email delivery failed: %s", exc)
+            return False
+        return True
 
     def oauth_login_or_register(
         self,
