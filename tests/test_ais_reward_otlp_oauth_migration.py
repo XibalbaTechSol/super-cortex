@@ -302,7 +302,7 @@ def test_secret_redaction_and_otlp_and_legacy_migration(tmp_path: Path) -> None:
     assert sum_resp.status_code == 200
     assert "recent_memories" in sum_resp.json()
 
-    # Verify shared Google + GitHub OAuth 2.0 (Auth0 primary + Supabase fallback) endpoints
+    # Verify shared Google + GitHub OAuth endpoints are brokers on Auth0 only
     prov_resp = client.get("/api/managed/oauth/providers")
     assert prov_resp.status_code == 200
     pdata = prov_resp.json()
@@ -318,9 +318,11 @@ def test_secret_redaction_and_otlp_and_legacy_migration(tmp_path: Path) -> None:
     assert gh_auth.status_code == 200
     assert "connection=github" in gh_auth.json()["authorization_url"]
 
+    # The retired Supabase broker cannot be selected: the flow stays on Auth0.
     g_supa = client.get("/api/managed/oauth/google/authorize?redirect=0&broker=supabase")
     assert g_supa.status_code == 200
-    assert "provider=google" in g_supa.json()["authorization_url"]
+    assert g_supa.json()["broker"] == "auth0"
+    assert "connection=google-oauth2" in g_supa.json()["authorization_url"]
 
 
 

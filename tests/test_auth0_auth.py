@@ -30,6 +30,15 @@ def test_auth0_verifier_builds_google_and_github_urls() -> None:
     assert "connection=github" in github_url
     assert "response_type=code" in github_url
 
+    # Provider "auth0" pins no connection: Universal Login then offers the
+    # hosted email/password database connection (plus any enabled social
+    # connections). This is the email sign-in path used by every UI.
+    email_url = verifier.get_authorization_url(
+        "auth0", "https://cortex-managed-pilot.onrender.com/api/managed/oauth/auth0/callback",
+        nonce="n3", state="state-3", code_challenge="challenge-3")
+    assert "connection=" not in email_url
+    assert "response_type=code" in email_url
+
 
 def test_auth0_verifier_rejects_empty_token() -> None:
     verifier = Auth0Verifier("dev-17fzdbemoh2eupfy.us.auth0.com", client_id="client_123")

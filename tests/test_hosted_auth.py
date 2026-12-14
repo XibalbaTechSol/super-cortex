@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.managed import ManagedConfig
+from xibalba_auth0 import Auth0Verifier
 
 PROTECTED = [
     ("GET", "/api/status"),
@@ -26,7 +27,6 @@ PROTECTED = [
     ("GET", "/api/tenants"),
     ("POST", "/api/tenants/keys"),
     ("POST", "/api/purge"),
-    ("POST", "/api/managed/local-connect"),
     ("GET", "/api/mcp-config"),
     ("DELETE", "/api/memories/mem_whatever"),
 ]
@@ -60,10 +60,14 @@ def _hosted_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **env: str) 
     return TestClient(app, raise_server_exceptions=False, base_url="https://cortex-managed-pilot.onrender.com")
 
 
-def _signup(client: TestClient, email: str) -> dict:
-    resp = client.post("/api/managed/signup", json={
-        "email": email, "password": "correct horse battery staple", "display_name": email,
-    })
+def _signin(client: TestClient, monkeypatch: pytest.MonkeyPatch, email: str) -> dict:
+    """Sign in through the Auth0-only session endpoint with a stubbed verifier."""
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
     me = client.get("/api/managed/me")
     assert me.json()["authenticated"] is True
@@ -86,7 +90,7 @@ def test_hosted_unauthenticated_401_on_protected_routes(tmp_path, monkeypatch):
 
 def test_hosted_session_and_api_key_happy_path(tmp_path, monkeypatch):
     client = _hosted_client(tmp_path, monkeypatch)
-    me = _signup(client, "jacob@example.com")
+    me = _signin(client, monkeypatch, "jacob@example.com")
     tenant_id = me["tenant_id"]
 
     # Session cookie: write + read own memory; client-supplied tenant ignored.
@@ -129,14 +133,14 @@ def test_hosted_session_and_api_key_happy_path(tmp_path, monkeypatch):
 
 def test_hosted_cross_tenant_isolation(tmp_path, monkeypatch):
     client_a = _hosted_client(tmp_path, monkeypatch)
-    me_a = _signup(client_a, "a@example.com")
+    me_a = _signin(client_a, monkeypatch, "a@example.com")
     client_a.post("/api/remember", json={"text": "tenant A secret gamma", "scope": "shared"})
     thought = client_a.post("/api/thoughts", json={"thought_text": "A thought", "session_id": "s1"})
     assert thought.status_code == 200, thought.text
     assert thought.json()["session_id"].startswith(f"tenant:{me_a['tenant_id']}:")
 
     client_b = TestClient(client_a.app, raise_server_exceptions=False, base_url="https://cortex-managed-pilot.onrender.com")
-    _signup(client_b, "b@example.com")
+    _signin(client_b, monkeypatch, "b@example.com")
     mems = client_b.get("/api/memories", params={"q": "gamma"}).json()["memories"]
     assert mems == []
     mems = client_b.get("/api/memories", params={"scope": "shared"}).json()["memories"]
@@ -153,7 +157,7 @@ def test_hosted_otlp_requires_auth_and_rate_limits(tmp_path, monkeypatch):
     assert client.post("/v1/traces", json=OTLP_TRACE).status_code == 401
     assert client.post("/v1/logs", json={"resourceLogs": []}).status_code == 401
     assert client.post("/api/otel/ingest", json=OTLP_TRACE).status_code == 401
-    _signup(client, "otel@example.com")
+    _signin(client, monkeypatch, "otel@example.com")
     assert client.post("/v1/traces", json=OTLP_TRACE).status_code == 200
     assert client.post("/v1/traces", json=OTLP_TRACE).status_code == 200
     assert client.post("/v1/traces", json=OTLP_TRACE).status_code == 429
@@ -170,4 +174,6 @@ def test_local_mode_preserves_zero_friction(tmp_path, monkeypatch):
     assert client.post("/api/remember", json={"text": "local memory delta"}).status_code == 200
     assert client.get("/api/memories", params={"q": "delta"}).status_code == 200
     assert client.post("/v1/traces", json=OTLP_TRACE).status_code == 200
-    assert client.post("/api/managed/local-connect").status_code == 200
+    # Password auth is gone: no signup, login, or local-operator session mint.
+    for path in ("/api/managed/signup", "/api/managed/login", "/api/managed/local-connect"):
+        assert client.post(path, json={}).status_code in {404, 405}

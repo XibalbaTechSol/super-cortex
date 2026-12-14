@@ -33,7 +33,7 @@ _PLACEHOLDER_WORDS = ("dummy", "replace", "placeholder")
 
 
 class LimitExceeded(RuntimeError):
-    """Raised when a workspace exceeds its monthly plan quota or daily registration cap."""
+    """Raised when a workspace exceeds its monthly plan quota."""
 
 
 @dataclass(frozen=True)
@@ -45,21 +45,12 @@ class ManagedConfig:
     pro_price_id: str = ""
     team_price_id: str = ""
     stripe_live: bool = False
-    allow_signup: bool = True
-    signup_daily_limit: int = 50
-    require_email_verification: bool = False
-    supabase_url: str = "https://ftspunijfgcbkuybobhf.supabase.co"
-    supabase_jwt_audience: str = "authenticated"
     # Hosted/default-deny mode. None = derive: required when the public URL is
     # a non-localhost https URL or running on Render. Local studio/stdio
     # installs keep zero-friction operator context.
     require_auth: bool | None = None
     # Tenant that may claim pre-auth legacy memories (no tenant_id stamp).
     legacy_tenant_id: str = ""
-    google_client_id: str = ""
-    google_client_secret: str = field(default="", repr=False)
-    github_client_id: str = ""
-    github_client_secret: str = field(default="", repr=False)
     stripe_api_version: str = "2025-06-30.basil"
 
     def __post_init__(self) -> None:
@@ -90,31 +81,7 @@ class ManagedConfig:
             or os.getenv("SUPER_CORTEX_HOME")
             or str(default_home or (Path.home() / ".super-cortex"))
         )
-        allow_signup_raw = os.getenv("CORTEX_MANAGED_ALLOW_SIGNUP", "true").lower()
         stripe_live_raw = os.getenv("CORTEX_STRIPE_LIVE", "false").lower()
-        verify_raw = os.getenv("CORTEX_REQUIRE_EMAIL_VERIFICATION", "false").lower()
-        google_cid = os.getenv("GOOGLE_CLIENT_ID") or os.getenv("SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID") or ""
-        google_csec = os.getenv("GOOGLE_CLIENT_SECRET") or os.getenv("SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET") or ""
-        # P1#5: local client-secret files are operator-local only; hosted
-        # deployments must supply GOOGLE_CLIENT_ID/SECRET via env.
-        from .secrets_at_rest import hosted_mode as _hosted_mode
-        if (not google_cid or not google_csec) and not _hosted_mode():
-            for candidate_json in (
-                Path.home() / ".config" / "xibalba-secrets" / "client_secret_209789763691-lu1kmbqgbr21b35j0gcve5g6caskv5k2.apps.googleusercontent.com.json",
-                Path.home() / "client_secret_209789763691-n8hbn67l7u1a61rd8fp077r45i36tu36.apps.googleusercontent.com.json",
-            ):
-                if candidate_json.exists():
-                    try:
-                        raw = json.loads(candidate_json.read_text(encoding="utf-8"))
-                        web = raw.get("web") or raw.get("installed") or {}
-                        google_cid = google_cid or str(web.get("client_id") or "")
-                        google_csec = google_csec or str(web.get("client_secret") or "")
-                        if google_cid and google_csec:
-                            break
-                    except Exception:
-                        pass
-        github_cid = os.getenv("GITHUB_CLIENT_ID") or os.getenv("SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID") or ""
-        github_csec = os.getenv("GITHUB_CLIENT_SECRET") or os.getenv("SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_SECRET") or ""
         return cls(
             home=Path(home_raw),
             public_url=os.getenv("CORTEX_MANAGED_PUBLIC_URL", "http://localhost:4174"),
@@ -123,9 +90,6 @@ class ManagedConfig:
             pro_price_id=os.getenv("STRIPE_PRO_MONTHLY_PRICE_ID", ""),
             team_price_id=os.getenv("STRIPE_TEAM_MONTHLY_PRICE_ID", ""),
             stripe_live=stripe_live_raw in {"1", "true", "yes"},
-            allow_signup=allow_signup_raw in {"1", "true", "yes"},
-            signup_daily_limit=int(os.getenv("CORTEX_MANAGED_SIGNUP_DAILY_LIMIT", "50")),
-            require_email_verification=verify_raw in {"1", "true", "yes"},
             require_auth=(
                 (os.getenv("SUPER_CORTEX_REQUIRE_AUTH") or os.getenv("CORTEX_MANAGED_REQUIRE_AUTH")).lower()
                 in {"1", "true", "yes"}
@@ -133,12 +97,6 @@ class ManagedConfig:
                 else None
             ),
             legacy_tenant_id=os.getenv("CORTEX_LEGACY_TENANT_ID", ""),
-            supabase_url=os.getenv("SUPABASE_URL", "https://ftspunijfgcbkuybobhf.supabase.co"),
-            supabase_jwt_audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
-            google_client_id=google_cid,
-            google_client_secret=google_csec,
-            github_client_id=github_cid,
-            github_client_secret=github_csec,
         )
 
 
@@ -162,15 +120,6 @@ def _password_hash(password: str, salt: bytes | None = None) -> tuple[str, str]:
     return base64.urlsafe_b64encode(salt).decode("ascii"), base64.urlsafe_b64encode(digest).decode("ascii")
 
 
-def _password_matches(password: str, salt_text: str, digest_text: str) -> bool:
-    try:
-        salt = base64.urlsafe_b64decode(salt_text.encode("ascii"))
-        _, candidate = _password_hash(password, salt)
-        return hmac.compare_digest(candidate, digest_text)
-    except (ValueError, TypeError):
-        return False
-
-
 def _random_user_code() -> str:
     part1 = "".join(secrets.choice(_CODE_CHARS) for _ in range(4))
     part2 = "".join(secrets.choice(_CODE_CHARS) for _ in range(4))
@@ -190,8 +139,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     email_verified INTEGER NOT NULL DEFAULT 1,
     approval_status TEXT NOT NULL DEFAULT 'approved',
     agent_ids_json TEXT NOT NULL DEFAULT '[]',
-    failed_attempts INTEGER NOT NULL DEFAULT 0,
-    locked_until TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -253,15 +200,6 @@ CREATE TABLE IF NOT EXISTS email_verifications (
     token_hash TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     expires_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS password_reset_tokens (
-    id TEXT PRIMARY KEY,
-    account_id TEXT NOT NULL,
-    token_hash TEXT NOT NULL UNIQUE,
-    expires_at TEXT NOT NULL,
-    used_at TEXT,
-    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS auth_events (
@@ -360,7 +298,9 @@ class ManagedControl:
             if row and row["c"] == 0 and not self.config.require_auth:
                 default_acc_id = "acc_xibalba_operator"
                 default_tenant_id = "tenant_xibalba_core"
-                salt, digest = _password_hash("xibalba-super-cortex-operator")
+                # Sign-in is Auth0-only; the local operator row carries an
+                # unusable random password so no password login path exists.
+                salt, digest = _password_hash(secrets.token_urlsafe(24))
                 now = _now_iso()
                 conn.execute(
                     """INSERT INTO accounts (
@@ -420,137 +360,6 @@ class ManagedControl:
     # -------------------------------------------------------------------------
     # USER ACCOUNTS & AUTHENTICATION
     # -------------------------------------------------------------------------
-    def register(self, *, email: str, password: str, display_name: str = "") -> dict[str, Any]:
-        if not self.config.allow_signup:
-            raise BillingUnavailable("Managed registration is not enabled on this deployment")
-        norm_email = _normalize_email(email)
-        if not norm_email or "@" not in norm_email:
-            raise ValueError("A valid email address is required")
-        salt, digest = _password_hash(password)
-        clean_name = (display_name or norm_email.split("@")[0]).strip()[:120]
-
-        with self.db() as conn:
-            day = int(time.time()) // 86400 * 86400
-            daily_count = conn.execute(
-                "SELECT COUNT(*) FROM managed_tenants WHERE created_at >= ?", (day,)
-            ).fetchone()[0]
-            if daily_count >= self.config.signup_daily_limit:
-                raise LimitExceeded("Daily registration capacity reached; try again tomorrow")
-
-            existing = conn.execute("SELECT id FROM accounts WHERE email=?", (norm_email,)).fetchone()
-            if existing:
-                raise ValueError("An account with this email already exists")
-
-            account_id = "acc_" + uuid.uuid4().hex[:20]
-            tenant_id = "t-" + uuid.uuid4().hex
-            now_iso = _now_iso()
-            email_verified = 0 if self.config.require_email_verification else 1
-            approval_status = "pending" if self.config.require_email_verification else "approved"
-
-            conn.execute(
-                """INSERT INTO accounts (
-                    id, email, display_name, password_hash, password_salt,
-                    profile_id, status, role, email_verified, approval_status,
-                    agent_ids_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'operator', ?, ?, '[]', ?, ?)""",
-                (
-                    account_id,
-                    norm_email,
-                    clean_name,
-                    digest,
-                    salt,
-                    tenant_id,
-                    email_verified,
-                    approval_status,
-                    now_iso,
-                    now_iso,
-                ),
-            )
-            conn.execute(
-                """INSERT INTO managed_tenants (
-                    id, owner_account_id, plan, status, created_at
-                ) VALUES (?, ?, 'free', 'free', ?)""",
-                (tenant_id, account_id, int(time.time())),
-            )
-            # Seed owner membership in workspace_memberships
-            conn.execute(
-                """INSERT INTO workspace_memberships (
-                    id, tenant_id, account_id, role, invited_by, created_at, updated_at
-                ) VALUES (?, ?, ?, 'owner', NULL, ?, ?)""",
-                ("mem_" + uuid.uuid4().hex[:16], tenant_id, account_id, now_iso, now_iso),
-            )
-            self._record_event(conn, tenant_id, norm_email, "account.signup", f"Created workspace {tenant_id}")
-
-        # Sync into ProvenanceStore tenants table if connected
-        if self.provenance_store is not None:
-            try:
-                from .models import TenantPlan, TenantRecord
-                self.provenance_store.save_tenant(
-                    TenantRecord(
-                        id=tenant_id,
-                        name=f"{clean_name} Workspace",
-                        plan=TenantPlan.STARTER.value,
-                        rate_limit_rpm=60,
-                        daily_quota_requests=PLANS["free"].retrievals_per_month,
-                        metadata={"owner_email": norm_email, "account_id": account_id},
-                    )
-                )
-            except Exception as exc:
-                log.warning("Could not mirror tenant to ProvenanceStore: %s", exc)
-
-        account = self.get_account_by_id(account_id)
-        assert account is not None
-        if self.config.require_email_verification:
-            return {"verification_required": True, "account": None}
-        session = self.create_session(account)
-        return {"verification_required": False, "account": self._public_account(account), "session": session}
-
-    def login(self, *, email: str, password: str) -> dict[str, Any]:
-        norm_email = _normalize_email(email)
-        with self.db() as conn:
-            row = conn.execute("SELECT * FROM accounts WHERE email=?", (norm_email,)).fetchone()
-            if not row:
-                raise PermissionError("Invalid email or password")
-            account = dict(row)
-            if (
-                self.config.require_auth
-                and norm_email == "operator@xibalba.dev"
-                and os.getenv("CORTEX_ALLOW_DEFAULT_OPERATOR_LOGIN", "").lower() not in {"1", "true", "yes"}
-            ):
-                # Seeded local-studio operator has a source-visible password;
-                # never accept it on a hosted deployment.
-                raise PermissionError("Invalid email or password")
-            if account.get("locked_until"):
-                locked_dt = datetime.fromisoformat(account["locked_until"])
-                if datetime.now(timezone.utc) < locked_dt:
-                    raise PermissionError("Account is temporarily locked due to failed sign-in attempts")
-
-            if not _password_matches(password, account["password_salt"], account["password_hash"]):
-                attempts = int(account.get("failed_attempts") or 0) + 1
-                locked_until = None
-                if attempts >= 5:
-                    locked_until = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
-                conn.execute(
-                    "UPDATE accounts SET failed_attempts=?, locked_until=?, updated_at=? WHERE id=?",
-                    (attempts, locked_until, _now_iso(), account["id"]),
-                )
-                self._record_event(conn, account["profile_id"], norm_email, "auth.login_failed", f"Attempt {attempts}")
-                raise PermissionError("Invalid email or password")
-
-            if not account.get("email_verified"):
-                raise PermissionError("Email verification is required before signing in")
-            if account.get("status") != "active":
-                raise PermissionError("Account is disabled")
-
-            conn.execute(
-                "UPDATE accounts SET failed_attempts=0, locked_until=NULL, updated_at=? WHERE id=?",
-                (_now_iso(), account["id"]),
-            )
-            self._record_event(conn, account["profile_id"], norm_email, "auth.login_success", "Operator session opened")
-
-        session = self.create_session(account)
-        return {"account": self._public_account(account), "session": session}
-
     def create_session(self, account: dict[str, Any]) -> dict[str, Any]:
         raw_token = "cxs_" + secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(24)
@@ -637,45 +446,6 @@ class ManagedControl:
             updated = dict(conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
             return self._public_account(updated)
 
-    def request_password_reset(self, email: str) -> str | None:
-        norm_email = _normalize_email(email)
-        with self.db() as conn:
-            row = conn.execute("SELECT * FROM accounts WHERE email=?", (norm_email,)).fetchone()
-            if not row:
-                return None
-            raw_token = secrets.token_urlsafe(32)
-            token_hash = _sha256_hex(raw_token)
-            expires_at = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
-            conn.execute(
-                """INSERT INTO password_reset_tokens (
-                    id, account_id, token_hash, expires_at, created_at
-                ) VALUES (?, ?, ?, ?, ?)""",
-                ("rst_" + uuid.uuid4().hex[:16], row["id"], token_hash, expires_at, _now_iso()),
-            )
-            self._record_event(conn, row["profile_id"], norm_email, "auth.password_reset_requested", "Issued 30m reset token")
-            return raw_token
-
-    def confirm_password_reset(self, raw_token: str, new_password: str) -> None:
-        salt, digest = _password_hash(new_password)
-        token_hash = _sha256_hex(raw_token.strip())
-        with self.db() as conn:
-            row = conn.execute(
-                "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL",
-                (token_hash,),
-            ).fetchone()
-            if not row:
-                raise ValueError("Invalid or expired password reset link")
-            expires_at = datetime.fromisoformat(row["expires_at"])
-            if datetime.now(timezone.utc) >= expires_at:
-                raise ValueError("Password reset link has expired")
-            now = _now_iso()
-            conn.execute("UPDATE password_reset_tokens SET used_at=? WHERE id=?", (now, row["id"]))
-            conn.execute(
-                "UPDATE accounts SET password_hash=?, password_salt=?, failed_attempts=0, locked_until=NULL, updated_at=? WHERE id=?",
-                (digest, salt, now, row["account_id"]),
-            )
-            conn.execute("UPDATE account_sessions SET revoked_at=? WHERE account_id=?", (now, row["account_id"]))
-
     @staticmethod
     def _public_account(account: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -696,12 +466,10 @@ class ManagedControl:
         }
 
     def configured_oauth_providers(self) -> list[dict[str, str]]:
-        providers: list[dict[str, str]] = []
-        if self.config.google_client_id or self.config.supabase_url:
-            providers.append({"id": "google", "name": "Google"})
-        if self.config.github_client_id or self.config.supabase_url:
-            providers.append({"id": "github", "name": "GitHub"})
-        return providers
+        return [
+            {"id": "google", "name": "Google", "broker": "auth0"},
+            {"id": "github", "name": "GitHub", "broker": "auth0"},
+        ]
 
     # -------------------------------------------------------------------------
     # ZERO-TRUST AGENT AUTH & RFC 8628 DEVICE PAIRING

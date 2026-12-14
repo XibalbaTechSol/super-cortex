@@ -76,7 +76,6 @@ from .inference import (
 )
 from .legacy_migration import migrate_legacy_cortex_databases
 from .managed import (
-    LimitExceeded,
     ManagedConfig,
     ManagedControl,
     SESSION_COOKIE_NAME,
@@ -86,11 +85,7 @@ from .memory import SuperCortex
 from .models import ProviderRecord, ProviderType
 from xibalba_auth0 import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
-    GitHubOAuthProvider,
-    GoogleOAuthProvider,
     OAuthFlowStore,
-    SupabaseAuthError,
-    SupabaseAuthVerifier,
     SupabaseSnapshotSync,
     generate_pkce,
     sign_oauth_state,
@@ -4294,7 +4289,6 @@ em {{ color: #94a3b8; }}
         return JSONResponse({
             "plans": [PLANS[k].public() for k in ("free", "pro", "team")],
             "billing_configured": m_cfg.billing_ready,
-            "signup_enabled": m_cfg.allow_signup,
         })
 
     async def api_contact(request: Request) -> JSONResponse:
@@ -4319,53 +4313,6 @@ em {{ color: #94a3b8; }}
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
-    async def api_managed_signup(request: Request) -> JSONResponse:
-        try:
-            body = await request.json()
-            res = managed.register(
-                email=str(body.get("email") or ""),
-                password=str(body.get("password") or ""),
-                display_name=str(body.get("display_name") or ""),
-            )
-            if res.get("verification_required"):
-                return JSONResponse({"ok": True, "verification_required": True}, status_code=202)
-            sess = res["session"]
-            response = JSONResponse({
-                "ok": True,
-                "account": res["account"],
-                "csrf_token": sess["csrf_token"],
-                "session_expires_at": sess["expires_at"],
-            })
-            _attach_session_cookie(response, sess["token"])
-            return response
-        except BillingUnavailable as exc:
-            return JSONResponse({"error": str(exc)}, status_code=503)
-        except LimitExceeded as exc:
-            return JSONResponse({"error": str(exc)}, status_code=429)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
-    async def api_managed_login(request: Request) -> JSONResponse:
-        try:
-            body = await request.json()
-            res = managed.login(
-                email=str(body.get("email") or ""),
-                password=str(body.get("password") or ""),
-            )
-            sess = res["session"]
-            response = JSONResponse({
-                "ok": True,
-                "account": res["account"],
-                "csrf_token": sess["csrf_token"],
-                "session_expires_at": sess["expires_at"],
-            })
-            _attach_session_cookie(response, sess["token"])
-            return response
-        except PermissionError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=401)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
     async def api_managed_logout(request: Request) -> JSONResponse:
         raw_tok = _extract_session_token(request)
         if raw_tok:
@@ -4378,22 +4325,6 @@ em {{ color: #94a3b8; }}
             httponly=True,
             samesite="lax",
         )
-        return response
-
-    async def api_managed_local_connect(request: Request) -> JSONResponse:
-        """Issue a session cookie for the seeded local operator account."""
-        if m_cfg.require_auth:
-            return JSONResponse({"error": "Local connect is disabled on hosted deployments"}, status_code=403)
-        account, _, _ = managed.default_operator_context()
-        sess = managed.create_session(account)
-        pub_acc = managed._public_account(account)
-        response = JSONResponse({
-            "ok": True,
-            "account": pub_acc,
-            "csrf_token": sess["csrf_token"],
-            "session_expires_at": sess["expires_at"],
-        })
-        _attach_session_cookie(response, sess["token"])
         return response
 
     async def api_managed_me(request: Request) -> JSONResponse:
@@ -4452,26 +4383,6 @@ em {{ color: #94a3b8; }}
             "auth0": auth0_verifier.configured,
             "providers": provs,
         })
-
-    async def api_managed_recovery(request: Request) -> JSONResponse:
-        action = request.path_params.get("action", "request")
-        try:
-            body = await request.json()
-            if action in {"request", "resend"}:
-                email = str(body.get("email") or "")
-                managed.request_password_reset(email)
-                return JSONResponse({
-                    "ok": True,
-                    "message": "If this account needs this action, an email has been sent.",
-                })
-            elif action == "confirm":
-                token = str(body.get("token") or "")
-                password = str(body.get("password") or "")
-                managed.confirm_password_reset(token, password)
-                return JSONResponse({"ok": True, "message": "Password updated. Sign in with your new password."})
-            return JSONResponse({"error": "Unknown recovery action"}, status_code=400)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_device_pair_request(request: Request) -> JSONResponse:
         try:
@@ -4608,10 +4519,6 @@ em {{ color: #94a3b8; }}
 
     snapshot_sync = SupabaseSnapshotSync(hosted=bool(m_cfg.require_auth))
     auth0_verifier = Auth0Verifier()
-    supabase_verifier = SupabaseAuthVerifier(
-        supabase_url=managed.config.supabase_url,
-        audience=managed.config.supabase_jwt_audience,
-    )
 
     # --- OAuth hardening (P1#8) -------------------------------------------
     # PKCE verifiers, nonces and validated redirect targets live server-side
@@ -4750,22 +4657,6 @@ em {{ color: #94a3b8; }}
         except Exception:
             return ""
 
-    def _build_oauth_provider(provider_name: str, redirect_uri: str) -> GoogleOAuthProvider | GitHubOAuthProvider:
-        p = provider_name.strip().lower()
-        if p == "google":
-            return GoogleOAuthProvider(
-                managed.config.google_client_id,
-                managed.config.google_client_secret,
-                redirect_uri,
-            )
-        if p == "github":
-            return GitHubOAuthProvider(
-                managed.config.github_client_id,
-                managed.config.github_client_secret,
-                redirect_uri,
-            )
-        raise ValueError(f"Unsupported OAuth provider: {provider_name}")
-
     def _login_from_claims(claims: dict[str, Any]) -> dict[str, Any]:
         sub = str(claims.get("sub") or "").strip()
         email = str(claims.get("email") or "").strip().lower()
@@ -4811,12 +4702,18 @@ em {{ color: #94a3b8; }}
         return redirect_to
 
     async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
-        provider_name = str(request.path_params.get("provider") or "google").lower()
-        if provider_name == "auth0":
-            provider_name = str(request.query_params.get("provider") or "google").lower()
-        if provider_name not in {"google", "github"}:
+        # "auth0" (alias "email") selects Universal Login with no connection
+        # pinned, which is how the hosted email/password database connection
+        # is offered. The /auth/auth0/authorize route carries no {provider}
+        # path param, so it must resolve to "auth0", not default to Google.
+        provider_name = str(request.path_params.get("provider") or "auth0").lower()
+        if provider_name in {"auth0", "email"}:
+            provider_name = "auth0"
+            query_provider = str(request.query_params.get("provider") or "").lower()
+            if query_provider in {"google", "github"}:
+                provider_name = query_provider
+        if provider_name not in {"google", "github", "auth0"}:
             return JSONResponse({"error": f"Unsupported OAuth provider: {provider_name}"}, status_code=400)
-        mode = request.query_params.get("mode", "")
         default_redirect = f"{managed.config.public_url.rstrip('/')}/"
         redirect_to = _validate_redirect_to(
             request, str(request.query_params.get("redirect_to") or ""), default_redirect)
@@ -4825,69 +4722,31 @@ em {{ color: #94a3b8; }}
         want_json = request.query_params.get("json") in {"1", "true"} or \
             request.query_params.get("redirect") in {"0", "false"}
 
-        # Prefer Auth0 Universal Login: authorization-code + PKCE with a
-        # server callback (no implicit tokens in the URL fragment). The
-        # callback URI must be in the Auth0 app's Allowed Callback URLs.
-        if auth0_verifier.configured and request.query_params.get("broker", "") != "supabase" and mode != "direct":
-            callback_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/auth0/callback"
-            started = _start_oauth_flow(
-                purpose="login_auth0", provider=provider_name,
-                redirect_to=redirect_to, redirect_uri=callback_uri)
-            if started is None:
-                return _oauth_secret_error()
-            state, nonce, challenge = started
-            auth_url = auth0_verifier.get_authorization_url(
-                provider_name, callback_uri,
-                nonce=nonce, state=state, code_challenge=challenge,
-            )
-            if want_json:
-                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "auth0", "state": state})
-            return RedirectResponse(auth_url, status_code=303)
-
-        redirect_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/{provider_name}/callback"
-        try:
-            provider = _build_oauth_provider(provider_name, redirect_uri)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
-        # Fallback: shared Supabase Auth broker. Supabase returns tokens in
-        # the fragment (implicit) — residual risk; we bind the flow with a
-        # single-use state carried in redirect_to and verified at session
-        # exchange, and redirect_to itself is origin-validated above.
-        if managed.config.supabase_url and (mode != "direct" or not provider.configured):
-            started = _start_oauth_flow(
-                purpose="login_supabase", provider=provider_name,
-                redirect_to=redirect_to, redirect_uri=redirect_to)
-            if started is None:
-                return _oauth_secret_error()
-            state, _nonce, _challenge = started
-            separator = "&" if "?" in redirect_to else "?"
-            auth_url = supabase_verifier.get_authorization_url(
-                provider_name, f"{redirect_to}{separator}oauth_state={state}")
-            if want_json:
-                return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "supabase", "state": state})
-            return RedirectResponse(auth_url, status_code=303)
-
-        if not provider.configured:
+        # Auth0 Universal Login is the only identity broker: authorization-code
+        # + PKCE with a server callback (no implicit tokens in the URL
+        # fragment). The callback URI must be in the Auth0 app's Allowed
+        # Callback URLs.
+        if not auth0_verifier.configured:
             return JSONResponse(
-                {"error": f"{provider_name.title()} OAuth is not configured on this deployment"},
+                {"error": "Sign-in is not configured on this deployment"},
                 status_code=503,
             )
+        callback_uri = f"{managed.config.public_url.rstrip('/')}/api/managed/oauth/auth0/callback"
         started = _start_oauth_flow(
-            purpose="login_direct", provider=provider_name,
-            redirect_to=redirect_to, redirect_uri=redirect_uri)
+            purpose="login_auth0", provider=provider_name,
+            redirect_to=redirect_to, redirect_uri=callback_uri)
         if started is None:
             return _oauth_secret_error()
         state, nonce, challenge = started
-        if provider_name == "google":
-            url = provider.build_authorize_url(state=state, code_challenge=challenge, nonce=nonce)  # type: ignore[attr-defined]
-        else:
-            url = provider.build_authorize_url(state=state, code_challenge=challenge)
+        auth_url = auth0_verifier.get_authorization_url(
+            provider_name, callback_uri,
+            nonce=nonce, state=state, code_challenge=challenge,
+        )
         if want_json:
-            return JSONResponse({"provider": provider_name, "authorize_url": url, "authorization_url": url, "state": state})
-        return RedirectResponse(url, status_code=302)
+            return JSONResponse({"provider": provider_name, "authorize_url": auth_url, "authorization_url": auth_url, "broker": "auth0", "state": state})
+        return RedirectResponse(auth_url, status_code=303)
 
-    async def api_supabase_session(request: Request) -> JSONResponse:
+    async def api_auth0_session(request: Request) -> JSONResponse:
         try:
             body = await request.json()
         except Exception:
@@ -4922,28 +4781,16 @@ em {{ color: #94a3b8; }}
         expected_nonce = ""
         if state:
             try:
-                flow = _consume_oauth_flow(state, {"login_auth0", "login_supabase"})
+                flow = _consume_oauth_flow(state, {"login_auth0"})
                 expected_nonce = str(flow["nonce"])
             except Exception as exc:
                 return JSONResponse({"error": str(exc)}, status_code=401)
-        claims = None
-        if auth0_verifier.configured:
-            try:
-                claims = auth0_verifier.verify_token(
-                    presented_token, expected_nonce=expected_nonce)
-            except Auth0Error:
-                claims = None
-                if expected_nonce and str(body.get("id_token") or "").strip():
-                    return JSONResponse(
-                        {"error": "Auth0 ID token verification failed"}, status_code=401)
-        if claims is None:
-            try:
-                claims = supabase_verifier.verify_token(str(body.get("access_token") or presented_token).strip())
-            except SupabaseAuthError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=401)
-            presented_nonce = str(claims.get("nonce") or "")
-            if expected_nonce and presented_nonce and presented_nonce != expected_nonce:
-                return JSONResponse({"error": "OAuth nonce mismatch"}, status_code=401)
+        try:
+            claims = auth0_verifier.verify_token(
+                presented_token, expected_nonce=expected_nonce)
+        except Auth0Error:
+            return JSONResponse(
+                {"error": "Auth0 token verification failed"}, status_code=401)
         try:
             result = _login_from_claims(claims)
         except ValueError as exc:
@@ -4961,7 +4808,7 @@ em {{ color: #94a3b8; }}
         try:
             flow = _consume_oauth_flow(
                 state,
-                {"login_auth0", "login_direct", "connector_google", "connector_github"},
+                {"login_auth0", "connector_google", "connector_github"},
             )
             purpose = str(flow["purpose"])
             flow_provider = str(flow["provider"])
@@ -4975,18 +4822,6 @@ em {{ color: #94a3b8; }}
                     expected_nonce=str(flow["nonce"]),
                 )
                 result = _login_from_claims(claims)
-            elif purpose == "login_direct":
-                provider = _build_oauth_provider(flow_provider, str(flow["redirect_uri"]))
-                profile = provider.exchange_code_for_profile(
-                    code=code,
-                    code_verifier=str(flow["pkce_verifier"]),
-                )
-                result = managed.oauth_login_or_register(
-                    provider=profile.provider,
-                    provider_user_id=profile.provider_user_id,
-                    email=profile.email,
-                    display_name=profile.display_name,
-                )
             else:
                 # Connector consent callback: the initiating tenant (when
                 # hosted) must be the tenant completing it.
@@ -6310,13 +6145,8 @@ em {{ color: #94a3b8; }}
         Route("/api/managed/plans", api_managed_plans, methods=["GET"]),
         Route("/api/plans", api_managed_plans, methods=["GET"]),
         Route("/api/contact", api_contact, methods=["POST"]),
-        Route("/api/managed/signup", api_managed_signup, methods=["POST"]),
-        Route("/api/auth/signup", api_managed_signup, methods=["POST"]),
-        Route("/api/managed/login", api_managed_login, methods=["POST"]),
-        Route("/api/auth/login", api_managed_login, methods=["POST"]),
         Route("/api/managed/logout", api_managed_logout, methods=["POST"]),
         Route("/api/auth/logout", api_managed_logout, methods=["POST"]),
-        Route("/api/managed/local-connect", api_managed_local_connect, methods=["POST"]),
         Route("/api/managed/me", api_managed_me, methods=["GET"]),
         Route("/api/auth/me", api_managed_me, methods=["GET"]),
         Route("/api/managed/profile", api_managed_account_update, methods=["POST", "PUT"]),
@@ -6333,13 +6163,9 @@ em {{ color: #94a3b8; }}
         Route("/api/auth/oauth/{provider}/callback", api_oauth_callback, methods=["GET"]),
         Route("/api/managed/auth/auth0/authorize", api_oauth_authorize, methods=["GET"]),
         Route("/api/auth/auth0/authorize", api_oauth_authorize, methods=["GET"]),
-        Route("/api/managed/auth/auth0/session", api_supabase_session, methods=["POST"]),
-        Route("/api/auth/auth0/session", api_supabase_session, methods=["POST"]),
-        Route("/api/managed/auth/supabase/session", api_supabase_session, methods=["POST"]),
-        Route("/api/auth/supabase/session", api_supabase_session, methods=["POST"]),
-        Route("/api/auth/supabase", api_supabase_session, methods=["POST"]),
-        Route("/api/managed/auth/session", api_supabase_session, methods=["POST"]),
-        Route("/api/shield/auth/supabase/session", api_supabase_session, methods=["POST"]),
+        Route("/api/managed/auth/auth0/session", api_auth0_session, methods=["POST"]),
+        Route("/api/auth/auth0/session", api_auth0_session, methods=["POST"]),
+        Route("/api/managed/auth/session", api_auth0_session, methods=["POST"]),
         Route("/api/managed/ais/reward/evaluate", api_ais_reward_evaluate, methods=["POST"]),
         Route("/api/ais/reward/evaluate", api_ais_reward_evaluate, methods=["POST"]),
         Route("/api/managed/discovery/reward-trajectory", api_ais_reward_evaluate, methods=["POST"]),
@@ -6355,8 +6181,6 @@ em {{ color: #94a3b8; }}
         Route("/api/managed/purge", api_hard_purge, methods=["POST"]),
         Route("/api/compliance/export", api_compliance_export, methods=["GET", "POST"]),
         Route("/api/managed/compliance/export", api_compliance_export, methods=["GET", "POST"]),
-        Route("/api/managed/recovery/{action}", api_managed_recovery, methods=["POST"]),
-        Route("/api/auth/password/reset/{action}", api_managed_recovery, methods=["POST"]),
         Route("/api/managed/device/pair/request", api_device_pair_request, methods=["POST"]),
         Route("/api/auth/device/pair/request", api_device_pair_request, methods=["POST"]),
         Route("/api/managed/device/pair/{code}", api_device_pair_info, methods=["GET"]),
@@ -6568,21 +6392,17 @@ em {{ color: #94a3b8; }}
     # identity on every API/OTel/WebSocket route outside a small public
     # allowlist: managed session cookie/Bearer, tenant API key
     # (Authorization: Bearer sc_live_... or x-api-key, hashed at rest,
-    # scoped), or Auth0/Supabase JWT.
+    # scoped), or an Auth0 JWT.
     _PUBLIC_EXACT: set[tuple[str, str]] = {
         ("GET", "/healthz"),
         ("GET", "/api/managed/plans"), ("GET", "/api/plans"),
         ("POST", "/api/contact"),
-        ("POST", "/api/managed/signup"), ("POST", "/api/auth/signup"),
-        ("POST", "/api/managed/login"), ("POST", "/api/auth/login"),
         ("POST", "/api/managed/logout"), ("POST", "/api/auth/logout"),
         ("GET", "/api/managed/me"), ("GET", "/api/auth/me"),
         ("GET", "/api/managed/oauth/providers"), ("GET", "/api/auth/oauth/providers"),
         ("GET", "/api/shield/auth/providers"),
         ("POST", "/api/managed/auth/auth0/session"), ("POST", "/api/auth/auth0/session"),
-        ("POST", "/api/managed/auth/supabase/session"), ("POST", "/api/auth/supabase/session"),
-        ("POST", "/api/auth/supabase"), ("POST", "/api/managed/auth/session"),
-        ("POST", "/api/shield/auth/supabase/session"),
+        ("POST", "/api/managed/auth/session"),
         ("POST", "/api/managed/stripe/webhook"),  # signature-verified in handler
         ("POST", "/api/managed/device/pair/request"), ("POST", "/api/auth/device/pair/request"),
         ("GET", "/auth"),
@@ -6591,7 +6411,6 @@ em {{ color: #94a3b8; }}
         ("GET", "/api/managed/oauth/"), ("GET", "/api/auth/oauth/"),
         ("GET", "/api/shield/auth/oauth/"),
         ("GET", "/api/managed/auth/auth0/authorize"), ("GET", "/api/auth/auth0/authorize"),
-        ("POST", "/api/managed/recovery/"), ("POST", "/api/auth/password/reset/"),
         # Pairing status is redeemed with the secret device_code only.
         ("GET", "/api/managed/device/pair/"), ("GET", "/api/auth/device/pair/"),
     )
@@ -6602,7 +6421,7 @@ em {{ color: #94a3b8; }}
         "/api/managed/storage", "/api/demo", "/api/connectors/config",
         "/api/managed/checkout", "/api/managed/portal", "/api/managed/profile",
         "/api/managed/auth/events", "/api/auth/account", "/api/auth/events",
-        "/api/sessions/import", "/api/managed/local-connect",
+        "/api/sessions/import",
         "/api/compliance", "/api/managed/compliance",
     )
     _INGEST_PATHS = ("/v1/traces", "/v1/logs", "/api/otel/ingest", "/api/remember", "/api/thoughts", "/api/memories", "/mcp", "/a2a")
@@ -6696,16 +6515,12 @@ em {{ color: #94a3b8; }}
                     "scopes": ["memory:read", "memory:write", "operator:admin"],
                 }
             return None
-        if bearer.count(".") == 2:  # JWT: Auth0 first, then Supabase
+        if bearer.count(".") == 2:  # JWT: Auth0 ID/access token
             if auth0_verifier.configured:
                 try:
                     return _identity_from_claims(auth0_verifier.verify_token(bearer), "auth0")
                 except Exception:
-                    pass
-            try:
-                return _identity_from_claims(supabase_verifier.verify_token(bearer), "supabase")
-            except Exception:
-                return None
+                    return None
         return None
 
     class _HostedAuthMiddleware:

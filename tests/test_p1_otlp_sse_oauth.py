@@ -21,13 +21,11 @@ from super_cortex.api import SESSION_COOKIE_NAME, _enqueue_bounded, create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.managed import ManagedConfig
 from super_cortex.oauth_and_storage import (
-    GoogleOAuthProvider,
     OAuthFlowStore,
-    OAuthProfile,
-    SupabaseAuthVerifier,
     sign_oauth_state,
     verify_oauth_state,
 )
+from xibalba_auth0 import Auth0Error, Auth0Verifier
 
 SECRET = "sk-proj-" + "A1b2C3d4" * 3
 EMAIL = "patient.jane@example.com"
@@ -152,9 +150,13 @@ def _hosted_client(tmp_path: Path, monkeypatch) -> TestClient:
                       base_url="https://cortex-managed-pilot.onrender.com")
 
 
-def _signup(client: TestClient, email: str) -> None:
-    resp = client.post("/api/managed/signup", json={
-        "email": email, "password": "correct horse battery staple", "display_name": email})
+def _signin(client: TestClient, monkeypatch, email: str) -> None:
+    claims = {"email": email, "sub": f"auth0|{email}", "name": email}
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
+    resp = client.post("/api/auth/auth0/session", json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
 
 
@@ -221,10 +223,10 @@ class _SseReader:
 
 def test_sse_broadcast_tenant_scoped(tmp_path, monkeypatch):
     client_a = _hosted_client(tmp_path, monkeypatch)
-    _signup(client_a, "a@example.com")
+    _signin(client_a, monkeypatch, "a@example.com")
     client_b = TestClient(client_a.app, raise_server_exceptions=False,
                           base_url="https://cortex-managed-pilot.onrender.com")
-    _signup(client_b, "b@example.com")
+    _signin(client_b, monkeypatch, "b@example.com")
 
     reader_a = _SseReader(client_a, "/api/events/live")
     reader_b = _SseReader(client_b, "/api/events/live")
@@ -249,7 +251,7 @@ def test_sse_broadcast_tenant_scoped(tmp_path, monkeypatch):
 
 def test_ws_origin_check_and_tenant_snapshot(tmp_path, monkeypatch):
     client = _hosted_client(tmp_path, monkeypatch)
-    _signup(client, "ws@example.com")
+    _signin(client, monkeypatch, "ws@example.com")
     cookie = f"{SESSION_COOKIE_NAME}={client.cookies.get(SESSION_COOKIE_NAME)}"
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(
@@ -331,55 +333,79 @@ def test_oauth_state_signing_requires_secret():
 
 def test_oauth_flow_store_single_use():
     store = OAuthFlowStore(ttl_seconds=60)
-    flow_id = store.create({"purpose": "login_direct", "pkce_verifier": "v"})
+    flow_id = store.create({"purpose": "login_auth0", "pkce_verifier": "v"})
     assert store.pop(flow_id)["pkce_verifier"] == "v"
     assert store.pop(flow_id) is None  # replay
 
 
-def test_direct_oauth_callback_json_has_no_session_token(tmp_path, monkeypatch):
-    captured: dict = {}
-
-    def fake_exchange(self, code, code_verifier=None):
-        captured["code"] = code
-        captured["verifier"] = code_verifier
-        return OAuthProfile(provider="google", provider_user_id="g-1",
-                            email="direct@example.com", display_name="Direct")
-
-    monkeypatch.setattr(GoogleOAuthProvider, "exchange_code_for_profile", fake_exchange)
-    client = _local_client(
-        tmp_path, google_client_id="gid", google_client_secret="gsecret")
+def test_oauth_authorize_mode_direct_no_longer_bypasses_auth0(tmp_path, monkeypatch):
+    """The direct OAuth broker is gone: mode=direct/broker=supabase are ignored."""
+    monkeypatch.setenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "x" * 40)
+    client = _local_client(tmp_path)
     resp = client.get("/api/managed/oauth/google/authorize",
-                      params={"json": "1", "mode": "direct"})
+                      params={"json": "1", "mode": "direct", "broker": "supabase"})
     assert resp.status_code == 200, resp.text
-    state = resp.json()["state"]
-    payload = _decode_state_payload(state)
-    assert "pkce_verifier" not in payload
+    body = resp.json()
+    assert body["broker"] == "auth0"
+    assert urlparse(body["authorization_url"]).path.endswith("/authorize")
 
-    cb = client.get("/api/managed/oauth/google/callback",
-                    params={"code": "authcode", "state": state, "json": "1"})
-    assert cb.status_code == 200, cb.text
-    assert SESSION_COOKIE_NAME in cb.cookies
-    body = cb.json()
-    assert body["ok"] is True
-    assert "access_token" not in body
-    assert "session" not in body
-    assert captured["verifier"] and captured["verifier"] not in state
-    # State replay is rejected (single-use flow).
-    replay = client.get("/api/managed/oauth/google/callback",
-                        params={"code": "authcode", "state": state, "json": "1"})
-    assert replay.status_code == 400
+
+def test_oauth_authorize_auth0_path_offers_email_login(tmp_path, monkeypatch):
+    """The email button hits /auth/auth0/authorize (no {provider} path param).
+
+    That route must resolve to provider "auth0" — Universal Login with no
+    connection pinned, which is what offers Auth0's hosted email/password
+    database login. It previously defaulted to Google, silently turning the
+    email path into a Google sign-in. Social paths stay connection-pinned.
+    """
+    monkeypatch.setenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "x" * 40)
+    client = _local_client(tmp_path)
+
+    resp = client.get("/api/managed/auth/auth0/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["provider"] == "auth0"
+    assert body["broker"] == "auth0"
+    params = parse_qs(urlparse(body["authorization_url"]).query)
+    assert "connection" not in params
+
+    resp = client.get("/api/managed/oauth/email/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provider"] == "auth0"
+    params = parse_qs(urlparse(resp.json()["authorization_url"]).query)
+    assert "connection" not in params
+
+    resp = client.get("/api/managed/oauth/google/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    params = parse_qs(urlparse(resp.json()["authorization_url"]).query)
+    assert params["connection"] == ["google-oauth2"]
 
 
 def test_session_exchange_body_has_no_token(tmp_path, monkeypatch):
-    claims = {"email": "ada@example.com", "sub": "supa-user-1",
+    claims = {"email": "ada@example.com", "sub": "auth0|ada-1",
               "user_metadata": {"full_name": "Ada"}, "app_metadata": {"provider": "google"}}
-    monkeypatch.setattr(SupabaseAuthVerifier, "verify_token", lambda self, token: claims)
+    monkeypatch.setattr(
+        Auth0Verifier, "verify_token",
+        lambda self, token, *, expected_nonce="": claims,
+    )
     client = _local_client(tmp_path)
-    resp = client.post("/api/managed/auth/supabase/session",
+    resp = client.post("/api/managed/auth/auth0/session",
                        json={"access_token": "header.payload.sig"})
     assert resp.status_code == 200, resp.text
     assert SESSION_COOKIE_NAME in resp.cookies
     assert "access_token" not in resp.json()
+
+
+def test_auth0_session_verification_failure_is_401(tmp_path, monkeypatch):
+    def reject(self, token, *, expected_nonce=""):
+        raise Auth0Error("bad token")
+
+    monkeypatch.setattr(Auth0Verifier, "verify_token", reject)
+    client = _local_client(tmp_path)
+    resp = client.post("/api/managed/auth/auth0/session",
+                       json={"access_token": "header.payload.sig"})
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "Auth0 token verification failed"
 
 
 def test_connector_oauth_state_and_pkce(tmp_path, monkeypatch):

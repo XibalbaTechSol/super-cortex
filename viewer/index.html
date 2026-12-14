@@ -939,7 +939,7 @@
   <!-- ========================================================================= -->
   <!-- 1. SLEEK AEROSPACE HEADER (h-10, 40px Minimalist Command Bar)              -->
   <!-- ========================================================================= -->
-  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex items-center justify-between px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] overflow-x-hidden max-w-full">
+  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex items-center justify-between px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] max-w-full" style="overflow-x: clip">
     <!-- Left Section: Clean Brand Mark & Agent Scope Dropdown -->
     <div class="flex items-center gap-2.5 shrink-0">
       <!-- Brand Logo / Glyph: Click to Return to Landing Page -->
@@ -969,13 +969,13 @@
         </button>
 
         <!-- Scope Dropdown Menu -->
-        <div id="header-scope-dropdown" class="hidden absolute top-8 left-0 w-80 bg-[#0a0f1d]/98 backdrop-blur-2xl border border-primary-container/40 rounded-none shadow-[0_12px_36px_rgba(0,0,0,0.8)] py-1.5 z-50 font-mono text-[11px] divide-y divide-outline-variant/20">
+        <div id="header-scope-dropdown" class="hidden absolute top-8 left-0 w-80 backdrop-blur-2xl border border-primary-container/40 rounded-none shadow-[0_12px_36px_rgba(0,0,0,0.8)] py-1.5 z-50 font-mono text-[11px] divide-y divide-outline-variant/20" style="background-color: rgba(10, 15, 29, 0.98)">
           <div class="px-3 py-1 text-[9px] text-outline uppercase font-bold tracking-wider flex justify-between items-center">
-            <span>Registered Agent Harness</span>
-            <span id="header-scope-count-badge" class="text-secondary-container text-[8px]">8 REGISTERED</span>
+            <span>Agent Scopes</span>
+            <span id="header-scope-count-badge" class="text-secondary-container text-[8px]">—</span>
           </div>
-          <div id="header-scope-list" class="py-1 max-h-80 overflow-y-auto">
-            <!-- Populated dynamically from /api/agents by populateHeaderScopeList() -->
+          <div id="header-scope-list" class="py-1 max-h-80 overflow-y-auto" role="listbox" aria-label="Agent scope">
+            <div class="px-3 py-2 text-[10px] text-outline font-mono animate-pulse">Loading agent scopes…</div>
           </div>
         </div>
       </div>
@@ -1342,7 +1342,7 @@
             <span>Product Landing &amp; Pricing</span>
           </button>
 
-          <button onclick="window.openAuthOverlay('login')" class="w-full px-2.5 py-1.5 hover:bg-slate-800 rounded-none text-neutral-200 hover:text-white flex items-center gap-2 transition-colors cursor-pointer">
+          <button onclick="window.openAuthOverlay()" class="w-full px-2.5 py-1.5 hover:bg-slate-800 rounded-none text-neutral-200 hover:text-white flex items-center gap-2 transition-colors cursor-pointer">
             <span class="material-symbols-outlined text-[14px] text-amber-400">login</span>
             <span>Sign In / Switch Account</span>
           </button>
@@ -13827,75 +13827,235 @@
     let activeAgentScopeFilter = 'all';
     let graphLegendOpen = false;
 
-    function populateHeaderScopeList(agents) {
-      const list = document.getElementById('header-scope-list');
-      if (!list) return;
-      const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      const dotColors = ['#22d3ee', '#34d399', '#a78bfa', '#f59e0b', '#fb7185', '#38bdf8', '#2dd4bf', '#818cf8'];
-      let html = `<button onclick="selectHeaderScope('all', 'All Agent Scopes', 'did:integrity:mesh')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
-                <span class="font-bold text-white group-hover:text-primary-container">All Agent Scopes (Global)</span>
-              </div>
-              <span class="text-[8px] text-outline">GLOBAL MESH</span>
-            </button>`;
-      (agents || []).forEach((a, idx) => {
-        const scopeId = a.default_scope_id || (String(a.agent_id || '').startsWith('did:') ? a.agent_id : `agent:${a.agent_id}`);
-        const label = a.name || a.agent_id || scopeId;
-        const did = a.agent_did || a.did || (String(a.agent_id || '').startsWith('did:') ? a.agent_id : '');
-        const badge = String(a.client_type || 'AGENT').toUpperCase();
-        const dot = dotColors[idx % dotColors.length];
-        html += `<button onclick="selectHeaderScope('${esc(scopeId)}', '${esc(label)}', '${esc(did)}')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full" style="background:${dot}"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white">${esc(label)}</span>
-                  <span class="text-[8px] text-outline truncate">${esc(did || scopeId)}</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-outline bg-surface-container-high px-1 rounded-none">${esc(badge)}</span>
-            </button>`;
-      });
-      list.innerHTML = html;
-      const badge = document.getElementById('header-scope-count-badge');
-      if (badge) badge.innerText = `${(agents || []).length} REGISTERED`;
-    }
-    window.populateHeaderScopeList = populateHeaderScopeList;
 
     function toggleHeaderScopeDropdown(e) {
       if (e) e.stopPropagation();
       const dd = document.getElementById('header-scope-dropdown');
-      if (dd) {
-        const opening = dd.classList.contains('hidden');
-        dd.classList.toggle('hidden');
-        if (opening && typeof loadAgents === 'function') loadAgents();
-      }
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (!dd) return;
+      const willOpen = dd.classList.contains('hidden');
+      dd.classList.toggle('hidden', !willOpen);
+      if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      // Refresh from the registry each time the menu opens (#242), so a scope
+      // registered since page load appears without a full reload.
+      if (willOpen && typeof loadHeaderScopeOptions === 'function') loadHeaderScopeOptions();
     }
     window.toggleHeaderScopeDropdown = toggleHeaderScopeDropdown;
+
+    // Escape closes the scope menu, like every other menu in the app.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const dd = document.getElementById('header-scope-dropdown');
+      if (!dd || dd.classList.contains('hidden')) return;
+      dd.classList.add('hidden');
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.focus();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // Agent scope menu: rendered from the live registry, never hardcoded.
+    // /api/scopes is the authority for which scopes exist; /api/agents adds
+    // the DID, harness and memory counts used as the row subtitle and badge.
+    // ------------------------------------------------------------------
+    let headerScopes = [];
+    let headerAgentsById = new Map();
+
+    function scopeDisplayName(scopeId) {
+      if (scopeId === 'all') return 'All Agent Scopes';
+      const scope = headerScopes.find(s => s.scope_id === scopeId);
+      if (scope && scope.name) return scope.name;
+      return String(scopeId).replace(/^agent:/, '').replace(/[-_]/g, ' ');
+    }
+
+    function scopeDid(scopeId) {
+      if (!scopeId || scopeId === 'all') return '';
+      const bare = String(scopeId).replace(/^agent:/, '');
+      const agent = headerAgentsById.get(scopeId)
+        || headerAgentsById.get(bare)
+        || headerAgentsById.get('agent:' + bare);
+      if (!agent) return '';
+      if (agent.agent_did || agent.did || agent.actor_did) return agent.agent_did || agent.did || agent.actor_did;
+      return String(agent.agent_id || '').startsWith('did:') ? String(agent.agent_id) : '';
+    }
+
+    function renderHeaderScopeList(state) {
+      const list = document.getElementById('header-scope-list');
+      const badge = document.getElementById('header-scope-count-badge');
+      if (!list) return;
+
+      if (state === 'loading') {
+        list.innerHTML = '<div class="px-3 py-2 text-[10px] text-outline font-mono animate-pulse">Loading agent scopes…</div>';
+        return;
+      }
+
+      if (state === 'unauthorized') {
+        if (badge) badge.innerText = 'SIGN-IN REQUIRED';
+        list.innerHTML = `
+          <div class="px-3 py-3 text-[10px] text-outline font-mono flex items-start gap-2">
+            <span class="material-symbols-outlined text-[14px] text-amber-400">lock</span>
+            <span>Sign in to load the registered agent scopes for this workspace.</span>
+          </div>`;
+        return;
+      }
+
+      const rows = [];
+
+      // Global option always exists so the menu is never a dead end.
+      rows.push({
+        scopeId: 'all',
+        label: 'All Agent Scopes',
+        subtitle: 'Global mesh across every registered scope',
+        badge: 'GLOBAL',
+        dot: 'bg-cyan-400',
+        badgeClass: 'text-cyan-300 bg-cyan-500/10 border border-cyan-500/30',
+      });
+
+      headerScopes.forEach(scope => {
+        const scopeId = scope.scope_id;
+        if (!scopeId || scopeId === 'all') return;
+        const isShared = scope.scope_type === 'shared';
+        const agent = headerAgentsById.get(scopeId)
+          || headerAgentsById.get(String(scopeId).replace(/^agent:/, ''));
+        const did = scopeDid(scopeId);
+        const mems = agent && typeof agent.memories === 'number' ? agent.memories : null;
+        const subtitle = did
+          ? `${did.substring(0, 26)}${did.length > 26 ? '…' : ''}`
+          : (scope.description || (isShared ? 'Collective memory pool' : 'Single agent workspace'));
+        rows.push({
+          scopeId,
+          label: scope.name || scopeDisplayName(scopeId),
+          subtitle,
+          badge: isShared ? 'SHARED' : (mems !== null ? `${mems} MEM` : 'AGENT'),
+          dot: isShared ? 'bg-amber-400' : 'bg-emerald-400',
+          badgeClass: isShared
+            ? 'text-amber-300 bg-amber-500/10 border border-amber-500/30'
+            : 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/30',
+        });
+      });
+
+      if (headerScopes.length === 0) {
+        rows.push({
+          scopeId: null,
+          label: 'No agent scopes registered yet',
+          subtitle: 'Scopes appear here as soon as an agent writes to this workspace',
+          badge: '',
+          dot: 'bg-slate-600',
+          badgeClass: 'text-outline',
+        });
+      }
+
+      if (badge) {
+        badge.innerText = headerScopes.length === 0
+          ? 'EMPTY'
+          : `${headerScopes.length} SCOPE${headerScopes.length === 1 ? '' : 'S'}`;
+      }
+
+      list.innerHTML = rows.map(row => {
+        const selected = row.scopeId !== null && row.scopeId === activeAgentScopeFilter;
+        const base = 'w-full text-left px-3 py-1.5 flex items-center justify-between gap-2 transition-colors';
+        const look = row.scopeId === null
+          ? 'cursor-default opacity-70'
+          : selected
+            ? 'bg-surface-container-high cursor-pointer'
+            : 'hover:bg-surface-container-high cursor-pointer';
+        const attrs = row.scopeId === null
+          ? 'aria-disabled="true"'
+          : `data-scope-id="${row.scopeId}" role="option" aria-selected="${selected}"`;
+        const did = row.scopeId ? scopeDid(row.scopeId) : '';
+        return `
+          <button type="button" class="${base} ${look}" ${attrs} data-scope-did="${did}" data-scope-label="${row.label.replace(/"/g, '&quot;')}" data-scope-badge="${row.badge}" data-scope-subtitle="${row.subtitle.replace(/"/g, '&quot;')}">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 shrink-0 rounded-full ${row.dot}"></span>
+              <span class="flex flex-col min-w-0">
+                <span class="font-bold ${selected ? 'text-cyan-300' : 'text-white'} truncate">${row.label}</span>
+                <span class="text-[8px] text-outline truncate">${row.subtitle}</span>
+              </span>
+            </span>
+            ${row.badge ? `<span class="text-[8px] px-1 shrink-0 ${row.badgeClass}">${row.badge}</span>` : ''}
+          </button>`;
+      }).join('');
+
+      if (!list.dataset.bound) {
+        list.addEventListener('click', (event) => {
+          const btn = event.target.closest('button[data-scope-id]');
+          if (!btn) return;
+          selectHeaderScope(
+            btn.getAttribute('data-scope-id'),
+            btn.getAttribute('data-scope-label'),
+            btn.getAttribute('data-scope-did') || '',
+          );
+        });
+        list.dataset.bound = '1';
+      }
+    }
+
+    async function loadHeaderScopeOptions() {
+      renderHeaderScopeList('loading');
+      try {
+        const [scopeRes, agentRes] = await Promise.all([
+          fetch('/api/scopes'),
+          fetch('/api/agents'),
+        ]);
+        if (scopeRes.status === 401 || agentRes.status === 401) {
+          renderHeaderScopeList('unauthorized');
+          return;
+        }
+        const scopeJson = scopeRes.ok ? await scopeRes.json() : { scopes: [] };
+        const agentJson = agentRes.ok ? await agentRes.json() : { agents: [] };
+        headerScopes = Array.isArray(scopeJson.scopes) ? scopeJson.scopes : [];
+        headerAgentsById = new Map();
+        (Array.isArray(agentJson.agents) ? agentJson.agents : []).forEach(agent => {
+          const id = agent.agent_id || agent.id;
+          if (!id) return;
+          headerAgentsById.set(id, agent);
+          headerAgentsById.set(String(id).replace(/^agent:/, ''), agent);
+        });
+        // A previously selected scope can disappear when the registry changes.
+        if (activeAgentScopeFilter !== 'all' && !headerScopes.some(s => s.scope_id === activeAgentScopeFilter)) {
+          activeAgentScopeFilter = 'all';
+          const labelEl = document.getElementById('header-active-scope-label');
+          if (labelEl) labelEl.innerText = 'All Agent Scopes';
+        }
+        renderHeaderScopeList('ready');
+      } catch (err) {
+        console.warn('Failed to load agent scopes:', err);
+        renderHeaderScopeList('unauthorized');
+      }
+    }
+    window.loadHeaderScopeOptions = loadHeaderScopeOptions;
 
     function selectHeaderScope(scopeId, label, did) {
       activeAgentScopeFilter = scopeId;
       const dd = document.getElementById('header-scope-dropdown');
       if (dd) dd.classList.add('hidden');
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
 
       const labelEl = document.getElementById('header-active-scope-label');
-      if (labelEl) labelEl.innerText = label;
+      if (labelEl) labelEl.innerText = label || scopeDisplayName(scopeId);
 
+      const resolvedDid = did || scopeDid(scopeId);
       const didEl = document.getElementById('header-actor-did');
-      if (didEl && did) {
-        didEl.innerText = `${did.substring(0, 18)}...`;
-        didEl.title = did;
+      if (didEl && resolvedDid) {
+        didEl.innerText = `${resolvedDid.substring(0, 18)}...`;
+        didEl.title = resolvedDid;
       }
 
-      // Sync the ribbon selector if present and it has this scope as an option
+      // Keep the ribbon selector in step with the header (only when it has
+      // this scope as an option), then re-render so the selected row is
+      // marked without a second source of truth.
       const ribbonSel = document.getElementById('graph-scope-selector');
-      if (ribbonSel && [...ribbonSel.options].some(o => o.value === scopeId)) ribbonSel.value = scopeId;
-
-      // Filter active views by selected agent scope
-      applyScopeFilterAcrossViews(scopeId);
-      if (typeof loadGraphData === 'function') {
-        loadGraphData(scopeId);
+      if (ribbonSel && ribbonSel.value !== scopeId) {
+        const known = Array.from(ribbonSel.options).some(o => o.value === scopeId);
+        if (known) ribbonSel.value = scopeId;
       }
+      renderHeaderScopeList('ready');
+
+      applyScopeFilterAcrossViews(scopeId);
+      loadGraphData(scopeId);
     }
     window.selectHeaderScope = selectHeaderScope;
 
@@ -16652,7 +16812,10 @@
     }
 
     window.changeGraphScope = function(scope) {
-      loadGraphData(scope);
+      // One code path: the header menu, the ribbon dropdown and the scope
+      // filters all funnel through selectHeaderScope so their state cannot
+      // disagree.
+      selectHeaderScope(scope, scopeDisplayName(scope), scopeDid(scope));
     };
 
     async function loadGraphData(scope = 'all') {
@@ -16783,7 +16946,6 @@
           const data = await resp.json();
           const agents = data.agents || [];
           renderAgentsTable(agents);
-          populateHeaderScopeList(agents);
         }
       } catch (err) {
         console.warn("Failed to load agents:", err);
@@ -16955,6 +17117,7 @@
       await loadLayoutConfigFromServer();
       await loadScopes();
       await loadAgents();
+      await loadHeaderScopeOptions();
       await loadGraphData('all');
       if (window.loadSupermemoryNamespaces) window.loadSupermemoryNamespaces();
 
@@ -16972,6 +17135,7 @@
           _liveUpdateTimer = setTimeout(() => {
             loadScopes();
             loadAgents();
+            loadHeaderScopeOptions();
             const curScope = (typeof activeAgentScopeFilter !== 'undefined' && activeAgentScopeFilter)
               ? activeAgentScopeFilter
               : (document.getElementById('graph-scope-selector')?.value || 'all');
@@ -30260,7 +30424,7 @@ console.log("Loaded " + nodes.length + " memory invariants.");</code></pre>
             <span class="material-symbols-outlined text-[15px] text-cyan-400">view_in_ar</span>
             <span class="hidden sm:inline">3D Console</span>
           </button>
-          <button onclick="window.openAuthOverlay('login')" class="px-3.5 py-1.5 rounded-none bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold tracking-tight shadow-[0_0_15px_rgba(6,182,212,0.25)] hover:shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all cursor-pointer">
+          <button onclick="window.openAuthOverlay()" class="px-3.5 py-1.5 rounded-none bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold tracking-tight shadow-[0_0_15px_rgba(6,182,212,0.25)] hover:shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all cursor-pointer">
             Sign in
           </button>
         </div>
@@ -30291,7 +30455,7 @@ console.log("Loaded " + nodes.length + " memory invariants.");</code></pre>
 
           <!-- Buttons: Professional Hierarchy & Designer Aesthetics -->
           <div class="flex flex-wrap items-center gap-3 pt-2 font-mono text-xs">
-            <button onclick="window.openAuthOverlay('signup')" class="group relative inline-flex items-center gap-2 px-4.5 py-2.5 rounded-none bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold text-xs tracking-wide shadow-[0_0_20px_rgba(6,182,212,0.25)] hover:shadow-[0_0_28px_rgba(6,182,212,0.4)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer">
+            <button onclick="window.openAuthOverlay()" class="group relative inline-flex items-center gap-2 px-4.5 py-2.5 rounded-none bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold text-xs tracking-wide shadow-[0_0_20px_rgba(6,182,212,0.25)] hover:shadow-[0_0_28px_rgba(6,182,212,0.4)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer">
               <span>Deploy Managed Workspace</span>
               <span class="material-symbols-outlined text-base group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
             </button>
@@ -31106,7 +31270,7 @@ memory_extraction_submit
           <span class="material-symbols-outlined text-emerald-400 text-base shrink-0 mt-0.5">verified_user</span>
           <div>
             <b class="text-white block">Local-first authentication</b>
-            <span class="text-slate-400">Your session is held in an HttpOnly cookie with scrypt key derivation.</span>
+            <span class="text-slate-400">Your session is held in an HttpOnly cookie the browser cannot read.</span>
           </div>
         </aside>
       </section>
@@ -31117,81 +31281,56 @@ memory_extraction_submit
           <span class="material-symbols-outlined text-sm">close</span>
         </button>
 
-        <form id="cortex-auth-form" onsubmit="window.submitCortexAuthForm(event)" class="space-y-3.5">
+        <form id="cortex-auth-form" onsubmit="event.preventDefault()" class="space-y-3.5">
           <div class="flex items-center gap-2.5">
             <span class="w-8 h-8 rounded-none bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center text-cyan-300">
               <span class="material-symbols-outlined text-base">lock</span>
             </span>
             <div>
-              <h3 id="cortex-auth-title" class="text-base font-bold text-white tracking-tight font-sans">Welcome back</h3>
-              <p id="cortex-auth-subtitle" class="text-[11px] text-slate-400 font-sans">Enter your email and password to continue.</p>
+              <h3 id="cortex-auth-title" class="text-base font-bold text-white tracking-tight font-sans">Sign in to Super-Cortex</h3>
+              <p id="cortex-auth-subtitle" class="text-[11px] text-slate-400 font-sans">Continue with your Xibalba identity.</p>
             </div>
           </div>
 
-          <!-- Mode Tabs (Sign In / Create Account) - Shield Mirror -->
-          <div id="cortex-auth-tabs" class="flex gap-6 border-b border-slate-800 text-xs font-semibold" role="tablist">
-            <button type="button" id="auth-tab-login" onclick="window.switchAuthMode('login')" class="pb-2 border-b-2 border-cyan-400 text-cyan-300 font-bold -mb-[1px] cursor-pointer transition-all">
-              Sign in
-            </button>
-            <button type="button" id="auth-tab-signup" onclick="window.switchAuthMode('signup')" class="pb-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 -mb-[1px] cursor-pointer transition-all">
-              Create account
-            </button>
-          </div>
-
-          <!-- Shared OAuth 2.0 Social Login (Google & GitHub) -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <a id="google-sso-login-btn" href="/api/managed/oauth/google/authorize?mode=login" class="w-full py-2 px-3 rounded-none bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
+          <!-- Auth0 Universal Login is the only identity broker. Google/GitHub
+               pin their social connection; the email button leaves the
+               connection unpinned so Auth0's hosted email/password database
+               login (with sign-up and recovery) is offered. No credential is
+               ever collected or stored by Cortex itself. -->
+          <div class="space-y-2.5">
+            <a id="google-sso-login-btn" href="/api/managed/oauth/google/authorize" class="w-full py-2.5 px-3 rounded-none bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
               <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                 <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
               </svg>
-              <span>Google</span>
+              <span>Continue with Google</span>
             </a>
-            <a id="github-sso-login-btn" href="/api/managed/oauth/github/authorize?mode=login" class="w-full py-2 px-3 rounded-none bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
+            <a id="github-sso-login-btn" href="/api/managed/oauth/github/authorize" class="w-full py-2.5 px-3 rounded-none bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.05 11.05 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
               </svg>
-              <span>GitHub</span>
+              <span>Continue with GitHub</span>
+            </a>
+
+            <div class="relative flex py-0.5 items-center">
+              <div class="flex-grow border-t border-slate-800"></div>
+              <span class="flex-shrink mx-3 text-[9px] text-slate-500 uppercase tracking-wider">or continue with email</span>
+              <div class="flex-grow border-t border-slate-800"></div>
+            </div>
+
+            <a id="email-sso-login-btn" href="/api/managed/auth/auth0/authorize" class="w-full py-2.5 px-3 rounded-none bg-cyan-400 hover:bg-cyan-300 text-black font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_0_15px_rgba(34,211,238,0.25)]">
+              <span class="material-symbols-outlined text-[16px]">mail</span>
+              <span>Continue with Email</span>
             </a>
           </div>
 
-          <div class="relative flex py-0.5 items-center">
-            <div class="flex-grow border-t border-slate-800"></div>
-            <span class="flex-shrink mx-3 text-[9px] text-slate-500 uppercase tracking-wider">or continue with credentials</span>
-            <div class="flex-grow border-t border-slate-800"></div>
-          </div>
-
-          <div id="auth-field-email-wrap" class="space-y-1">
-            <label class="text-[10px] text-slate-300 uppercase font-bold block tracking-wider">Email</label>
-            <input id="auth-input-email" name="email" type="email" required aria-label="Account email address" autocomplete="username" placeholder="operator@organization.com" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
-          </div>
-
-          <div id="auth-field-name-wrap" class="hidden space-y-1">
-            <label class="text-[10px] text-slate-300 uppercase font-bold block tracking-wider">Display Name</label>
-            <input id="auth-input-name" name="display_name" type="text" aria-label="Account display name" autocomplete="name" placeholder="Alice Vance" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
-          </div>
-
-          <div id="auth-field-password-wrap" class="space-y-1">
-            <div class="flex items-center justify-between">
-              <label class="text-[10px] text-slate-300 uppercase font-bold tracking-wider">Password (min 10 chars)</label>
-              <button type="button" id="auth-btn-forgot" onclick="window.switchAuthMode('forgot')" class="text-[9px] text-cyan-400 hover:underline cursor-pointer">Forgot password?</button>
-            </div>
-            <input id="auth-input-password" name="password" type="password" minlength="10" aria-label="Account password" autocomplete="current-password" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-none px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition-colors" />
-          </div>
-
-
           <div id="cortex-auth-notice" class="hidden p-2 rounded-none border text-xs"></div>
 
-          <button type="submit" id="cortex-auth-submit-btn" class="w-full py-2.5 rounded-none bg-cyan-400 hover:bg-cyan-300 text-black font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(34,211,238,0.25)]">
-            <span id="cortex-auth-submit-label">Sign in</span>
-            <span class="material-symbols-outlined text-sm">arrow_forward</span>
-          </button>
-
-          <div id="auth-back-to-login" class="hidden text-center">
-            <button type="button" onclick="window.switchAuthMode('login')" class="text-[10px] text-cyan-400 hover:underline cursor-pointer">← Back to sign in</button>
-          </div>
+          <p class="text-[10px] text-slate-500 leading-relaxed font-sans">
+            Email and password, recovery, and second factors are handled by the shared Xibalba Auth0 tenant — the same credential works in Shield and Console. Cortex stores no credential.
+          </p>
         </form>
 
         <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[9px] text-slate-500">
@@ -31398,7 +31537,6 @@ memory_extraction_submit
     // =========================================================================
     window.cortexMeState = null;
     window.cortexPlansCatalog = null;
-    window.currentAuthMode = 'login';
     window.currentPairCode = null;
     window.isOperatorAuthenticated = false;
 
@@ -31532,7 +31670,7 @@ memory_extraction_submit
                   <div class="flex justify-between items-center pt-1 border-t border-slate-900"><dt class="text-slate-400 flex items-center gap-1.5"><span class="material-symbols-outlined text-sm text-violet-400">verified_user</span><span>Merkle Lineage</span></dt><dd class="text-emerald-400 font-semibold text-[11px]">Included</dd></div>
                 </dl>
               </div>
-              <button onclick="${p.id === 'free' ? "window.openAuthOverlay('signup')" : "window.openBillingStudio()"}" class="w-full py-2 px-3.5 rounded-none font-semibold text-xs tracking-wide transition-all cursor-pointer ${ isPro ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold shadow-[0_0_20px_rgba(6,182,212,0.25)]' : isTeam ? 'bg-slate-900 hover:bg-slate-800 text-cyan-300 hover:text-white border border-cyan-500/40 hover:border-cyan-400' : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60' }">
+              <button onclick="${p.id === 'free' ? "window.openAuthOverlay()" : "window.openBillingStudio()"}" class="w-full py-2 px-3.5 rounded-none font-semibold text-xs tracking-wide transition-all cursor-pointer ${ isPro ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-bold shadow-[0_0_20px_rgba(6,182,212,0.25)]' : isTeam ? 'bg-slate-900 hover:bg-slate-800 text-cyan-300 hover:text-white border border-cyan-500/40 hover:border-cyan-400' : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700/60' }">
                 ${p.id === 'free' ? 'Get Started Free' : 'Select ' + p.name}
               </button>
             </article>
@@ -31586,126 +31724,18 @@ memory_extraction_submit
     };
 
     // 2. Operator Sign In / Create Account / Recovery
-    window.openAuthOverlay = function(mode) {
+    window.openAuthOverlay = function() {
       const el = document.getElementById('cortex-auth-overlay');
       const pop = document.getElementById('user-profile-popover');
       if (pop) pop.classList.add('hidden');
       if (el) el.classList.remove('hidden');
-      window.switchAuthMode(mode || 'login');
+      const notice = document.getElementById('cortex-auth-notice');
+      if (notice) notice.classList.add('hidden');
     };
 
     window.closeAuthOverlay = function() {
       const el = document.getElementById('cortex-auth-overlay');
       if (el) el.classList.add('hidden');
-    };
-
-    window.switchAuthMode = function(mode) {
-      window.currentAuthMode = mode;
-      const title = document.getElementById('cortex-auth-title');
-      const sub = document.getElementById('cortex-auth-subtitle');
-      const nameWrap = document.getElementById('auth-field-name-wrap');
-      const passWrap = document.getElementById('auth-field-password-wrap');
-      const passInput = document.getElementById('auth-input-password');
-      const forgotBtn = document.getElementById('auth-btn-forgot');
-      const submitLbl = document.getElementById('cortex-auth-submit-label');
-      const backBtn = document.getElementById('auth-back-to-login');
-      const tabLogin = document.getElementById('auth-tab-login');
-      const tabSignup = document.getElementById('auth-tab-signup');
-      const googleBtn = document.getElementById('google-sso-login-btn');
-      const githubBtn = document.getElementById('github-sso-login-btn');
-      const notice = document.getElementById('cortex-auth-notice');
-      if (notice) notice.classList.add('hidden');
-
-      const redirectTo = encodeURIComponent(`${window.location.origin}/`);
-      if (googleBtn) googleBtn.href = `/api/managed/oauth/google/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}&redirect_to=${redirectTo}`;
-      if (githubBtn) githubBtn.href = `/api/managed/oauth/github/authorize?mode=${mode === 'signup' ? 'signup' : 'login'}&redirect_to=${redirectTo}`;
-
-      if (tabLogin && tabSignup) {
-        const isLogin = mode === 'login';
-        const isSignup = mode === 'signup';
-        tabLogin.className = isLogin
-          ? 'pb-2 border-b-2 border-cyan-400 text-cyan-300 font-bold -mb-[1px] cursor-pointer transition-all'
-          : 'pb-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 -mb-[1px] cursor-pointer transition-all';
-        tabSignup.className = isSignup
-          ? 'pb-2 border-b-2 border-cyan-400 text-cyan-300 font-bold -mb-[1px] cursor-pointer transition-all'
-          : 'pb-2 border-b-2 border-transparent text-slate-400 hover:text-slate-200 -mb-[1px] cursor-pointer transition-all';
-      }
-
-      if (mode === 'signup') {
-        if (title) title.innerText = 'Create operator account';
-        if (sub) sub.innerText = 'Provision an isolated operator workspace and API key vault.';
-        if (nameWrap) nameWrap.classList.remove('hidden');
-        if (passWrap) passWrap.classList.remove('hidden');
-        if (passInput) passInput.required = true;
-        if (forgotBtn) forgotBtn.classList.add('hidden');
-        if (submitLbl) submitLbl.innerText = 'Create account';
-        if (backBtn) backBtn.classList.add('hidden');
-        try { window.location.hash = '#signup'; } catch (e) {}
-      } else if (mode === 'forgot') {
-        if (title) title.innerText = 'Reset your password';
-        if (sub) sub.innerText = 'Enter your account email to request a 30-minute recovery token.';
-        if (nameWrap) nameWrap.classList.add('hidden');
-        if (passWrap) passWrap.classList.add('hidden');
-        if (passInput) passInput.required = false;
-        if (submitLbl) submitLbl.innerText = 'Send reset link';
-        if (backBtn) backBtn.classList.remove('hidden');
-        try { window.location.hash = '#forgot'; } catch (e) {}
-      } else {
-        if (title) title.innerText = 'Welcome back';
-        if (sub) sub.innerText = 'Enter your email and password to continue.';
-        if (nameWrap) nameWrap.classList.add('hidden');
-        if (passWrap) passWrap.classList.remove('hidden');
-        if (passInput) passInput.required = true;
-        if (forgotBtn) forgotBtn.classList.remove('hidden');
-        if (submitLbl) submitLbl.innerText = 'Sign in';
-        if (backBtn) backBtn.classList.add('hidden');
-        try { window.location.hash = '#signin'; } catch (e) {}
-      }
-    };
-
-    window.submitCortexAuthForm = async function(e) {
-      e.preventDefault();
-      const notice = document.getElementById('cortex-auth-notice');
-      const email = document.getElementById('auth-input-email')?.value?.trim() || '';
-      const password = document.getElementById('auth-input-password')?.value || '';
-      const displayName = document.getElementById('auth-input-name')?.value?.trim() || '';
-
-      try {
-        if (window.currentAuthMode === 'forgot') {
-          const r = await fetch('/api/managed/recovery/request', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email })
-          });
-          const data = await r.json();
-          if (notice) {
-            notice.classList.remove('hidden');
-            notice.className = 'p-2.5 rounded-none border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-xs';
-            notice.innerText = data.message || 'Recovery instructions sent.';
-          }
-          return;
-        }
-
-        const endpoint = window.currentAuthMode === 'signup' ? '/api/managed/signup' : '/api/managed/login';
-        const r = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password, display_name: displayName })
-        });
-        const data = await r.json();
-        if (!r.ok) {
-          throw new Error(data.error || 'Authentication failed');
-        }
-        localStorage.setItem('supercortex_operator_signed_in', 'true');
-        window.transitionFromAuthToGraph(`Signed in as ${data.account?.display_name || email}`);
-        window.refreshOperatorSessionState(false);
-      } catch (err) {
-        if (notice) {
-          notice.classList.remove('hidden');
-          notice.className = 'p-2.5 rounded-none border border-rose-500/40 bg-rose-500/15 text-rose-300 text-xs';
-          notice.innerText = err.message;
-        }
-      }
     };
 
     window.handleLogout = async function() {
@@ -33339,7 +33369,7 @@ memory_extraction_submit
 
     // Route URL hashes & query parameters on startup (Landing Page -> Sign In -> 3D Graph UI gate)
     window.addEventListener('DOMContentLoaded', async () => {
-      // Exchange Auth0 / Supabase OAuth redirect (#id_token=...&access_token=... or #error=...) into HttpOnly session cookie
+      // Complete an Auth0 authorization-code return (?code=&state=) into an HttpOnly session cookie
       const rawHash = window.location.hash || '';
       let oauthFailure = null;
       // Single-use OAuth state bound to this flow (Supabase broker) and
@@ -33384,41 +33414,11 @@ memory_extraction_submit
         const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
         oauthFailure = hashParams.get('error_description') || hashParams.get('error');
         history.replaceState(null, '', window.location.pathname + window.location.search);
-      } else if (rawHash.includes('access_token=') || rawHash.includes('id_token=')) {
-        const hashParams = new URLSearchParams(rawHash.replace(/^#/, ''));
-        const supaToken = hashParams.get('access_token');
-        const idToken = hashParams.get('id_token');
-        if (idToken || supaToken) {
-          try {
-            const sr = await fetch('/api/managed/auth/auth0/session', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'include',
-              body: JSON.stringify({ id_token: idToken, access_token: supaToken, oauth_state: oauthState || undefined })
-            });
-            if (sr.ok) {
-              localStorage.setItem('supercortex_operator_signed_in', 'true');
-              history.replaceState(null, '', window.location.pathname + cleanSearch + '#console');
-              await window.refreshOperatorSessionState(false);
-              window.closeLandingOverlay();
-              window.closeAuthOverlay();
-              window.showToast('Signed in via OAuth 2.0');
-              return;
-            }
-            let reason = `sign-in failed (HTTP ${sr.status})`;
-            try { reason = (await sr.json()).error || reason; } catch (_) {}
-            oauthFailure = reason;
-          } catch (e) {
-            console.warn('Supabase OAuth session exchange error:', e);
-            oauthFailure = 'could not reach the sign-in service';
-          }
-        }
-        // Never leave a bearer token in the address bar, success or not.
-        history.replaceState(null, '', window.location.pathname + cleanSearch);
       }
+
       if (oauthFailure) {
         // A failed OAuth return is a sign-in attempt, not a first visit: show the form and why.
-        window.openAuthOverlay('login');
+        window.openAuthOverlay();
         const notice = document.getElementById('cortex-auth-notice');
         if (notice) {
           notice.classList.remove('hidden');
@@ -33459,9 +33459,10 @@ memory_extraction_submit
       } else if (h === '#landing') {
         window.openLandingOverlay();
       } else if (h === '#login' || h === '#signin') {
-        window.openAuthOverlay('login');
+        window.openAuthOverlay();
       } else if (h === '#signup') {
-        window.openAuthOverlay('signup');
+        // #signup is a legacy link target; accounts are created in Auth0 now.
+        window.openAuthOverlay();
       } else if (h === '#billing') {
         window.openBillingStudio();
       } else if (h === '#console' || h === '#graph') {
@@ -33485,9 +33486,9 @@ memory_extraction_submit
           window.closeLandingOverlay();
           window.closeAuthOverlay();
         } else if (curHash === '#login' || curHash === '#signin') {
-          window.openAuthOverlay('login');
+          window.openAuthOverlay();
         } else if (curHash === '#signup') {
-          window.openAuthOverlay('signup');
+          window.openAuthOverlay();
         }
       });
     });
