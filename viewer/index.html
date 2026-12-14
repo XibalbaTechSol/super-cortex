@@ -964,6 +964,7 @@
           <span class="text-slate-400 text-[8px] font-bold uppercase tracking-wider hidden sm:inline">SCOPE:</span>
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#00ffa3] animate-pulse"></span>
           <span id="header-active-scope-label" class="text-cyan-300 font-bold tracking-wider text-[10px] truncate max-w-[80px] lg:max-w-[110px]">All Agent Scopes</span>
+          <span id="header-actor-did" class="hidden lg:inline text-[8px] text-slate-500 truncate max-w-[90px]" title=""></span>
           <span class="material-symbols-outlined text-[13px] text-cyan-400 -mr-0.5">arrow_drop_down</span>
         </button>
 
@@ -13826,6 +13827,7 @@
     let activeAgentScopeFilter = 'all';
     let graphLegendOpen = false;
 
+
     function toggleHeaderScopeDropdown(e) {
       if (e) e.stopPropagation();
       const dd = document.getElementById('header-scope-dropdown');
@@ -13834,6 +13836,9 @@
       const willOpen = dd.classList.contains('hidden');
       dd.classList.toggle('hidden', !willOpen);
       if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      // Refresh from the registry each time the menu opens (#242), so a scope
+      // registered since page load appears without a full reload.
+      if (willOpen && typeof loadHeaderScopeOptions === 'function') loadHeaderScopeOptions();
     }
     window.toggleHeaderScopeDropdown = toggleHeaderScopeDropdown;
 
@@ -13871,7 +13876,9 @@
       const agent = headerAgentsById.get(scopeId)
         || headerAgentsById.get(bare)
         || headerAgentsById.get('agent:' + bare);
-      return (agent && (agent.did || agent.actor_did)) || '';
+      if (!agent) return '';
+      if (agent.agent_did || agent.did || agent.actor_did) return agent.agent_did || agent.did || agent.actor_did;
+      return String(agent.agent_id || '').startsWith('did:') ? String(agent.agent_id) : '';
     }
 
     function renderHeaderScopeList(state) {
@@ -14037,8 +14044,9 @@
         didEl.title = resolvedDid;
       }
 
-      // Keep the ribbon selector in step with the header, then re-render so the
-      // selected row is marked without a second source of truth.
+      // Keep the ribbon selector in step with the header (only when it has
+      // this scope as an option), then re-render so the selected row is
+      // marked without a second source of truth.
       const ribbonSel = document.getElementById('graph-scope-selector');
       if (ribbonSel && ribbonSel.value !== scopeId) {
         const known = Array.from(ribbonSel.options).some(o => o.value === scopeId);
@@ -14068,7 +14076,7 @@
             mesh.visible = true;
           } else if (nodeScope === targetScope || nodeScope === scopeId.toLowerCase() || (targetScope === 'shared' && nodeScope === 'shared')) {
             mesh.visible = true;
-          } else if (data.type === 'hub' || (data.type === 'agent_hub' && (data.agent_id === targetScope || data.id === `hub_agent_${targetScope}`))) {
+          } else if (data.type === 'agent_hub' && (data.agent_id === targetScope || data.id === `hub_agent_${targetScope}`)) {
             mesh.visible = true;
           } else {
             mesh.visible = false;
