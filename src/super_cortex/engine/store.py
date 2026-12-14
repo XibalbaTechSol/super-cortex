@@ -520,9 +520,14 @@ class EngineStore:
         return cur.rowcount
 
     def list_namespaces(self) -> list[str]:
+        # Documents and memories are written by different paths, and a namespace can exist in
+        # one without the other (verified live: agent-shield.cloud had memories but no
+        # documents). Listing only documents hid that corpus from /namespaces entirely.
         with self._lock:
-            rows = self._conn.execute("SELECT DISTINCT namespace FROM documents ORDER BY namespace").fetchall()
-        return [r["namespace"] for r in rows]
+            rows = self._conn.execute(
+                "SELECT namespace FROM documents UNION SELECT namespace FROM memories"
+            ).fetchall()
+        return sorted({r["namespace"] for r in rows})
 
     def list_documents(self, namespace: str, page: int = 1, limit: int = 10) -> dict[str, Any]:
         page, limit = max(1, page), max(1, min(limit, 100))

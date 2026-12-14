@@ -26,7 +26,9 @@ python -c "from super_cortex.engine.app import main; main()"
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SUPER_CORTEX_ENGINE_API_KEY` | (required) | Bearer key every request must present |
+| `SUPER_CORTEX_ENGINE_API_KEY` | (required unless a principals file exists) | Legacy single-key bearer key |
+| `SUPER_CORTEX_ENGINE_PRINCIPALS` | `~/.super-cortex/principals.json` | Per-namespace principal definitions; presence switches the engine to scoped authorization |
+| `SUPER_CORTEX_ENGINE_ACCESS_LOG` | `~/.super-cortex/engine-access.log` | One JSON line per authorization decision |
 | `SUPER_CORTEX_ENGINE_DB` | `~/.super-cortex/engine.db` | SQLite database |
 | `SUPER_CORTEX_ENGINE_HOST` / `_PORT` | `127.0.0.1` / `6768` | Bind address |
 | `SUPER_CORTEX_EMBEDDER` / `SUPER_CORTEX_EMBED_MODEL` | – / `BAAI/bge-small-en-v1.5` | `fastembed` for local embeddings |
@@ -35,6 +37,64 @@ python -c "from super_cortex.engine.app import main; main()"
 | `SUPER_CORTEX_DREAM_MODEL` | `gemini-3.5-flash-lite` | Extractor model (Gemini free tier; key in `GEMINI_API_KEY`) |
 | `SUPER_CORTEX_DREAM_INTERVAL` | `300` | Seconds between passes |
 | `SUPER_CORTEX_DREAM_RPM` / `_DAILY_BUDGET` / `_MAX_REQUESTS_PER_PASS` | `12` / `200` / `30` | Extractor rate limits |
+
+## Authorization: one token, one set of namespaces
+
+The engine originally authenticated *transport* and nothing else: one global bearer key, and
+whatever namespace string the caller put in the URL path. Every harness on a host therefore held
+the same credential and differed only by a default namespace in its own config, so any process
+that could read one shared secret could read every agent's corpus, and no request said who asked.
+
+Now a token identifies a **principal**, and a principal carries a fixed namespace list:
+
+```json
+{"version": 1,
+ "shared": ["shared"],
+ "principals": [
+   {"id": "agy", "role": "agent", "subject": "did:integrity:agent:...",
+    "token_sha256": "<64 hex>", "namespaces": ["agent-agy", "shared"]},
+   {"id": "operator", "role": "operator", "token_sha256": "<64 hex>", "namespaces": ["*"]}
+ ]}
+```
+
+| Caller | Its own namespaces | Another principal's namespace | `/namespaces` |
+|---|---|---|---|
+| `agent` | allowed | **403**, with the attempted namespace named | filtered to its own |
+| `operator` | allowed, recorded as `operator` | allowed, recorded as `operator` | all |
+| unknown or missing token | 401 | 401 | 401 |
+
+- **Tokens are stored hashed** (`sha256`), compared with `hmac.compare_digest`. The plaintext token
+  exists only in the client's own environment.
+- **One namespace belongs to one agent principal.** Namespaces named in the top-level `shared` list
+  may be listed by several agents; everything else has exactly one owner, and a second claim is a
+  load error rather than a silent pooling of two corpora.
+- **A subject principal implicitly owns the namespace derived from its subject**
+  (`subject-<sha256(subject)[:32]>`, the same rule `super_cortex.scope` uses).
+- **The path may say `self`**, which the engine resolves from the authenticated principal. This is
+  how a client asks for its own memory without being able to name anyone else's: there is no
+  namespace argument to mistype or copy.
+- **The extraction claim routes are claim-scoped.** `POST /extraction/claims/{id}/submit` and
+  `.../release` carry no namespace in the path, so the engine reads the claim row and applies the
+  same rule to the namespace it names. A claim that is not live is refused with 409 before any
+  authorization question arises.
+- **A missing, corrupt, or contradictory principals file denies everything** (503 with the failing
+  rule in the body) rather than falling back to allow.
+- **Every decision appends one line** to the access log: `ts, principal, role, subject, method,
+  path, namespace, decision, reason, status`. No tokens, no content, no content hashes. The log is
+  best effort: an unwritable log increments `auth.audit_failures` on `/healthz` and does not fail
+  the request, because denying all memory traffic when a log line cannot be written trades a
+  visible audit gap for an outage.
+- **A namespace is one path segment**, matched with `fullmatch`. With `match` and a `$` anchor,
+  `agent-agy\n` was accepted as a namespace — a name that looks identical in a listing and compares
+  unequal in an allowlist.
+
+### What this is not
+
+The engine runs as the same Unix user as the agents it serves, and the principals file, the access
+log and the database are readable by that user. **This enforces scope on the wire and produces an
+audit trail; it is not an isolation boundary.** An agent that can execute code can read its host's
+tokens. Isolation requires running the engine as a different user that owns the principals file at
+mode 0600, so a client process can present only its own token — that is a separate deployment step.
 
 ## Dreaming: how memories are learned
 
