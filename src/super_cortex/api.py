@@ -4702,10 +4702,17 @@ em {{ color: #94a3b8; }}
         return redirect_to
 
     async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
-        provider_name = str(request.path_params.get("provider") or "google").lower()
-        if provider_name == "auth0":
-            provider_name = str(request.query_params.get("provider") or "google").lower()
-        if provider_name not in {"google", "github"}:
+        # "auth0" (alias "email") selects Universal Login with no connection
+        # pinned, which is how the hosted email/password database connection
+        # is offered. The /auth/auth0/authorize route carries no {provider}
+        # path param, so it must resolve to "auth0", not default to Google.
+        provider_name = str(request.path_params.get("provider") or "auth0").lower()
+        if provider_name in {"auth0", "email"}:
+            provider_name = "auth0"
+            query_provider = str(request.query_params.get("provider") or "").lower()
+            if query_provider in {"google", "github"}:
+                provider_name = query_provider
+        if provider_name not in {"google", "github", "auth0"}:
             return JSONResponse({"error": f"Unsupported OAuth provider: {provider_name}"}, status_code=400)
         default_redirect = f"{managed.config.public_url.rstrip('/')}/"
         redirect_to = _validate_redirect_to(

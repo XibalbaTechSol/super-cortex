@@ -939,7 +939,7 @@
   <!-- ========================================================================= -->
   <!-- 1. SLEEK AEROSPACE HEADER (h-10, 40px Minimalist Command Bar)              -->
   <!-- ========================================================================= -->
-  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex items-center justify-between px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] overflow-x-hidden max-w-full">
+  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex items-center justify-between px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] max-w-full" style="overflow-x: clip">
     <!-- Left Section: Clean Brand Mark & Agent Scope Dropdown -->
     <div class="flex items-center gap-2.5 shrink-0">
       <!-- Brand Logo / Glyph: Click to Return to Landing Page -->
@@ -968,97 +968,13 @@
         </button>
 
         <!-- Scope Dropdown Menu -->
-        <div id="header-scope-dropdown" class="hidden absolute top-8 left-0 w-80 bg-[#0a0f1d]/98 backdrop-blur-2xl border border-primary-container/40 rounded-none shadow-[0_12px_36px_rgba(0,0,0,0.8)] py-1.5 z-50 font-mono text-[11px] divide-y divide-outline-variant/20">
+        <div id="header-scope-dropdown" class="hidden absolute top-8 left-0 w-80 backdrop-blur-2xl border border-primary-container/40 rounded-none shadow-[0_12px_36px_rgba(0,0,0,0.8)] py-1.5 z-50 font-mono text-[11px] divide-y divide-outline-variant/20" style="background-color: rgba(10, 15, 29, 0.98)">
           <div class="px-3 py-1 text-[9px] text-outline uppercase font-bold tracking-wider flex justify-between items-center">
-            <span>Registered Agent Harness</span>
-            <span id="header-scope-count-badge" class="text-secondary-container text-[8px]">8 REGISTERED</span>
+            <span>Agent Scopes</span>
+            <span id="header-scope-count-badge" class="text-secondary-container text-[8px]">—</span>
           </div>
-          <div id="header-scope-list" class="py-1 max-h-80 overflow-y-auto">
-            <!-- All Scopes Option -->
-            <button onclick="selectHeaderScope('all', 'All Agent Scopes', 'did:integrity:mesh')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
-                <span class="font-bold text-white group-hover:text-primary-container">All Agent Scopes (Global)</span>
-              </div>
-              <span class="text-[8px] text-outline">GLOBAL MESH</span>
-            </button>
-            <!-- Hermes Prime -->
-            <button onclick="selectHeaderScope('agent:hermes', 'Hermes Prime', 'did:integrity:68fed1331613937555a59398223e8e87520a87dd0305aac4fd7ecdc32a14a861')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-secondary-container"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-secondary-container">Hermes Prime (Quant)</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:68fed133...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-secondary-container bg-secondary-container/10 px-1 rounded-none">ED25519</span>
-            </button>
-            <!-- Antigravity Controller -->
-            <button onclick="selectHeaderScope('agent:agy', 'Antigravity (AGY)', 'did:integrity:agy-system-controller')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-primary-container">Antigravity Controller</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:agy-system...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-primary-container bg-primary-container/10 px-1 rounded-none">SWARM</span>
-            </button>
-            <!-- Claude Code CLI -->
-            <button onclick="selectHeaderScope('agent:claude', 'Claude Code', 'did:integrity:claude-code-dev')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-[#ddb7ff]"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-[#ddb7ff]">Claude Code CLI</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:claude-code...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-[#ddb7ff] bg-purple-500/10 px-1 rounded-none">CLI</span>
-            </button>
-            <!-- Xibalba Cortex Engine -->
-            <button onclick="selectHeaderScope('agent:cortex', 'Xibalba Cortex', 'did:integrity:xibalba-cortex-engine')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-emerald-400">Xibalba Cortex</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:xibalba-cortex...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-emerald-400 bg-emerald-500/10 px-1 rounded-none">GRAPH</span>
-            </button>
-            <!-- Cursor IDE Composer -->
-            <button onclick="selectHeaderScope('agent:cursor', 'Cursor IDE', 'did:integrity:cursor-composer-agent')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-[#38bdf8]"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-[#38bdf8]">Cursor Composer</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:cursor-composer...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-[#38bdf8] bg-sky-500/10 px-1 rounded-none">IDE</span>
-            </button>
-            <!-- Xibalba Shield -->
-            <button onclick="selectHeaderScope('agent:shield', 'Xibalba Shield', 'did:integrity:xibalba-shield-monitor')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-rose-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-rose-400">Xibalba Shield</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:shield-monitor...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-rose-400 bg-rose-500/10 px-1 rounded-none">DEFENSE</span>
-            </button>
-            <!-- Shared Memory Fabric -->
-            <button onclick="selectHeaderScope('shared', 'Shared Memory Fabric', 'did:integrity:shared-fabric')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-amber-400">Shared Memory Fabric</span>
-                  <span class="text-[8px] text-outline truncate">Collective Agent Pool</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-amber-400 bg-amber-500/10 px-1 rounded-none">SHARED</span>
-            </button>
+          <div id="header-scope-list" class="py-1 max-h-80 overflow-y-auto" role="listbox" aria-label="Agent scope">
+            <div class="px-3 py-2 text-[10px] text-outline font-mono animate-pulse">Loading agent scopes…</div>
           </div>
         </div>
       </div>
@@ -13913,33 +13829,225 @@
     function toggleHeaderScopeDropdown(e) {
       if (e) e.stopPropagation();
       const dd = document.getElementById('header-scope-dropdown');
-      if (dd) dd.classList.toggle('hidden');
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (!dd) return;
+      const willOpen = dd.classList.contains('hidden');
+      dd.classList.toggle('hidden', !willOpen);
+      if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     }
     window.toggleHeaderScopeDropdown = toggleHeaderScopeDropdown;
+
+    // Escape closes the scope menu, like every other menu in the app.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const dd = document.getElementById('header-scope-dropdown');
+      if (!dd || dd.classList.contains('hidden')) return;
+      dd.classList.add('hidden');
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.focus();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // Agent scope menu: rendered from the live registry, never hardcoded.
+    // /api/scopes is the authority for which scopes exist; /api/agents adds
+    // the DID, harness and memory counts used as the row subtitle and badge.
+    // ------------------------------------------------------------------
+    let headerScopes = [];
+    let headerAgentsById = new Map();
+
+    function scopeDisplayName(scopeId) {
+      if (scopeId === 'all') return 'All Agent Scopes';
+      const scope = headerScopes.find(s => s.scope_id === scopeId);
+      if (scope && scope.name) return scope.name;
+      return String(scopeId).replace(/^agent:/, '').replace(/[-_]/g, ' ');
+    }
+
+    function scopeDid(scopeId) {
+      if (!scopeId || scopeId === 'all') return '';
+      const bare = String(scopeId).replace(/^agent:/, '');
+      const agent = headerAgentsById.get(scopeId)
+        || headerAgentsById.get(bare)
+        || headerAgentsById.get('agent:' + bare);
+      return (agent && (agent.did || agent.actor_did)) || '';
+    }
+
+    function renderHeaderScopeList(state) {
+      const list = document.getElementById('header-scope-list');
+      const badge = document.getElementById('header-scope-count-badge');
+      if (!list) return;
+
+      if (state === 'loading') {
+        list.innerHTML = '<div class="px-3 py-2 text-[10px] text-outline font-mono animate-pulse">Loading agent scopes…</div>';
+        return;
+      }
+
+      if (state === 'unauthorized') {
+        if (badge) badge.innerText = 'SIGN-IN REQUIRED';
+        list.innerHTML = `
+          <div class="px-3 py-3 text-[10px] text-outline font-mono flex items-start gap-2">
+            <span class="material-symbols-outlined text-[14px] text-amber-400">lock</span>
+            <span>Sign in to load the registered agent scopes for this workspace.</span>
+          </div>`;
+        return;
+      }
+
+      const rows = [];
+
+      // Global option always exists so the menu is never a dead end.
+      rows.push({
+        scopeId: 'all',
+        label: 'All Agent Scopes',
+        subtitle: 'Global mesh across every registered scope',
+        badge: 'GLOBAL',
+        dot: 'bg-cyan-400',
+        badgeClass: 'text-cyan-300 bg-cyan-500/10 border border-cyan-500/30',
+      });
+
+      headerScopes.forEach(scope => {
+        const scopeId = scope.scope_id;
+        if (!scopeId || scopeId === 'all') return;
+        const isShared = scope.scope_type === 'shared';
+        const agent = headerAgentsById.get(scopeId)
+          || headerAgentsById.get(String(scopeId).replace(/^agent:/, ''));
+        const did = scopeDid(scopeId);
+        const mems = agent && typeof agent.memories === 'number' ? agent.memories : null;
+        const subtitle = did
+          ? `${did.substring(0, 26)}${did.length > 26 ? '…' : ''}`
+          : (scope.description || (isShared ? 'Collective memory pool' : 'Single agent workspace'));
+        rows.push({
+          scopeId,
+          label: scope.name || scopeDisplayName(scopeId),
+          subtitle,
+          badge: isShared ? 'SHARED' : (mems !== null ? `${mems} MEM` : 'AGENT'),
+          dot: isShared ? 'bg-amber-400' : 'bg-emerald-400',
+          badgeClass: isShared
+            ? 'text-amber-300 bg-amber-500/10 border border-amber-500/30'
+            : 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/30',
+        });
+      });
+
+      if (headerScopes.length === 0) {
+        rows.push({
+          scopeId: null,
+          label: 'No agent scopes registered yet',
+          subtitle: 'Scopes appear here as soon as an agent writes to this workspace',
+          badge: '',
+          dot: 'bg-slate-600',
+          badgeClass: 'text-outline',
+        });
+      }
+
+      if (badge) {
+        badge.innerText = headerScopes.length === 0
+          ? 'EMPTY'
+          : `${headerScopes.length} SCOPE${headerScopes.length === 1 ? '' : 'S'}`;
+      }
+
+      list.innerHTML = rows.map(row => {
+        const selected = row.scopeId !== null && row.scopeId === activeAgentScopeFilter;
+        const base = 'w-full text-left px-3 py-1.5 flex items-center justify-between gap-2 transition-colors';
+        const look = row.scopeId === null
+          ? 'cursor-default opacity-70'
+          : selected
+            ? 'bg-surface-container-high cursor-pointer'
+            : 'hover:bg-surface-container-high cursor-pointer';
+        const attrs = row.scopeId === null
+          ? 'aria-disabled="true"'
+          : `data-scope-id="${row.scopeId}" role="option" aria-selected="${selected}"`;
+        const did = row.scopeId ? scopeDid(row.scopeId) : '';
+        return `
+          <button type="button" class="${base} ${look}" ${attrs} data-scope-did="${did}" data-scope-label="${row.label.replace(/"/g, '&quot;')}" data-scope-badge="${row.badge}" data-scope-subtitle="${row.subtitle.replace(/"/g, '&quot;')}">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 shrink-0 rounded-full ${row.dot}"></span>
+              <span class="flex flex-col min-w-0">
+                <span class="font-bold ${selected ? 'text-cyan-300' : 'text-white'} truncate">${row.label}</span>
+                <span class="text-[8px] text-outline truncate">${row.subtitle}</span>
+              </span>
+            </span>
+            ${row.badge ? `<span class="text-[8px] px-1 shrink-0 ${row.badgeClass}">${row.badge}</span>` : ''}
+          </button>`;
+      }).join('');
+
+      if (!list.dataset.bound) {
+        list.addEventListener('click', (event) => {
+          const btn = event.target.closest('button[data-scope-id]');
+          if (!btn) return;
+          selectHeaderScope(
+            btn.getAttribute('data-scope-id'),
+            btn.getAttribute('data-scope-label'),
+            btn.getAttribute('data-scope-did') || '',
+          );
+        });
+        list.dataset.bound = '1';
+      }
+    }
+
+    async function loadHeaderScopeOptions() {
+      renderHeaderScopeList('loading');
+      try {
+        const [scopeRes, agentRes] = await Promise.all([
+          fetch('/api/scopes'),
+          fetch('/api/agents'),
+        ]);
+        if (scopeRes.status === 401 || agentRes.status === 401) {
+          renderHeaderScopeList('unauthorized');
+          return;
+        }
+        const scopeJson = scopeRes.ok ? await scopeRes.json() : { scopes: [] };
+        const agentJson = agentRes.ok ? await agentRes.json() : { agents: [] };
+        headerScopes = Array.isArray(scopeJson.scopes) ? scopeJson.scopes : [];
+        headerAgentsById = new Map();
+        (Array.isArray(agentJson.agents) ? agentJson.agents : []).forEach(agent => {
+          const id = agent.agent_id || agent.id;
+          if (!id) return;
+          headerAgentsById.set(id, agent);
+          headerAgentsById.set(String(id).replace(/^agent:/, ''), agent);
+        });
+        // A previously selected scope can disappear when the registry changes.
+        if (activeAgentScopeFilter !== 'all' && !headerScopes.some(s => s.scope_id === activeAgentScopeFilter)) {
+          activeAgentScopeFilter = 'all';
+          const labelEl = document.getElementById('header-active-scope-label');
+          if (labelEl) labelEl.innerText = 'All Agent Scopes';
+        }
+        renderHeaderScopeList('ready');
+      } catch (err) {
+        console.warn('Failed to load agent scopes:', err);
+        renderHeaderScopeList('unauthorized');
+      }
+    }
+    window.loadHeaderScopeOptions = loadHeaderScopeOptions;
 
     function selectHeaderScope(scopeId, label, did) {
       activeAgentScopeFilter = scopeId;
       const dd = document.getElementById('header-scope-dropdown');
       if (dd) dd.classList.add('hidden');
+      const btn = document.getElementById('btn-header-scope-selector');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
 
       const labelEl = document.getElementById('header-active-scope-label');
-      if (labelEl) labelEl.innerText = label;
+      if (labelEl) labelEl.innerText = label || scopeDisplayName(scopeId);
 
+      const resolvedDid = did || scopeDid(scopeId);
       const didEl = document.getElementById('header-actor-did');
-      if (didEl && did) {
-        didEl.innerText = `${did.substring(0, 18)}...`;
-        didEl.title = did;
+      if (didEl && resolvedDid) {
+        didEl.innerText = `${resolvedDid.substring(0, 18)}...`;
+        didEl.title = resolvedDid;
       }
 
-      // Sync the ribbon selector if present
+      // Keep the ribbon selector in step with the header, then re-render so the
+      // selected row is marked without a second source of truth.
       const ribbonSel = document.getElementById('graph-scope-selector');
-      if (ribbonSel) ribbonSel.value = scopeId;
-
-      // Filter active views by selected agent scope
-      applyScopeFilterAcrossViews(scopeId);
-      if (typeof loadGraphData === 'function') {
-        loadGraphData(scopeId);
+      if (ribbonSel && ribbonSel.value !== scopeId) {
+        const known = Array.from(ribbonSel.options).some(o => o.value === scopeId);
+        if (known) ribbonSel.value = scopeId;
       }
+      renderHeaderScopeList('ready');
+
+      applyScopeFilterAcrossViews(scopeId);
+      loadGraphData(scopeId);
     }
     window.selectHeaderScope = selectHeaderScope;
 
@@ -16696,7 +16804,10 @@
     }
 
     window.changeGraphScope = function(scope) {
-      loadGraphData(scope);
+      // One code path: the header menu, the ribbon dropdown and the scope
+      // filters all funnel through selectHeaderScope so their state cannot
+      // disagree.
+      selectHeaderScope(scope, scopeDisplayName(scope), scopeDid(scope));
     };
 
     async function loadGraphData(scope = 'all') {
@@ -16998,6 +17109,7 @@
       await loadLayoutConfigFromServer();
       await loadScopes();
       await loadAgents();
+      await loadHeaderScopeOptions();
       await loadGraphData('all');
       if (window.loadSupermemoryNamespaces) window.loadSupermemoryNamespaces();
 
@@ -17015,6 +17127,7 @@
           _liveUpdateTimer = setTimeout(() => {
             loadScopes();
             loadAgents();
+            loadHeaderScopeOptions();
             const curScope = (typeof activeAgentScopeFilter !== 'undefined' && activeAgentScopeFilter)
               ? activeAgentScopeFilter
               : (document.getElementById('graph-scope-selector')?.value || 'all');
@@ -31149,7 +31262,7 @@ memory_extraction_submit
           <span class="material-symbols-outlined text-emerald-400 text-base shrink-0 mt-0.5">verified_user</span>
           <div>
             <b class="text-white block">Local-first authentication</b>
-            <span class="text-slate-400">Your session is held in an HttpOnly cookie with scrypt key derivation.</span>
+            <span class="text-slate-400">Your session is held in an HttpOnly cookie the browser cannot read.</span>
           </div>
         </aside>
       </section>
@@ -31171,9 +31284,11 @@ memory_extraction_submit
             </div>
           </div>
 
-          <!-- Auth0 Universal Login is the only identity broker. No password,
-               recovery, or sign-up form exists here: those live in the shared
-               tenant so one credential works across Shield, Cortex, and Console. -->
+          <!-- Auth0 Universal Login is the only identity broker. Google/GitHub
+               pin their social connection; the email button leaves the
+               connection unpinned so Auth0's hosted email/password database
+               login (with sign-up and recovery) is offered. No credential is
+               ever collected or stored by Cortex itself. -->
           <div class="space-y-2.5">
             <a id="google-sso-login-btn" href="/api/managed/oauth/google/authorize" class="w-full py-2.5 px-3 rounded-none bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
               <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
@@ -31190,12 +31305,23 @@ memory_extraction_submit
               </svg>
               <span>Continue with GitHub</span>
             </a>
+
+            <div class="relative flex py-0.5 items-center">
+              <div class="flex-grow border-t border-slate-800"></div>
+              <span class="flex-shrink mx-3 text-[9px] text-slate-500 uppercase tracking-wider">or continue with email</span>
+              <div class="flex-grow border-t border-slate-800"></div>
+            </div>
+
+            <a id="email-sso-login-btn" href="/api/managed/auth/auth0/authorize" class="w-full py-2.5 px-3 rounded-none bg-cyan-400 hover:bg-cyan-300 text-black font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_0_15px_rgba(34,211,238,0.25)]">
+              <span class="material-symbols-outlined text-[16px]">mail</span>
+              <span>Continue with Email</span>
+            </a>
           </div>
 
           <div id="cortex-auth-notice" class="hidden p-2 rounded-none border text-xs"></div>
 
           <p class="text-[10px] text-slate-500 leading-relaxed font-sans">
-            Authentication is handled by the shared Xibalba Auth0 tenant. Passwords, recovery, and second factors live there. Cortex stores no credential.
+            Email and password, recovery, and second factors are handled by the shared Xibalba Auth0 tenant — the same credential works in Shield and Console. Cortex stores no credential.
           </p>
         </form>
 

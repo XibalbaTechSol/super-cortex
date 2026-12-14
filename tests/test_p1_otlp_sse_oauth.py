@@ -350,6 +350,37 @@ def test_oauth_authorize_mode_direct_no_longer_bypasses_auth0(tmp_path, monkeypa
     assert urlparse(body["authorization_url"]).path.endswith("/authorize")
 
 
+def test_oauth_authorize_auth0_path_offers_email_login(tmp_path, monkeypatch):
+    """The email button hits /auth/auth0/authorize (no {provider} path param).
+
+    That route must resolve to provider "auth0" — Universal Login with no
+    connection pinned, which is what offers Auth0's hosted email/password
+    database login. It previously defaulted to Google, silently turning the
+    email path into a Google sign-in. Social paths stay connection-pinned.
+    """
+    monkeypatch.setenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "x" * 40)
+    client = _local_client(tmp_path)
+
+    resp = client.get("/api/managed/auth/auth0/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["provider"] == "auth0"
+    assert body["broker"] == "auth0"
+    params = parse_qs(urlparse(body["authorization_url"]).query)
+    assert "connection" not in params
+
+    resp = client.get("/api/managed/oauth/email/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provider"] == "auth0"
+    params = parse_qs(urlparse(resp.json()["authorization_url"]).query)
+    assert "connection" not in params
+
+    resp = client.get("/api/managed/oauth/google/authorize", params={"json": "1"})
+    assert resp.status_code == 200, resp.text
+    params = parse_qs(urlparse(resp.json()["authorization_url"]).query)
+    assert params["connection"] == ["google-oauth2"]
+
+
 def test_session_exchange_body_has_no_token(tmp_path, monkeypatch):
     claims = {"email": "ada@example.com", "sub": "auth0|ada-1",
               "user_metadata": {"full_name": "Ada"}, "app_metadata": {"provider": "google"}}
