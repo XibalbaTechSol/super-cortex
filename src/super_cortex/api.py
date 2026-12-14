@@ -4309,6 +4309,12 @@ em {{ color: #94a3b8; }}
                 organization=str(body.get("organization") or ""),
                 message=str(body.get("message") or ""),
             )
+            res["email_delivered"] = managed.send_contact_email(
+                name=str(body.get("name") or ""),
+                email=str(body.get("email") or ""),
+                organization=str(body.get("organization") or ""),
+                message=str(body.get("message") or ""),
+            )
             return JSONResponse(res)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
