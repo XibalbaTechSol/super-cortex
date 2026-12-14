@@ -964,6 +964,7 @@
           <span class="text-slate-400 text-[8px] font-bold uppercase tracking-wider hidden sm:inline">SCOPE:</span>
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#00ffa3] animate-pulse"></span>
           <span id="header-active-scope-label" class="text-cyan-300 font-bold tracking-wider text-[10px] truncate max-w-[80px] lg:max-w-[110px]">All Agent Scopes</span>
+          <span id="header-actor-did" class="hidden lg:inline text-[8px] text-slate-500 truncate max-w-[90px]" title=""></span>
           <span class="material-symbols-outlined text-[13px] text-cyan-400 -mr-0.5">arrow_drop_down</span>
         </button>
 
@@ -974,91 +975,7 @@
             <span id="header-scope-count-badge" class="text-secondary-container text-[8px]">8 REGISTERED</span>
           </div>
           <div id="header-scope-list" class="py-1 max-h-80 overflow-y-auto">
-            <!-- All Scopes Option -->
-            <button onclick="selectHeaderScope('all', 'All Agent Scopes', 'did:integrity:mesh')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
-                <span class="font-bold text-white group-hover:text-primary-container">All Agent Scopes (Global)</span>
-              </div>
-              <span class="text-[8px] text-outline">GLOBAL MESH</span>
-            </button>
-            <!-- Hermes Prime -->
-            <button onclick="selectHeaderScope('agent:hermes', 'Hermes Prime', 'did:integrity:68fed1331613937555a59398223e8e87520a87dd0305aac4fd7ecdc32a14a861')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-secondary-container"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-secondary-container">Hermes Prime (Quant)</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:68fed133...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-secondary-container bg-secondary-container/10 px-1 rounded-none">ED25519</span>
-            </button>
-            <!-- Antigravity Controller -->
-            <button onclick="selectHeaderScope('agent:agy', 'Antigravity (AGY)', 'did:integrity:agy-system-controller')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-primary-container">Antigravity Controller</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:agy-system...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-primary-container bg-primary-container/10 px-1 rounded-none">SWARM</span>
-            </button>
-            <!-- Claude Code CLI -->
-            <button onclick="selectHeaderScope('agent:claude', 'Claude Code', 'did:integrity:claude-code-dev')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-[#ddb7ff]"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-[#ddb7ff]">Claude Code CLI</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:claude-code...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-[#ddb7ff] bg-purple-500/10 px-1 rounded-none">CLI</span>
-            </button>
-            <!-- Xibalba Cortex Engine -->
-            <button onclick="selectHeaderScope('agent:cortex', 'Xibalba Cortex', 'did:integrity:xibalba-cortex-engine')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-emerald-400">Xibalba Cortex</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:xibalba-cortex...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-emerald-400 bg-emerald-500/10 px-1 rounded-none">GRAPH</span>
-            </button>
-            <!-- Cursor IDE Composer -->
-            <button onclick="selectHeaderScope('agent:cursor', 'Cursor IDE', 'did:integrity:cursor-composer-agent')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-[#38bdf8]"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-[#38bdf8]">Cursor Composer</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:cursor-composer...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-[#38bdf8] bg-sky-500/10 px-1 rounded-none">IDE</span>
-            </button>
-            <!-- Xibalba Shield -->
-            <button onclick="selectHeaderScope('agent:shield', 'Xibalba Shield', 'did:integrity:xibalba-shield-monitor')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-rose-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-rose-400">Xibalba Shield</span>
-                  <span class="text-[8px] text-outline truncate">did:integrity:shield-monitor...</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-rose-400 bg-rose-500/10 px-1 rounded-none">DEFENSE</span>
-            </button>
-            <!-- Shared Memory Fabric -->
-            <button onclick="selectHeaderScope('shared', 'Shared Memory Fabric', 'did:integrity:shared-fabric')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
-              <div class="flex items-center gap-2 truncate">
-                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                <div class="flex flex-col truncate">
-                  <span class="font-bold text-white group-hover:text-amber-400">Shared Memory Fabric</span>
-                  <span class="text-[8px] text-outline truncate">Collective Agent Pool</span>
-                </div>
-              </div>
-              <span class="text-[8px] text-amber-400 bg-amber-500/10 px-1 rounded-none">SHARED</span>
-            </button>
+            <!-- Populated dynamically from /api/agents by populateHeaderScopeList() -->
           </div>
         </div>
       </div>
@@ -13910,10 +13827,49 @@
     let activeAgentScopeFilter = 'all';
     let graphLegendOpen = false;
 
+    function populateHeaderScopeList(agents) {
+      const list = document.getElementById('header-scope-list');
+      if (!list) return;
+      const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      const dotColors = ['#22d3ee', '#34d399', '#a78bfa', '#f59e0b', '#fb7185', '#38bdf8', '#2dd4bf', '#818cf8'];
+      let html = `<button onclick="selectHeaderScope('all', 'All Agent Scopes', 'did:integrity:mesh')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
+              <div class="flex items-center gap-2 truncate">
+                <span class="w-2 h-2 rounded-full bg-primary-container"></span>
+                <span class="font-bold text-white group-hover:text-primary-container">All Agent Scopes (Global)</span>
+              </div>
+              <span class="text-[8px] text-outline">GLOBAL MESH</span>
+            </button>`;
+      (agents || []).forEach((a, idx) => {
+        const scopeId = a.default_scope_id || (String(a.agent_id || '').startsWith('did:') ? a.agent_id : `agent:${a.agent_id}`);
+        const label = a.name || a.agent_id || scopeId;
+        const did = a.agent_did || a.did || (String(a.agent_id || '').startsWith('did:') ? a.agent_id : '');
+        const badge = String(a.client_type || 'AGENT').toUpperCase();
+        const dot = dotColors[idx % dotColors.length];
+        html += `<button onclick="selectHeaderScope('${esc(scopeId)}', '${esc(label)}', '${esc(did)}')" class="w-full text-left px-3 py-1.5 hover:bg-surface-container-high flex items-center justify-between group transition-colors">
+              <div class="flex items-center gap-2 truncate">
+                <span class="w-2 h-2 rounded-full" style="background:${dot}"></span>
+                <div class="flex flex-col truncate">
+                  <span class="font-bold text-white">${esc(label)}</span>
+                  <span class="text-[8px] text-outline truncate">${esc(did || scopeId)}</span>
+                </div>
+              </div>
+              <span class="text-[8px] text-outline bg-surface-container-high px-1 rounded-none">${esc(badge)}</span>
+            </button>`;
+      });
+      list.innerHTML = html;
+      const badge = document.getElementById('header-scope-count-badge');
+      if (badge) badge.innerText = `${(agents || []).length} REGISTERED`;
+    }
+    window.populateHeaderScopeList = populateHeaderScopeList;
+
     function toggleHeaderScopeDropdown(e) {
       if (e) e.stopPropagation();
       const dd = document.getElementById('header-scope-dropdown');
-      if (dd) dd.classList.toggle('hidden');
+      if (dd) {
+        const opening = dd.classList.contains('hidden');
+        dd.classList.toggle('hidden');
+        if (opening && typeof loadAgents === 'function') loadAgents();
+      }
     }
     window.toggleHeaderScopeDropdown = toggleHeaderScopeDropdown;
 
@@ -13931,9 +13887,9 @@
         didEl.title = did;
       }
 
-      // Sync the ribbon selector if present
+      // Sync the ribbon selector if present and it has this scope as an option
       const ribbonSel = document.getElementById('graph-scope-selector');
-      if (ribbonSel) ribbonSel.value = scopeId;
+      if (ribbonSel && [...ribbonSel.options].some(o => o.value === scopeId)) ribbonSel.value = scopeId;
 
       // Filter active views by selected agent scope
       applyScopeFilterAcrossViews(scopeId);
@@ -13960,7 +13916,7 @@
             mesh.visible = true;
           } else if (nodeScope === targetScope || nodeScope === scopeId.toLowerCase() || (targetScope === 'shared' && nodeScope === 'shared')) {
             mesh.visible = true;
-          } else if (data.type === 'hub' || (data.type === 'agent_hub' && (data.agent_id === targetScope || data.id === `hub_agent_${targetScope}`))) {
+          } else if (data.type === 'agent_hub' && (data.agent_id === targetScope || data.id === `hub_agent_${targetScope}`)) {
             mesh.visible = true;
           } else {
             mesh.visible = false;
@@ -16827,6 +16783,7 @@
           const data = await resp.json();
           const agents = data.agents || [];
           renderAgentsTable(agents);
+          populateHeaderScopeList(agents);
         }
       } catch (err) {
         console.warn("Failed to load agents:", err);
