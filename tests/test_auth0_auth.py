@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from super_cortex.auth0_auth import Auth0Error, Auth0Verifier
+from xibalba_auth0 import Auth0Error, Auth0Verifier
 
 
 def test_auth0_verifier_builds_google_and_github_urls() -> None:
