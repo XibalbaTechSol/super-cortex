@@ -65,6 +65,10 @@ ROLE_AGENT = "agent"
 ROLE_OPERATOR = "operator"
 WILDCARD = "*"
 
+# Reserved path segment: the engine resolves it to the caller's own subject namespace. A real
+# namespace with this name would be unreachable, so it cannot be configured either.
+RESERVED_SELF = "self"
+
 # A namespace is one path segment. `fullmatch` matters: with `match` and a `$` anchor,
 # "agent-agy\n" is accepted, and a trailing newline is enough to create a namespace that
 # looks identical in a listing and compares unequal in an allowlist.
@@ -195,10 +199,16 @@ def _parse(path: Path) -> dict[str, Principal]:
     for namespace in shared:
         if not NAMESPACE_RE.fullmatch(namespace):
             raise PrincipalError(f"principals file {path} 'shared' has an invalid namespace {namespace!r}")
+        if namespace == RESERVED_SELF:
+            raise PrincipalError(
+                f"principals file {path} names {RESERVED_SELF!r} as shared, but that segment is "
+                "reserved for the per-principal self resolution"
+            )
     shared_set = set(shared)
 
     registry: dict[str, Principal] = {}
     ids: set[str] = set()
+    subjects: dict[str, str] = {}
     owner_of: dict[str, str] = {}
 
     for index, entry in enumerate(entries):
@@ -230,6 +240,12 @@ def _parse(path: Path) -> dict[str, Principal]:
         if role == ROLE_AGENT:
             if not isinstance(subject, str) or not subject.startswith("did:integrity:"):
                 raise PrincipalError(f"{where} an agent principal needs a did:integrity: subject")
+            if subject in subjects:
+                raise PrincipalError(
+                    f"{where} reuses the subject already bound to {subjects[subject]!r}; two tokens "
+                    "must not share one subject's memory"
+                )
+            subjects[subject] = pid
         elif subject not in (None, ""):
             raise PrincipalError(f"{where} an operator principal must not name a subject")
 
@@ -248,6 +264,11 @@ def _parse(path: Path) -> dict[str, Principal]:
                     )
                 if not NAMESPACE_RE.fullmatch(namespace):
                     raise PrincipalError(f"{where} {namespace!r} is not a valid namespace")
+                if namespace == RESERVED_SELF:
+                    raise PrincipalError(
+                        f"{where} {namespace!r} is reserved for the per-principal self resolution "
+                        "and cannot be assigned"
+                    )
                 if namespace in shared_set:
                     continue  # shared on purpose; more than one agent may list it
                 claimed = owner_of.get(namespace)
@@ -274,6 +295,14 @@ def _parse(path: Path) -> dict[str, Principal]:
         raise PrincipalError(
             f"principals file {path} defines no operator principal; mirror and backfill "
             "workers cannot be authorized"
+        )
+    bootstrap = os.getenv("SUPER_CORTEX_ENGINE_API_KEY", "").strip()
+    if bootstrap and token_digest(bootstrap) in registry:
+        holder = registry[token_digest(bootstrap)].id
+        raise PrincipalError(
+            f"principals file {path} gives the engine's own SUPER_CORTEX_ENGINE_API_KEY to "
+            f"{holder!r}; that bootstrap secret sits in files every harness on this host can read, "
+            "so it must be retired rather than assigned to a principal"
         )
     # A derived namespace is implicitly owned, so naming it in another principal's list would
     # be a silent grant. Two passes, because it takes every subject to know every digest.

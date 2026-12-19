@@ -63,21 +63,50 @@ def create_app(
     api_key: str | None = None,
     allow_anonymous: bool = False,
     principals_path: str | None = None,
+    allow_legacy_key: bool | None = None,
 ) -> Starlette:
     key = api_key if api_key is not None else os.getenv("SUPER_CORTEX_ENGINE_API_KEY", "")
     registry = PrincipalRegistry(principals_path)
-    if not registry.configured() and not key and not allow_anonymous:
+    # The single-key path is a DOWNGRADE, not a compatibility nicety: it authenticates anyone
+    # holding a secret every harness on the host can read, and grants every namespace. So it is
+    # opt-in, never a fallback. Absent a principals file and this flag, the engine refuses to
+    # start rather than quietly reopening every corpus.
+    if allow_legacy_key is None:
+        allow_legacy_key = os.getenv(ALLOW_LEGACY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    if not registry.configured() and not allow_anonymous and not allow_legacy_key:
         raise RuntimeError(
-            f"no principals file at {registry.path} and no SUPER_CORTEX_ENGINE_API_KEY; "
-            "the engine has no way to identify a caller (or allow_anonymous=True for local tests)"
+            f"no principals file at {registry.path}: the engine has no way to decide who may read "
+            "which namespace. Write a principals file, or set "
+            f"{ALLOW_LEGACY_ENV}=1 to accept the single shared key again (allow_anonymous=True is "
+            "for local tests only)"
         )
     access_log = os.getenv(ACCESS_LOG_ENV, "") or str(registry.path.with_name("engine-access.log"))
+    audit_mode = os.getenv(AUDIT_MODE_ENV, "strict").strip().lower()
+    audit_limit = int(os.getenv(AUDIT_MAX_BYTES_ENV, str(32 * 1024 * 1024)))
     failures = {"audit": 0}
+    # One-way latch: once this process has seen a principals file, its disappearance is a fault,
+    # never a reason to fall back to the wildcard key.
+    state = {"ever_configured": registry.configured()}
 
-    def audit(principal: Principal | None, request: Request, namespace: str | None,
-              decision: str, reason: str, status: int) -> None:
-        """One line per decision. Best effort by design: see principals.py on availability."""
-        line = {
+    def _write(record: dict[str, Any]) -> bool:
+        line = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+        try:
+            with audit_lock:
+                _rotate(access_log, audit_limit)
+                fd = os.open(access_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                try:
+                    os.write(fd, line)
+                finally:
+                    os.close(fd)
+            return True
+        except OSError as exc:
+            failures["audit"] += 1
+            _log.warning("access log %s is unwritable (%s); the decision was not recorded", access_log, exc)
+            return audit_mode != "strict"
+
+    def _record(principal: Principal | None, request: Request, namespace: str | None,
+                decision: str, reason: str, status: int) -> dict[str, Any]:
+        return {
             "ts": round(time.time(), 3),
             "principal": principal.id if principal else None,
             "role": principal.role if principal else None,
@@ -89,17 +118,27 @@ def create_app(
             "reason": reason,
             "status": status,
         }
-        try:
-            with open(access_log, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(line, sort_keys=True) + "\n")
-        except OSError as exc:
-            failures["audit"] += 1
-            _log.warning("access log %s is unwritable (%s); decision was not recorded", access_log, exc)
+
+    def audit(principal: Principal | None, request: Request, namespace: str | None,
+              decision: str, reason: str, status: int) -> bool:
+        """Record one decision. Returns False when a strict-mode record could not be written."""
+        return _write(_record(principal, request, namespace, decision, reason, status))
 
     def authenticate(request: Request) -> Principal | JSONResponse:
         """A Principal, or the denial response to return (401/503)."""
         header = request.headers.get("authorization", "")
-        if registry.configured():
+        configured = registry.configured()
+        if configured:
+            state["ever_configured"] = True
+        elif state["ever_configured"]:
+            # The file was here a moment ago. Do not downgrade; report the fault.
+            audit(None, request, None, "deny", "principals_file_disappeared", 503)
+            return JSONResponse(
+                {"error": "the principals file disappeared while the engine was running; "
+                          "refusing every request until it is restored"},
+                status_code=503,
+            )
+        if configured:
             try:
                 principal = registry.authenticate(header)
             except PrincipalError as exc:
@@ -112,8 +151,7 @@ def create_app(
                 audit(None, request, None, "deny", "unknown_token", 401)
                 return JSONResponse({"error": "unauthorized"}, status_code=401)
             return principal
-        # Legacy single-key mode. Kept only so that deploying this code alone changes no
-        # behaviour; passing a principals file switches the engine to per-namespace scope.
+        # Opt-in legacy single-key mode (see the note at the top of create_app).
         if not key:
             return Principal(id="anonymous", role=ROLE_OPERATOR, subject=None, namespaces=("*",))
         if not (header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), key)):
@@ -142,6 +180,23 @@ def create_app(
                         {"error": "unknown, expired, or already submitted claim"}, status_code=409
                     )
                 ns = found["namespace"]
+                if (found.get("expires_at") or "") <= datetime.now(timezone.utc).isoformat():
+                    audit(principal, request, ns, "deny", "claim_expired", 409)
+                    return JSONResponse(
+                        {"error": "claim expired; its documents are back in the queue"}, status_code=409
+                    )
+                if not principal.is_operator and found.get("claimed_by") != principal.id:
+                    # A claim is a lease held by a principal, not a bearer capability. Without
+                    # this, any co-member of a shared namespace could submit into -- or release
+                    # -- another principal's claim. A claim with no recorded claimant (written
+                    # before this check existed) cannot be attributed, so it is refused here
+                    # rather than guessed.
+                    audit(principal, request, ns, "deny", "claim_belongs_to_another_principal", 403)
+                    return JSONResponse(
+                        {"error": f"claim {request.path_params['claim_id']!r} is not held by this "
+                                  "principal", "principal": principal.id, "namespace": ns},
+                        status_code=403,
+                    )
             if ns is not None:
                 if not NAMESPACE_RE.fullmatch(ns):
                     audit(principal, request, ns, "deny", "invalid_namespace_syntax", 400)
@@ -163,6 +218,15 @@ def create_app(
                          "principal": principal.id, "namespace": ns},
                         status_code=403,
                     )
+            # Durable-or-deny: the intent line is written BEFORE the handler touches the store, so
+            # a memory mutation cannot happen unrecorded. In strict mode an unwritable log refuses
+            # the request; best-effort mode counts the failure and proceeds, and /healthz shows it.
+            if not audit(principal, request, ns, "allow", f"{handler.__name__}:intent", 0):
+                return JSONResponse(
+                    {"error": "the access log is unwritable, so this request was refused rather "
+                              "than served unrecorded"},
+                    status_code=503,
+                )
             try:
                 response = await handler(request)
             except PermissionError as exc:
@@ -171,7 +235,10 @@ def create_app(
             except ValueError as exc:
                 audit(principal, request, ns, "deny", f"bad_request: {exc}", 400)
                 return JSONResponse({"error": str(exc)}, status_code=400)
-            audit(principal, request, ns, "allow", handler.__name__, response.status_code)
+            # Outcome line: the mutation already happened, so a failure here cannot be undone by
+            # refusing. It is counted and published, and a missing outcome next to a matching
+            # intent line is the visible signature.
+            audit(principal, request, ns, "allow", f"{handler.__name__}:outcome", response.status_code)
             return response
 
         return wrapped
