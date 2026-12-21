@@ -567,6 +567,18 @@ class ManagedControl:
 
         raw_token = "sc_live_" + secrets.token_urlsafe(28)
         label = f"{req['agent_name']}@{req['device_name']} ({req['agent_did'][:26]}...)"
+        # Pairing is an identity ingest: one canonical DID, one display name,
+        # one tenant. Reject with a shape message instead of storing a row
+        # that no fleet projection can resolve.
+        from .identity_ontology import validate_agent_registration
+
+        agent_identity = validate_agent_registration(
+            {
+                "did": req["agent_did"],
+                "display_name": f"{req['agent_name']} ({req['device_name']})",
+                "tenant_id": tenant["id"],
+            }
+        )
         if self.provenance_store is not None:
             try:
                 from .models import TenantPlan, TenantRecord
@@ -586,9 +598,11 @@ class ManagedControl:
                 )
                 self.provenance_store.register_agent(
                     agent_id=req["agent_name"],
-                    name=f"{req['agent_name']} ({req['device_name']})",
+                    name=agent_identity["display_name"],
                     default_scope_id=f"agent:{req['agent_name']}",
                     client_type="paired_device",
+                    did=agent_identity["did"],
+                    tenant_id=agent_identity["tenant_id"],
                 )
             except Exception as exc:
                 log.warning("Could not register paired agent in ProvenanceStore: %s", exc)

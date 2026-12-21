@@ -196,7 +196,9 @@ class ProvenanceStore:
                     client_type TEXT NOT NULL,
                     status TEXT NOT NULL,
                     last_active_at TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    did TEXT,
+                    tenant_id TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS providers (
@@ -283,6 +285,14 @@ class ProvenanceStore:
                 conn.execute("ALTER TABLE memories ADD COLUMN memory_type TEXT NOT NULL DEFAULT 'semantic'")
             except Exception:
                 pass
+            # Agent identity columns (ontology v0.7 registration gate). Legacy
+            # rows stay NULL: an unclaimed identity is not another tenant's.
+            for column in ("did TEXT", "tenant_id TEXT"):
+                try:
+                    conn.execute(f"ALTER TABLE agents ADD COLUMN {column}")
+                except Exception:
+                    pass
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_tenant ON agents(tenant_id)")
 
             # Provision Super-Cortex v2 Dual-Plane Bitemporal + StateSMT tables alongside v1
             from .bitemporal_store import init_v2_schema
@@ -1614,14 +1624,16 @@ class ProvenanceStore:
         with self._get_conn() as conn:
             conn.execute(
                 """
-                INSERT INTO agents (agent_id, name, default_scope_id, client_type, status, last_active_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO agents (agent_id, name, default_scope_id, client_type, status, last_active_at, created_at, did, tenant_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(agent_id) DO UPDATE SET
                     name = excluded.name,
                     default_scope_id = excluded.default_scope_id,
                     client_type = excluded.client_type,
                     status = excluded.status,
-                    last_active_at = excluded.last_active_at
+                    last_active_at = excluded.last_active_at,
+                    did = COALESCE(excluded.did, agents.did),
+                    tenant_id = COALESCE(excluded.tenant_id, agents.tenant_id)
                 """,
                 (
                     agent.agent_id,
@@ -1631,6 +1643,8 @@ class ProvenanceStore:
                     agent.status,
                     agent.last_active_at,
                     agent.created_at,
+                    agent.did,
+                    agent.tenant_id,
                 ),
             )
             conn.commit()
@@ -1639,7 +1653,7 @@ class ProvenanceStore:
         """List all registered agents."""
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "SELECT agent_id, name, default_scope_id, client_type, status, last_active_at, created_at FROM agents ORDER BY created_at ASC"
+                "SELECT agent_id, name, default_scope_id, client_type, status, last_active_at, created_at, did, tenant_id FROM agents ORDER BY created_at ASC"
             )
             rows = cursor.fetchall()
 
@@ -1652,6 +1666,8 @@ class ProvenanceStore:
                 status=r["status"],
                 last_active_at=r["last_active_at"],
                 created_at=r["created_at"],
+                did=r["did"],
+                tenant_id=r["tenant_id"],
             )
             for r in rows
         ]
@@ -1660,7 +1676,7 @@ class ProvenanceStore:
         """Get an agent by id."""
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "SELECT agent_id, name, default_scope_id, client_type, status, last_active_at, created_at FROM agents WHERE agent_id = ?",
+                "SELECT agent_id, name, default_scope_id, client_type, status, last_active_at, created_at, did, tenant_id FROM agents WHERE agent_id = ?",
                 (agent_id,),
             )
             r = cursor.fetchone()
@@ -1674,6 +1690,8 @@ class ProvenanceStore:
                 status=r["status"],
                 last_active_at=r["last_active_at"],
                 created_at=r["created_at"],
+                did=r["did"],
+                tenant_id=r["tenant_id"],
             )
 
     def touch_agent_active(self, agent_id: str) -> None:

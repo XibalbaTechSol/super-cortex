@@ -34,6 +34,11 @@ class AgentRecord(BaseModel):
     status: str = "active"
     last_active_at: str = Field(default_factory=utc_now_iso)
     created_at: str = Field(default_factory=utc_now_iso)
+    # Integrity identity: one canonical DID and one tenant when asserted.
+    # Legacy rows predate the columns and stay None rather than being
+    # silently assigned to whichever tenant reads them first.
+    did: str | None = None
+    tenant_id: str | None = None
 
 
 class MemoryRecord(BaseModel):

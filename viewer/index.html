@@ -3492,6 +3492,7 @@
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-secondary-container text-base">smart_toy</span>
             <span class="font-bold text-white text-xs uppercase tracking-wider">Connected AI Agent Fleet</span>
+            <span id="agents-tenant-label" class="text-[9px] px-1.5 py-0.5 bg-secondary-container/10 border border-secondary-container/30 text-secondary-container uppercase">WORKSPACE</span>
           </div>
           <span class="text-[10px] text-outline">AUTO-DISCOVERED VIA MCP</span>
         </div>
@@ -3500,8 +3501,9 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead>
               <tr class="border-b border-outline-variant/30 text-[10px] text-outline uppercase bg-surface-container-low">
-                <th class="p-2">Agent ID</th>
+                <th class="p-2">Agent ID / DID</th>
                 <th class="p-2">Name</th>
+                <th class="p-2">Tenant</th>
                 <th class="p-2">Client Type</th>
                 <th class="p-2">Default Memory Scope</th>
                 <th class="p-2">Status</th>
@@ -4749,7 +4751,7 @@
             <span class="text-outline">ACTIVE SEATS:</span> <strong id="team-seats-count" class="text-indigo-400">1 / 10</strong>
           </div>
           <div class="bg-surface-container-low px-3 py-1.5 border border-outline-variant/30 rounded-none">
-            <span class="text-outline">TENANT:</span> <strong id="team-tenant-label" class="text-cyan-300">tenant_xibalba_core</strong>
+            <span class="text-outline">TENANT:</span> <strong id="team-tenant-label" class="text-cyan-300">current workspace</strong>
           </div>
           <div class="bg-surface-container-low px-3 py-1.5 border border-outline-variant/30 rounded-none">
             <span class="text-outline">PLAN:</span> <strong class="text-emerald-400">ENTERPRISE TEAM</strong>
@@ -16940,40 +16942,61 @@
     };
 
     async function loadAgents() {
+      const label = document.getElementById('agents-tenant-label');
       try {
         const resp = await fetch('/api/agents');
         if (resp.ok) {
           const data = await resp.json();
           const agents = data.agents || [];
+          const workspace = data.tenant_id || data.primary_profile_id || '';
+          if (label && workspace) label.innerText = workspace;
           renderAgentsTable(agents);
+          return;
         }
+        if (label) label.innerText = resp.status === 401 ? 'SIGN-IN REQUIRED' : 'UNAVAILABLE';
+        renderAgentsTable([], resp.status === 401
+          ? 'Sign in to list the agents registered for this workspace.'
+          : `Agent registry returned HTTP ${resp.status}.`);
       } catch (err) {
         console.warn("Failed to load agents:", err);
+        if (label) label.innerText = 'OFFLINE';
+        renderAgentsTable([], 'Agent registry is unreachable.');
       }
     }
 
-    function renderAgentsTable(agents) {
+    function renderAgentsTable(agents, emptyMessage) {
       const tbody = document.getElementById('agents-table-body');
       if (!tbody) return;
       tbody.innerHTML = '';
+
+      if (!agents.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-outline text-[11px]">
+          ${escapeHtml(emptyMessage || 'No agents are registered for this workspace yet.')}
+        </td></tr>`;
+        return;
+      }
 
       agents.forEach(a => {
         const tr = document.createElement('tr');
         tr.className = "hover:bg-surface-container-low/50 transition-colors";
         tr.innerHTML = `
-          <td class="p-2 font-bold text-primary">${a.agent_id}</td>
-          <td class="p-2 text-white">${a.name}</td>
-          <td class="p-2 text-neutral-400 font-mono text-[11px]">${a.client_type}</td>
-          <td class="p-2 font-mono text-secondary-container text-[11px]">${a.default_scope_id}</td>
+          <td class="p-2 font-bold text-primary">
+            <div>${escapeHtml(a.agent_id || '')}</div>
+            ${a.did ? `<div class="text-[9px] text-outline font-mono truncate max-w-[220px]" title="${escapeHtml(a.did)}">${escapeHtml(a.did)}</div>` : ''}
+          </td>
+          <td class="p-2 text-white">${escapeHtml(a.name || '')}</td>
+          <td class="p-2 font-mono text-[10px] text-amber-300">${escapeHtml(a.tenant_id || '')}</td>
+          <td class="p-2 text-neutral-400 font-mono text-[11px]">${escapeHtml(a.client_type || '')}</td>
+          <td class="p-2 font-mono text-secondary-container text-[11px]">${escapeHtml(a.default_scope_id || '')}</td>
           <td class="p-2">
             <span class="inline-flex items-center gap-1 text-[9px] text-secondary-container bg-secondary-container/10 px-1.5 py-0.5 border border-secondary-container/30 uppercase font-bold">
               <span class="w-1.5 h-1.5 rounded-full bg-secondary-container animate-pulse"></span>
-              ${a.status}
+              ${escapeHtml(a.status || 'unknown')}
             </span>
           </td>
-          <td class="p-2 text-outline text-[10px] font-mono">${a.last_active_at ? a.last_active_at.substring(11, 19) : 'active'}</td>
+          <td class="p-2 text-outline text-[10px] font-mono">${a.last_active_at ? escapeHtml(String(a.last_active_at).substring(11, 19)) : 'active'}</td>
           <td class="p-2 text-right">
-            <button onclick="filterToScopeAndExplore('${a.default_scope_id}')" class="px-2 py-0.5 bg-surface-container-high hover:bg-primary-container hover:text-on-primary-container text-[9px] uppercase font-bold transition-colors">
+            <button onclick="filterToScopeAndExplore('${escapeHtml(a.default_scope_id || 'shared')}')" class="px-2 py-0.5 bg-surface-container-high hover:bg-primary-container hover:text-on-primary-container text-[9px] uppercase font-bold transition-colors">
               Scope 3D
             </button>
           </td>
