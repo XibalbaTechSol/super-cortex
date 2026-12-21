@@ -172,6 +172,46 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("tenant_id", 1), ("shared_memory_id", 1)), name="share_memory"),
         ),
     ),
+    "entities": CollectionSpec(
+        name="entities",
+        validator=_envelope(
+            required=("entity_id", "label"),
+            properties={
+                "entity_id": {"bsonType": "string", "minLength": 1},
+                "label": {"bsonType": "string", "minLength": 1},
+                "aliases": {"bsonType": "array"},
+                "evidence_links": {"bsonType": "array"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("label", 1)),
+                      name="ent_scope_label", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("entity_id", 1)),
+                      name="ent_scope_entity_id", unique=True),
+        ),
+    ),
+    "relations": CollectionSpec(
+        name="relations",
+        validator=_envelope(
+            required=("relation_id", "subject", "predicate", "object"),
+            properties={
+                "relation_id": {"bsonType": "string", "minLength": 1},
+                "subject": {"bsonType": "string", "minLength": 1},
+                "predicate": {"bsonType": "string", "minLength": 1},
+                "object": {"bsonType": "string", "minLength": 1},
+                "confidence": {"bsonType": ["double", "int", "long"]},
+                "evidence_links": {"bsonType": "array"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("relation_id", 1)),
+                      name="rel_scope_relation_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("subject", 1)),
+                      name="rel_scope_subject"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("object", 1)),
+                      name="rel_scope_object"),
+        ),
+    ),
     "namespaces": CollectionSpec(
         name="namespaces",
         validator=_envelope(

@@ -13,14 +13,28 @@ The second group is the memories surface (``save_memory`` through
 ``delete_memory``). Every query goes through the context's scope filter, so a
 memory id is only ever resolved inside the caller's tenant and namespaces, and
 the record fields map one-to-one onto the ``memories`` document.
+
+The third group is the entity/relation graph (``add_entity`` through
+``list_relations``). Nodes and edges are written into the store's default
+namespace and read across the context's namespaces.
 """
 
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any
 
-from ..models import EventRecord, LifecycleStatus, MemoryRecord, utc_now_iso
+from pymongo.errors import DuplicateKeyError
+
+from ..models import (
+    EntityRecord,
+    EventRecord,
+    LifecycleStatus,
+    MemoryRecord,
+    RelationRecord,
+    utc_now_iso,
+)
 from .provenance import ProvenanceRepository
 from .tenancy import TenantContext
 
@@ -49,6 +63,8 @@ class MongoStore:
         self._ctx = ctx
         self._provenance = ProvenanceRepository(db)
         self._memories = db["memories"]
+        self._entities = db["entities"]
+        self._relations = db["relations"]
         if namespace_id is not None:
             self._default_namespace = ctx.require_namespace(namespace_id)
         else:
@@ -345,4 +361,170 @@ class MongoStore:
             .limit(limit)
         )
         return [self._to_summary(document) for document in cursor]
+
+    # -- entities and relations ----------------------------------------------------------
+
+    def _find_entity(self, label: str) -> dict[str, Any] | None:
+        cursor = (
+            self._entities.find(self._ctx.query_filter({"label": label}), {"_id": 0})
+            .sort("created_at", 1)
+            .limit(1)
+        )
+        return next(iter(cursor), None)
+
+    def add_entity(
+        self,
+        label: str,
+        aliases: list[str] | None = None,
+        evidence_links: list[str] | None = None,
+    ) -> EntityRecord:
+        """Insert or merge an entity node, matching the SQLite ledger."""
+        aliases = aliases or []
+        evidence_links = evidence_links or []
+        now = utc_now_iso()
+        existing = self._find_entity(label)
+        if existing is None:
+            entity_id = f"ent_{uuid.uuid4().hex[:16]}"
+            document = self._ctx.stamp(
+                {
+                    "entity_id": entity_id,
+                    "namespace_id": self._default_namespace,
+                    "label": label,
+                    "aliases": aliases,
+                    "evidence_links": evidence_links,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+            try:
+                self._entities.insert_one(document)
+            except DuplicateKeyError:
+                # A concurrent writer won the label; merge into its node.
+                existing = self._find_entity(label)
+            else:
+                return EntityRecord(
+                    entity_id=entity_id,
+                    label=label,
+                    aliases=aliases,
+                    evidence_links=evidence_links,
+                    created_at=now,
+                )
+        merged_aliases = sorted(set(existing.get("aliases") or []) | set(aliases))
+        merged_evidence = sorted(set(existing.get("evidence_links") or []) | set(evidence_links))
+        self._entities.update_one(
+            self._ctx.query_filter({"entity_id": existing["entity_id"]}),
+            {
+                "$set": {
+                    "aliases": merged_aliases,
+                    "evidence_links": merged_evidence,
+                    "updated_at": now,
+                }
+            },
+        )
+        return EntityRecord(
+            entity_id=existing["entity_id"],
+            label=existing["label"],
+            aliases=merged_aliases,
+            evidence_links=merged_evidence,
+            created_at=existing["created_at"],
+        )
+
+    def add_relation(
+        self,
+        subject: str,
+        predicate: str,
+        object: str,
+        confidence: float = 1.0,
+        evidence_links: list[str] | None = None,
+    ) -> RelationRecord:
+        """Add a directed relation edge to this namespace's graph."""
+        evidence_links = evidence_links or []
+        relation_id = f"rel_{uuid.uuid4().hex[:16]}"
+        now = utc_now_iso()
+        self._relations.insert_one(
+            self._ctx.stamp(
+                {
+                    "relation_id": relation_id,
+                    "namespace_id": self._default_namespace,
+                    "subject": subject,
+                    "predicate": predicate,
+                    "object": object,
+                    "confidence": confidence,
+                    "evidence_links": evidence_links,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+        )
+        return RelationRecord(
+            relation_id=relation_id,
+            subject=subject,
+            predicate=predicate,
+            object=object,
+            confidence=confidence,
+            evidence_links=evidence_links,
+            created_at=now,
+        )
+
+    @staticmethod
+    def _to_relation_row(document: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "relation_id": document["relation_id"],
+            "subject": document["subject"],
+            "predicate": document["predicate"],
+            "object": document["object"],
+            "confidence": document.get("confidence", 1.0),
+            "evidence_links": document.get("evidence_links") or [],
+            "created_at": document["created_at"],
+        }
+
+    def get_neighbors(self, node: str, max_depth: int = 1) -> list[dict[str, Any]]:
+        """Relations where ``node`` is subject or object.
+
+        ``max_depth`` is kept for signature compatibility: the SQLite ledger
+        ignores it too, returning one hop only.
+        """
+        cursor = (
+            self._relations.find(
+                self._ctx.query_filter({"$or": [{"subject": node}, {"object": node}]}),
+                {"_id": 0},
+            )
+            .sort([("created_at", 1), ("relation_id", 1)])
+        )
+        return [self._to_relation_row(document) for document in cursor]
+
+    def delete_relation(self, relation_id: str) -> bool:
+        """Delete a relation edge inside the caller's scope."""
+        result = self._relations.delete_one(
+            self._ctx.query_filter({"relation_id": relation_id})
+        )
+        return result.deleted_count > 0
+
+    def list_relations(
+        self,
+        *,
+        subject: str | None = None,
+        predicate: str | None = None,
+        object: str | None = None,
+        limit: int = 250,
+    ) -> list[dict[str, Any]]:
+        """List relations, newest first, with optional endpoint filters."""
+        limit = max(0, int(limit))
+        if limit == 0:
+            return []
+        extra: dict[str, Any] = {}
+        if subject:
+            extra["subject"] = subject
+        if predicate:
+            extra["predicate"] = predicate
+        if object:
+            extra["object"] = object
+        cursor = (
+            self._relations.find(self._ctx.query_filter(extra), {"_id": 0})
+            .sort([("created_at", -1), ("relation_id", -1)])
+            .limit(limit)
+        )
+        return [self._to_relation_row(document) for document in cursor]
 
