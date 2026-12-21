@@ -358,6 +358,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         ),
         indexes=(
             IndexSpec((("model_key", 1),), name="embedding_model_key", unique=True),
+            IndexSpec((("index_name", 1),), name="embedding_model_index_name", unique=True),
         ),
     ),
     "schema_migrations": CollectionSpec(
