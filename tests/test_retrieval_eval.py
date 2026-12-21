@@ -152,8 +152,8 @@ def _corpus_db():
 def test_corpus_sampler_reads_only_the_callers_scope():
     ctx = TenantContext(tenant_id="t1", namespace_ids=frozenset({"ns1"}))
     corpus = sample_cortex_corpus(_corpus_db(), 10, ctx=ctx)
-    assert [d["id"] for d in corpus] == ["eval-m1", "eval-m8"]
-    assert corpus[0]["metadata"]["source"] == "cortex"
+    assert {d["id"] for d in corpus} == {"eval-m1", "eval-m8"}
+    assert all(d["metadata"]["source"] == "cortex" for d in corpus)
 
 
 def test_corpus_sampler_is_seeded_sized_and_stable():
