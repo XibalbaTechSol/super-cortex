@@ -235,7 +235,7 @@ def build_otlp_payload(spec: dict) -> dict:
 # Typer surface: super-cortex hosted ...
 # ---------------------------------------------------------------------------
 hosted_app = typer.Typer(
-    help="Hosted Super-Cortex (Render/Supabase) over REST/OTLP. "
+    help="Hosted Super-Cortex (Render/MongoDB) over REST/OTLP. "
          "Env: SUPER_CORTEX_URL, SUPER_CORTEX_API_KEY (bearer, env-only)."
 )
 _state: dict[str, Any] = {}

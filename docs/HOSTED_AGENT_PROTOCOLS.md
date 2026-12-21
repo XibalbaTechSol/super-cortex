@@ -10,7 +10,7 @@ is a deliberately small tenant-scoped subset.
 
 Hosted default-deny: tenant API key (`Authorization: Bearer sc_live_...` or
 `x-api-key`, scopes `memory:read` / `memory:write`), managed session, or
-Auth0/Supabase JWT. Tenant identity comes from the credential, never from
+Auth0 JWT. Tenant identity comes from the credential, never from
 client-supplied fields. Unauthenticated `/mcp` and `/a2a` return 401.
 Ingest rate limiting applies to both endpoints.
 

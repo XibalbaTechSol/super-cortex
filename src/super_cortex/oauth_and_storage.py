@@ -1,4 +1,4 @@
-"""Google & GitHub OAuth 2.0 PKCE providers and Render/Supabase durable SQLite snapshot sync."""
+"""Google & GitHub OAuth 2.0 PKCE providers and Render/MongoDB GridFS snapshot sync."""
 from __future__ import annotations
 
 import base64
