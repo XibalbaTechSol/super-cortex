@@ -16,17 +16,16 @@ services:
       - key: SUPER_CORTEX_DB_PATH
         value: /data/cortex-managed/provenance.db
       - key: CORTEX_MANAGED_STORAGE_BACKEND
-        value: supabase
+        value: mongodb
       - key: CORTEX_MANAGED_IDENTITY_BACKEND
-        value: supabase_auth
-      - key: SUPABASE_URL
-        value: https://ftspunijfgcbkuybobhf.supabase.co
-      - key: VITE_SUPABASE_URL
-        value: https://ftspunijfgcbkuybobhf.supabase.co
-      - key: VITE_SUPABASE_PUBLISHABLE_KEY
-        value: sb_publishable_ZZIA53qqwfRW-dMcH7Yrjg_0dInAgiq
-      - key: SUPABASE_JWT_AUDIENCE
-        value: authenticated
+        value: auth0
+      # Durable SQLite snapshot storage (MongoDB Atlas GridFS) and restore on boot.
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: super_cortex
+      - key: SUPER_CORTEX_SNAPSHOT_BUCKET
+        value: snapshots
       # Auth0 Universal Login (Google + GitHub), tenant shared with Shield.
       # Allowed Callback URL in Auth0 must include:
       #   <CORTEX_MANAGED_PUBLIC_URL>/api/managed/oauth/auth0/callback
@@ -53,8 +52,6 @@ services:
       - key: SUPER_CORTEX_SECRET_KEY
         sync: false
       - key: SUPER_CORTEX_SNAPSHOT_KEY
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: SUPER_CORTEX_OPERATOR_EMAILS
         sync: false

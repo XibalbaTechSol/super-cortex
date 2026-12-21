@@ -17,7 +17,7 @@ from super_cortex.connectors import SuperCortexConnectors
 from super_cortex.managed import ManagedConfig
 from super_cortex.memory import SuperCortex
 from super_cortex.models import ProviderRecord
-from super_cortex.oauth_and_storage import SupabaseSnapshotSync, require_https_supabase_url
+from super_cortex.oauth_and_storage import SnapshotObjectStore, SnapshotSync
 from super_cortex.secrets_at_rest import (
     SecretDecryptionError,
     SecretKeyMissing,
@@ -114,7 +114,7 @@ def test_snapshot_encrypted_manifest_and_restore(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
     db = _make_db(tmp_path / "provenance.db", provider_key="plaintext-provider-key")
     snap_dir = tmp_path / "snapshots"
-    sync = SupabaseSnapshotSync(snapshot_dir=snap_dir, hosted=True)
+    sync = SnapshotSync(snapshot_dir=snap_dir, hosted=True)
     res = sync.backup_database(db, "provenance.db")
     assert res["backed_up"] is True and res["encrypted"] is True
 
@@ -141,7 +141,7 @@ def test_tampered_snapshot_restore_rejected_live_db_untouched(tmp_path, monkeypa
     monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
     db = _make_db(tmp_path / "provenance.db")
     snap_dir = tmp_path / "snapshots"
-    sync = SupabaseSnapshotSync(snapshot_dir=snap_dir, hosted=True)
+    sync = SnapshotSync(snapshot_dir=snap_dir, hosted=True)
     assert sync.backup_database(db, "provenance.db")["backed_up"]
 
     live = _make_db(tmp_path / "live.db")
@@ -176,7 +176,7 @@ def test_tampered_snapshot_restore_rejected_live_db_untouched(tmp_path, monkeypa
 
 def test_snapshot_hosted_without_key_fail_closed(tmp_path):
     db = _make_db(tmp_path / "provenance.db")
-    sync = SupabaseSnapshotSync(snapshot_dir=tmp_path / "snap", hosted=True)
+    sync = SnapshotSync(snapshot_dir=tmp_path / "snap", hosted=True)
     with pytest.raises(SecretKeyMissing):
         sync.backup_database(db, "provenance.db")
     with pytest.raises(SecretKeyMissing):
@@ -184,25 +184,51 @@ def test_snapshot_hosted_without_key_fail_closed(tmp_path):
     assert not (tmp_path / "snap" / "provenance.db").exists()
 
 
-def test_anon_key_fallback_gone_and_https_enforced(tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key-must-not-be-used")
-    sync = SupabaseSnapshotSync(hosted=True)
-    assert sync.supabase_service_key == ""
+def test_snapshot_uses_mongodb_gridfs_when_configured(monkeypatch):
+    monkeypatch.delenv("SUPER_CORTEX_SNAPSHOT_DIR", raising=False)
+    monkeypatch.setenv("MONGODB_URI", "mongodb://127.0.0.1:27017")
+    sync = SnapshotSync(hosted=True)
+    assert sync.enabled is True
+    assert sync._object_store.backend_name == "mongodb_gridfs"
+
+
+def test_snapshot_without_backend_is_disabled(tmp_path, monkeypatch):
+    monkeypatch.delenv("SUPER_CORTEX_SNAPSHOT_DIR", raising=False)
+    monkeypatch.delenv("MONGODB_URI", raising=False)
+    sync = SnapshotSync(hosted=True)
     assert sync.enabled is False
     db = _make_db(tmp_path / "provenance.db")
+    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
     assert sync.backup_database(db, "provenance.db")["backed_up"] is False
 
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-role")
-    assert SupabaseSnapshotSync(hosted=True).enabled is True
 
-    with pytest.raises(ValueError):
-        require_https_supabase_url("http://example.supabase.co")
-    with pytest.raises(ValueError):
-        SupabaseSnapshotSync(supabase_url="http://example.supabase.co")
-    assert require_https_supabase_url("https://example.supabase.co/") == \
-        "https://example.supabase.co"
-    assert require_https_supabase_url("http://127.0.0.1:54321") == "http://127.0.0.1:54321"
+class _MemoryObjectStore(SnapshotObjectStore):
+    backend_name = "memory"
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def put(self, object_key: str, data: bytes, content_type: str) -> None:
+        self.objects[object_key] = data
+
+    def get(self, object_key: str) -> bytes | None:
+        return self.objects.get(object_key)
+
+
+def test_snapshot_roundtrip_with_pluggable_object_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
+    store = _MemoryObjectStore()
+    sync = SnapshotSync(object_store=store, hosted=True)
+    db = _make_db(tmp_path / "provenance.db")
+    res = sync.backup_database(db, "provenance.db")
+    assert res["backed_up"] is True and res["backend"] == "memory"
+    assert set(store.objects) == {"provenance.db", "provenance.db.manifest.json"}
+
+    out = sync.restore_database(tmp_path / "restored.db", "provenance.db")
+    assert out["restored"] is True
+    conn = sqlite3.connect(str(tmp_path / "restored.db"))
+    assert conn.execute("SELECT val FROM items WHERE id='k1'").fetchone()[0] == "v1"
+    conn.close()
 
 
 # ---------------------------------------------------------------------------

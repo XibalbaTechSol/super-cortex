@@ -21,7 +21,7 @@ from super_cortex.memory import SuperCortex
 from super_cortex.oauth_and_storage import (
     GitHubOAuthProvider,
     GoogleOAuthProvider,
-    SupabaseSnapshotSync,
+    SnapshotSync,
     generate_pkce,
     sign_oauth_state,
     verify_oauth_state,
@@ -115,7 +115,7 @@ def test_oauth_pkce_state_and_snapshot_sync(tmp_path: Path) -> None:
     conn.close()
 
     snap_dir = tmp_path / "snapshots"
-    sync = SupabaseSnapshotSync(snapshot_dir=snap_dir)
+    sync = SnapshotSync(snapshot_dir=snap_dir)
     backup_res = sync.backup_database(db_file, "source.db")
     assert backup_res["backed_up"] is True
     assert backup_res["bytes"] > 0
