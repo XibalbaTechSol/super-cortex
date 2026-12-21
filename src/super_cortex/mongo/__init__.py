@@ -11,6 +11,7 @@ from .fleet_repository import FleetRepository
 from .provenance import ProvenanceEvent, ProvenanceRepository
 from .repository import MemoryRepository
 from .scope_repository import ScopeRepository
+from .session_repository import SessionRepository
 from .schema import COLLECTIONS, CollectionSpec, IndexSpec, ensure_collections, ensure_indexes
 from .tenancy import TenantContext
 
@@ -24,6 +25,7 @@ __all__ = [
     "ProvenanceEvent",
     "ProvenanceRepository",
     "ScopeRepository",
+    "SessionRepository",
     "TenantContext",
     "ensure_collections",
     "ensure_indexes",
