@@ -8,6 +8,7 @@ source of truth yet.
 
 from .config import MongoConfig
 from .fleet_repository import FleetRepository
+from .provenance import ProvenanceEvent, ProvenanceRepository
 from .repository import MemoryRepository
 from .scope_repository import ScopeRepository
 from .schema import COLLECTIONS, CollectionSpec, IndexSpec, ensure_collections, ensure_indexes
@@ -20,6 +21,8 @@ __all__ = [
     "IndexSpec",
     "MemoryRepository",
     "MongoConfig",
+    "ProvenanceEvent",
+    "ProvenanceRepository",
     "ScopeRepository",
     "TenantContext",
     "ensure_collections",
