@@ -4,7 +4,7 @@ The local stdio MCP server (``server.py``, 44 tools) is a single-operator
 surface bound to a process subject. This module is the *hosted* counterpart:
 a deliberately small, tenant-scoped tool subset exposed over HTTPS behind the
 hosted default-deny auth middleware (tenant API key / managed session /
-Auth0 / Supabase JWT), plus a minimal A2A (Agent2Agent) JSON-RPC surface.
+Auth0 JWT), plus a minimal A2A (Agent2Agent) JSON-RPC surface.
 
 Integrity Protocol consumption:
 - Callers may present a ``did:integrity:`` agent identity; it is recorded in
@@ -623,7 +623,7 @@ class AgentProtocolHandlers:
                 "tenantApiKey": {"type": "http", "scheme": "bearer",
                                  "description": "Tenant API key (sc_live_...) as Bearer token."},
                 "session": {"type": "http", "scheme": "bearer",
-                            "description": "Managed session, Auth0, or Supabase JWT as Bearer token."},
+                            "description": "Managed session or Auth0 JWT as Bearer token."},
             },
             "security": [{"tenantApiKey": []}, {"session": []}],
             "supportsAuthenticatedExtendedCard": False,
