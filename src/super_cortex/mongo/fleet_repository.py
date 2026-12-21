@@ -80,7 +80,37 @@ class FleetRepository:
         )
         return agent.agent_id
 
+    _SURFACE_BY_SOURCE = {
+        "local-control-plane": "local",
+        "oracle-directory": "oracle",
+        "shield-store": "shield",
+        "cortex-roster": "cortex",
+        "userapi-ownership": "console",
+    }
+
     def upsert_membership(self, membership: FleetMembership) -> tuple[str, str]:
+        # A membership is a projection, so validate the graph it claims to be
+        # before writing it: one registration (DID, name, tenant) and one
+        # membership per (agent, tenant), with its evidence source stated.
+        from ..identity_ontology import (
+            validate_agent_registration,
+            validate_membership_projection,
+        )
+
+        agent = self._agents.find_one({"agent_id": membership.agent_id}, {"_id": 0})
+        if agent is not None:
+            validate_agent_registration(agent, tenant=membership.tenant_id)
+            surface = (
+                membership.observed_on
+                or self._SURFACE_BY_SOURCE.get(membership.asserted_by.value, "local")
+            )
+            validate_membership_projection(
+                [agent],
+                tenant=membership.tenant_id,
+                surface=surface,
+                state=membership.registration_state.value,
+                asserted_by=membership.asserted_by.value,
+            )
         self._memberships.update_one(
             {"agent_id": membership.agent_id, "tenant_id": membership.tenant_id},
             {"$set": {

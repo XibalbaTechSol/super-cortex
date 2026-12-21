@@ -410,6 +410,11 @@ def create_app(
             return JSONResponse(res)
 
     async def api_agents(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        # In hosted mode the workspace comes from the authenticated identity,
+        # never a constant: a hardcoded profile id made every agent appear to
+        # belong to tenant_xibalba_core and left other tenants' consoles empty.
+        workspace_id = str(identity["tenant_id"]) if identity else "tenant_xibalba_core"
         if request.method == "GET":
             raw_agents = cortex.list_agents()
             mems = cortex.store.list_memories(limit=5000)
@@ -427,10 +432,19 @@ def create_app(
             enriched = []
             for a in raw_agents:
                 aid = str(a.get("agent_id") or "")
+                # Rows registered before identity columns existed are not
+                # another tenant's: they are unclaimed and shown to the
+                # signed-in workspace. A row stamped with a different tenant
+                # stays out.
+                row_tenant = a.get("tenant_id")
+                if identity and row_tenant and row_tenant != workspace_id \
+                        and not _legacy_visible(identity):
+                    continue
                 enriched.append({
                     **a,
+                    "tenant_id": row_tenant or workspace_id,
                     "store_id": a.get("default_scope_id", "shared"),
-                    "profile_id": "tenant_xibalba_core",
+                    "profile_id": workspace_id,
                     "memories": mem_counts.get(aid, 0),
                     "sessions": sess_counts.get(aid, 0),
                     "last_seen_at": a.get("last_active_at"),
@@ -441,21 +455,32 @@ def create_app(
                 })
             return JSONResponse({
                 "agents": enriched,
+                "tenant_id": workspace_id,
                 "oracle_reachable": True,
-                "primary_profile_id": "tenant_xibalba_core",
+                "primary_profile_id": workspace_id,
             })
         elif request.method == "POST":
             body = await request.json()
-            agent_id = body.get("agent_id", "").strip()
-            name = body.get("name", "").strip()
+            agent_id = str(body.get("agent_id") or "").strip()
+            name = str(body.get("name") or "").strip()
             if not agent_id or not name:
                 return JSONResponse({"error": "agent_id and name are required"}, status_code=400)
-            res = cortex.register_agent(
-                agent_id=agent_id,
-                name=name,
-                default_scope_id=body.get("default_scope_id", "shared"),
-                client_type=body.get("client_type", "custom"),
-            )
+            did = body.get("did") or body.get("agent_did")
+            tenant_id = body.get("tenant_id") or (identity["tenant_id"] if identity else None)
+            try:
+                res = cortex.register_agent(
+                    agent_id=agent_id,
+                    name=name,
+                    default_scope_id=body.get("default_scope_id", "shared"),
+                    client_type=body.get("client_type", "custom"),
+                    did=did,
+                    tenant_id=tenant_id if did else None,
+                )
+            except ValueError as exc:
+                return JSONResponse(
+                    {"error": str(exc), "conforms": False, "shape": "agent-registration"},
+                    status_code=422,
+                )
             await broadcast_event("agent_registered", res)
             return JSONResponse(res)
 
@@ -2663,20 +2688,26 @@ def create_app(
     # -------------------------------------------------------------------------
     async def api_workspace_members(request: Request) -> JSONResponse:
         """List all members in the current workspace."""
-        tenant_id = request.query_params.get("tenant_id") or "tenant_xibalba_core"
+        identity = _identity(request)
+        # The workspace is the authenticated tenant. The query parameter only
+        # applies in local mode, where there is no identity to select one.
+        tenant_id = str(identity["tenant_id"]) if identity else (
+            request.query_params.get("tenant_id") or "tenant_xibalba_core"
+        )
         try:
             members = managed.list_workspace_members(tenant_id)
         except Exception:
             members = []
         if not members:
+            account = (identity or {}).get("account") or {}
             members = [
                 {
                     "id": "mem_default_owner",
                     "tenant_id": tenant_id,
-                    "account_id": "acc_xibalba_operator",
+                    "account_id": account.get("id") or "acc_xibalba_operator",
                     "role": "owner",
-                    "email": "operator@xibalba.solutions",
-                    "display_name": "Xibalba Lead Operator",
+                    "email": account.get("email") or "operator@xibalba.solutions",
+                    "display_name": account.get("display_name") or "Xibalba Lead Operator",
                     "status": "active",
                     "created_at": 1700000000.0,
                 }
@@ -2685,11 +2716,14 @@ def create_app(
 
     async def api_workspace_invite(request: Request) -> JSONResponse:
         """Invite a new member to the workspace."""
+        identity = _identity(request)
         body = await request.json()
-        tenant_id = str(body.get("tenant_id") or "tenant_xibalba_core")
+        tenant_id = str((identity or {}).get("tenant_id")
+                        or body.get("tenant_id") or "tenant_xibalba_core")
         email = str(body.get("email") or "").strip()
         role = str(body.get("role") or "member").strip()
-        inviter_id = str(body.get("inviter_account_id") or "acc_xibalba_operator")
+        inviter_id = str((identity or {}).get("account_id")
+                         or body.get("inviter_account_id") or "acc_xibalba_operator")
 
         if not email:
             return JSONResponse({"error": "email is required"}, status_code=400)
@@ -2721,15 +2755,20 @@ def create_app(
 
     async def api_workspace_remove_member(request: Request) -> JSONResponse:
         """Remove a member from the workspace."""
+        identity = _identity(request)
+        actor = (identity or {}).get("account_id") or "acc_xibalba_operator"
         if request.method == "DELETE":
             target_account_id = request.path_params.get("account_id", "")
-            tenant_id = request.query_params.get("tenant_id") or "tenant_xibalba_core"
-            actor_account_id = request.query_params.get("actor_account_id") or "acc_xibalba_operator"
+            tenant_id = str((identity or {}).get("tenant_id")
+                            or request.query_params.get("tenant_id") or "tenant_xibalba_core")
+            actor_account_id = str(actor)
         else:
             body = await request.json()
-            tenant_id = str(body.get("tenant_id") or "tenant_xibalba_core")
+            tenant_id = str((identity or {}).get("tenant_id")
+                            or body.get("tenant_id") or "tenant_xibalba_core")
             target_account_id = str(body.get("account_id") or "").strip()
-            actor_account_id = str(body.get("actor_account_id") or "acc_xibalba_operator").strip()
+            actor_account_id = str((identity or {}).get("account_id")
+                                   or body.get("actor_account_id") or "acc_xibalba_operator").strip()
 
         if not target_account_id:
             return JSONResponse({"error": "account_id is required"}, status_code=400)

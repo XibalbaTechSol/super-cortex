@@ -1,4 +1,4 @@
-"""Fleet, account and control projections (xibalba-ontology v0.5).
+"""Fleet, account and control projections (xibalba-ontology v0.7).
 
 Three questions stay separate:
 

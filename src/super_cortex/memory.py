@@ -641,8 +641,25 @@ class SuperCortex:
         name: str,
         default_scope_id: str = "shared",
         client_type: str = "custom",
+        *,
+        did: str | None = None,
+        tenant_id: str | None = None,
     ) -> dict[str, Any]:
-        """Register or update an AI agent connected via MCP or REST."""
+        """Register or update an AI agent connected via MCP or REST.
+
+        When the caller asserts an Integrity identity (``did`` and/or
+        ``tenant_id``), the registration payload is projected through
+        xibalba-ontology v0.7 and must satisfy the ``agent-registration``
+        shape before anything is written. Legacy registrations without an
+        asserted identity keep working unchanged.
+        """
+        if did is not None or tenant_id is not None:
+            from .identity_ontology import validate_agent_registration
+
+            identity = validate_agent_registration(
+                {"did": did, "display_name": name, "tenant_id": tenant_id}
+            )
+            did, tenant_id = identity["did"], identity["tenant_id"]
         now = utc_now_iso()
         agent = AgentRecord(
             agent_id=agent_id,
@@ -652,12 +669,20 @@ class SuperCortex:
             status="active",
             last_active_at=now,
             created_at=now,
+            did=did,
+            tenant_id=tenant_id,
         )
         self.store.save_agent(agent)
         self.store.append_event(
             actor=self.config.actor_did,
             transition="register_agent",
-            payload={"agent_id": agent_id, "name": name, "client_type": client_type},
+            payload={
+                "agent_id": agent_id,
+                "name": name,
+                "client_type": client_type,
+                "did": did,
+                "tenant_id": tenant_id,
+            },
         )
         return agent.model_dump()
 

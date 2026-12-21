@@ -151,13 +151,22 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         name: str,
         default_scope_id: str = "shared",
         client_type: str = "custom",
+        did: str | None = None,
+        tenant_id: str | None = None,
     ) -> str:
-        """Register or update an AI agent connected to Super-Cortex via MCP."""
+        """Register or update an AI agent connected to Super-Cortex via MCP.
+
+        Pass ``did`` (did:integrity:agent:<26 base32> or legacy 64-hex key DID)
+        and ``tenant_id`` to assert an Integrity identity; the registration is
+        then validated against xibalba-ontology before it is stored.
+        """
         res = cortex.register_agent(
             agent_id=agent_id,
             name=name,
             default_scope_id=default_scope_id,
             client_type=client_type,
+            did=did,
+            tenant_id=tenant_id,
         )
         return json.dumps(res, indent=2)
 
