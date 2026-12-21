@@ -1,0 +1,551 @@
+"""Collection, validator, and index registry for the MongoDB plane.
+
+This is the single place the document model is declared. Validators are
+``$jsonSchema`` because they are enforced by the server on write, not just by
+the application. Indexes are declared here so an environment cannot drift into
+a different query plan by being set up by hand.
+
+Timestamps are stored as ISO-8601 UTC strings, matching the existing Python
+models and JSON surfaces. They sort lexicographically. Retention therefore uses
+the policy-aware sweeper rather than TTL indexes for anything that can be under
+legal hold.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from ..memory_model import (
+    EPISTEMIC_CLASSES,
+    LIFECYCLE_STATUSES,
+    MEMORY_TYPES,
+    VISIBILITY_SCOPES,
+)
+from ..fleet_model import (
+    AgentRole,
+    AssertionSource,
+    DeploymentScope,
+    DidClass,
+    Harness,
+    LivenessState,
+    RegistrationState,
+)
+
+SCHEMA_VERSION = 1
+
+
+@dataclass(frozen=True)
+class IndexSpec:
+    keys: tuple[tuple[str, int], ...]
+    name: str
+    unique: bool = False
+    expire_after_seconds: int | None = None
+    partial: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class CollectionSpec:
+    name: str
+    validator: Mapping[str, Any]
+    indexes: tuple[IndexSpec, ...] = field(default_factory=tuple)
+    tenant_scoped: bool = True
+
+
+def _envelope(
+    *,
+    required: tuple[str, ...],
+    properties: Mapping[str, Any],
+    tenant_scoped: bool = True,
+) -> dict[str, Any]:
+    props: dict[str, Any] = {
+        "schema_version": {"bsonType": ["int", "long"]},
+        "created_at": {"bsonType": "string"},
+        "updated_at": {"bsonType": "string"},
+    }
+    required_fields = ["schema_version", *required, "created_at"]
+    if tenant_scoped:
+        props["tenant_id"] = {"bsonType": "string", "minLength": 1}
+        props["namespace_id"] = {"bsonType": "string", "minLength": 1}
+        required_fields = ["tenant_id", "namespace_id", *required_fields]
+    props.update(dict(properties))
+    return {
+        "$jsonSchema": {
+            "bsonType": "object",
+            "required": required_fields,
+            "properties": props,
+            "additionalProperties": True,
+        }
+    }
+
+
+_STRING = {"bsonType": "string"}
+_INT = {"bsonType": ["int", "long"]}
+_BOOL = {"bsonType": "bool"}
+
+COLLECTIONS: dict[str, CollectionSpec] = {
+    "memories": CollectionSpec(
+        name="memories",
+        validator=_envelope(
+            required=(
+                "memory_id",
+                "memory_type",
+                "epistemic_class",
+                "lifecycle_status",
+                "visibility",
+                "content_hash",
+            ),
+            properties={
+                "memory_id": {"bsonType": "string", "minLength": 1},
+                "memory_type": {"enum": list(MEMORY_TYPES)},
+                "epistemic_class": {"enum": list(EPISTEMIC_CLASSES)},
+                "lifecycle_status": {"enum": list(LIFECYCLE_STATUSES)},
+                "visibility": {"enum": list(VISIBILITY_SCOPES)},
+                "content_hash": {"bsonType": "string", "pattern": "^[0-9a-f]{64}$"},
+                "text": _STRING,
+                "embedding": {"bsonType": "array"},
+                "embedding_model": _STRING,
+                "supersedes_id": {"bsonType": ["string", "null"]},
+                "salience": {"bsonType": ["double", "int", "long", "null"]},
+                "valid_from": _STRING,
+                "valid_until": {"bsonType": ["string", "null"]},
+                "tx_from": _STRING,
+                "tx_to": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("lifecycle_status", 1), ("valid_from", -1)),
+                      name="mem_scope_status_valid"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("memory_type", 1), ("salience", -1)),
+                      name="mem_scope_type_salience"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("memory_id", 1)),
+                      name="mem_scope_memory_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("content_hash", 1)),
+                      name="mem_scope_content_hash"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("epistemic_class", 1), ("created_at", -1)),
+                      name="mem_scope_epistemic_created"),
+        ),
+    ),
+    "memory_sources": CollectionSpec(
+        name="memory_sources",
+        validator=_envelope(
+            required=("memory_id", "doc_id", "doc_version", "quote"),
+            properties={
+                "memory_id": {"bsonType": "string", "minLength": 1},
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "doc_version": _INT,
+                "chunk_id": {"bsonType": ["string", "null"]},
+                "quote": {"bsonType": "string", "minLength": 1},
+                "detached_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("memory_id", 1)), name="src_scope_memory"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1)), name="src_scope_doc"),
+        ),
+    ),
+    "memory_shares": CollectionSpec(
+        name="memory_shares",
+        validator=_envelope(
+            required=("shared_memory_id", "recipient_id", "granted_by_id", "purpose", "expires_at"),
+            properties={
+                "shared_memory_id": {"bsonType": "string", "minLength": 1},
+                "recipient_id": {"bsonType": "string", "minLength": 1},
+                "recipient_kind": {"enum": ["tenant", "agent"]},
+                "granted_by_id": {"bsonType": "string", "minLength": 1},
+                "purpose": {"bsonType": "string", "minLength": 8},
+                "expires_at": {"bsonType": "string", "minLength": 20},
+                "revoked_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("recipient_id", 1), ("expires_at", 1)), name="share_recipient_expiry"),
+            IndexSpec((("tenant_id", 1), ("shared_memory_id", 1)), name="share_memory"),
+        ),
+    ),
+    "namespaces": CollectionSpec(
+        name="namespaces",
+        validator=_envelope(
+            required=("namespace_id", "name", "scope_type"),
+            properties={
+                "namespace_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "scope_type": {"enum": ["shared", "single_agent"]},
+                "agent_id": {"bsonType": ["string", "null"]},
+                "description": _STRING,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1)), name="ns_tenant_namespace", unique=True),
+        ),
+    ),
+    "events": CollectionSpec(
+        name="events",
+        validator=_envelope(
+            required=("seq", "prior_hash", "event_hash", "actor_id", "transition", "timestamp"),
+            properties={
+                "seq": _INT,
+                "prior_hash": {"bsonType": "string", "minLength": 64},
+                "event_hash": {"bsonType": "string", "minLength": 64},
+                "actor_id": {"bsonType": "string", "minLength": 1},
+                "transition": {"bsonType": "string", "minLength": 1},
+                "timestamp": {"bsonType": "string", "minLength": 20},
+                "payload_commitment": {"bsonType": "string"},
+                "policy_trace_hash": {"bsonType": "string"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("seq", 1)), name="evt_scope_seq", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("event_hash", 1)), name="evt_scope_hash"),
+        ),
+    ),
+    "namespace_heads": CollectionSpec(
+        name="namespace_heads",
+        validator=_envelope(
+            required=("seq", "head_hash"),
+            properties={
+                "seq": _INT,
+                "head_hash": {"bsonType": "string", "minLength": 64},
+                "merkle_state_root": {"bsonType": "string"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1)), name="head_tenant_namespace", unique=True),
+        ),
+    ),
+    "spans": CollectionSpec(
+        name="spans",
+        validator=_envelope(
+            required=("trace_id", "span_id", "step_kind", "start_time"),
+            properties={
+                "trace_id": {"bsonType": "string", "pattern": "^[0-9a-f]{32}$"},
+                "span_id": {"bsonType": "string", "pattern": "^[0-9a-f]{16}$"},
+                "parent_span_id": {"bsonType": ["string", "null"]},
+                "session_id": {"bsonType": ["string", "null"]},
+                "run_id": {"bsonType": ["string", "null"]},
+                "agent_id": {"bsonType": ["string", "null"]},
+                "step_kind": {"enum": ["llm", "tool", "memory", "guardrail", "policy", "a2a", "graph", "human_review"]},
+                "name": _STRING,
+                "start_time": {"bsonType": "string", "minLength": 20},
+                "end_time": {"bsonType": ["string", "null"]},
+                "status": {"enum": ["ok", "error", "unset"]},
+                "attributes": {"bsonType": "object"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("session_id", 1), ("start_time", 1)), name="span_scope_session_time"),
+            IndexSpec((("tenant_id", 1), ("trace_id", 1), ("span_id", 1)), name="span_scope_trace", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("step_kind", 1), ("start_time", -1)),
+                      name="span_scope_kind_time"),
+        ),
+    ),
+    "agent_sessions": CollectionSpec(
+        name="agent_sessions",
+        validator=_envelope(
+            required=("session_id", "agent_id", "started_at"),
+            properties={
+                "session_id": {"bsonType": "string", "minLength": 1},
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "started_at": {"bsonType": "string", "minLength": 20},
+                "ended_at": {"bsonType": ["string", "null"]},
+                "summary_memory_id": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("session_id", 1)), name="sess_tenant_session", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("started_at", -1)), name="sess_scope_started"),
+        ),
+    ),
+    "turns": CollectionSpec(
+        name="turns",
+        validator=_envelope(
+            required=("session_id", "turn_index", "role", "content_hash"),
+            properties={
+                "session_id": {"bsonType": "string", "minLength": 1},
+                "turn_index": _INT,
+                "role": {"enum": ["user", "assistant", "tool", "system"]},
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "content": _STRING,
+                "parent_turn_id": {"bsonType": ["string", "null"]},
+                "promoted_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("session_id", 1), ("turn_index", 1)), name="turn_session_index", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("promoted_at", 1)), name="turn_scope_promoted"),
+        ),
+    ),
+    "documents": CollectionSpec(
+        name="documents",
+        validator=_envelope(
+            required=("doc_id", "version", "content_hash"),
+            properties={
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "version": _INT,
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "task_type": _STRING,
+                "dream_status": _STRING,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1)), name="doc_scope_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("dream_status", 1)), name="doc_scope_dream"),
+        ),
+    ),
+    "document_versions": CollectionSpec(
+        name="document_versions",
+        validator=_envelope(
+            required=("doc_id", "version", "content_hash", "received_at"),
+            properties={
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "version": _INT,
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "content": _STRING,
+                "received_at": {"bsonType": "string", "minLength": 20},
+                "replaced_at": {"bsonType": ["string", "null"]},
+                "deleted_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1), ("version", 1)),
+                      name="docver_scope_doc_version", unique=True),
+        ),
+    ),
+    "chunks": CollectionSpec(
+        name="chunks",
+        validator=_envelope(
+            required=("chunk_id", "doc_id", "ordinal", "content_hash", "embedding_model"),
+            properties={
+                "chunk_id": {"bsonType": "string", "minLength": 1},
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "ordinal": _INT,
+                "content": _STRING,
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "embedding_model": _STRING,
+                "embedding": {"bsonType": "array"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1), ("ordinal", 1)),
+                      name="chunk_scope_doc_ordinal", unique=True),
+        ),
+    ),
+    "embedding_models": CollectionSpec(
+        name="embedding_models",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("model_key", "dimension", "index_name"),
+            properties={
+                "model_key": {"bsonType": "string", "minLength": 1},
+                "dimension": _INT,
+                "index_name": {"bsonType": "string", "minLength": 1},
+                "provider": _STRING,
+                "active": _BOOL,
+            },
+        ),
+        indexes=(
+            IndexSpec((("model_key", 1),), name="embedding_model_key", unique=True),
+        ),
+    ),
+    "schema_migrations": CollectionSpec(
+        name="schema_migrations",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("version", "name", "applied_at"),
+            properties={
+                "version": _INT,
+                "name": {"bsonType": "string", "minLength": 1},
+                "applied_at": {"bsonType": "string", "minLength": 20},
+            },
+        ),
+        indexes=(
+            IndexSpec((("version", 1),), name="migration_version", unique=True),
+        ),
+    ),
+    # -- fleet, account and control (ontology v0.5) ------------------------------------------
+    "tenants": CollectionSpec(
+        name="tenants",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("tenant_id", "name"),
+            properties={
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "plan": {"bsonType": "string"},
+                "status": {"enum": ["active", "suspended", "closed"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1),), name="tenant_id_unique", unique=True),
+        ),
+    ),
+    "operators": CollectionSpec(
+        name="operators",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("operator_id", "display_name"),
+            properties={
+                "operator_id": {"bsonType": "string", "minLength": 1},
+                "display_name": {"bsonType": "string", "minLength": 1},
+            },
+        ),
+        indexes=(
+            IndexSpec((("operator_id", 1),), name="operator_id_unique", unique=True),
+        ),
+    ),
+    "accounts": CollectionSpec(
+        name="accounts",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("account_id", "operator_id"),
+            properties={
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "operator_id": {"bsonType": "string", "minLength": 1},
+                "status": {"enum": ["active", "disabled"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("account_id", 1),), name="account_id_unique", unique=True),
+            IndexSpec((("operator_id", 1),), name="account_operator"),
+        ),
+    ),
+    "account_memberships": CollectionSpec(
+        name="account_memberships",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("account_id", "tenant_id", "role"),
+            properties={
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "role": {"enum": ["owner", "admin", "operator", "agent", "reader"]},
+                "state": {"enum": ["invited", "active", "suspended", "removed"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("account_id", 1), ("tenant_id", 1)), name="acct_member_unique", unique=True),
+            IndexSpec((("tenant_id", 1), ("role", 1)), name="acct_member_tenant_role"),
+        ),
+    ),
+    "agents": CollectionSpec(
+        name="agents",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("agent_id", "did", "did_class", "display_name", "asserted_by"),
+            properties={
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "did": {"bsonType": "string", "pattern": "^did:integrity:"},
+                "did_class": {"enum": [c.value for c in DidClass]},
+                "display_name": {"bsonType": "string", "minLength": 1},
+                "handle": {"bsonType": ["string", "null"]},
+                "harness": {"enum": [h.value for h in Harness]},
+                "agent_role": {"enum": [r.value for r in AgentRole]},
+                "agent_class": {"bsonType": "string"},
+                "synthetic": {"bsonType": "bool"},
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                "controlled_by_operator_id": {"bsonType": ["string", "null"]},
+                "asserted_by": {"enum": [a.value for a in AssertionSource]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("agent_id", 1),), name="agent_id_unique", unique=True),
+            IndexSpec((("did", 1),), name="agent_did_unique", unique=True),
+            IndexSpec((("controlled_by_operator_id", 1),), name="agent_operator"),
+        ),
+    ),
+    "fleet_memberships": CollectionSpec(
+        name="fleet_memberships",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("agent_id", "tenant_id", "asserted_by"),
+            properties={
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "asserted_by": {"enum": [a.value for a in AssertionSource]},
+                "registration_state": {"enum": [s.value for s in RegistrationState]},
+                "liveness_state": {"enum": [s.value for s in LivenessState]},
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                "enrolled_at": {"bsonType": ["string", "null"]},
+                "last_seen_at": {"bsonType": ["string", "null"]},
+                "observed_on": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("agent_id", 1), ("tenant_id", 1)), name="fleet_member_unique", unique=True),
+            IndexSpec((("tenant_id", 1), ("registration_state", 1), ("liveness_state", 1)),
+                      name="fleet_tenant_state"),
+            IndexSpec((("tenant_id", 1), ("asserted_by", 1)), name="fleet_tenant_asserted"),
+        ),
+    ),
+}
+
+
+def ensure_collections(db: Any, *, with_validators: bool = True) -> list[str]:
+    """Create missing collections with their validators. Returns created names.
+
+    ``with_validators=False`` is for drivers (such as mongomock) that cannot
+    express collection options; validators are still applied on Atlas.
+    """
+    existing = set(db.list_collection_names())
+    created: list[str] = []
+    for spec in COLLECTIONS.values():
+        if spec.name in existing:
+            continue
+        options: dict[str, Any] = {}
+        if with_validators:
+            options = {
+                "validator": spec.validator,
+                "validationLevel": "strict",
+                "validationAction": "error",
+            }
+        db.create_collection(spec.name, **options)
+        created.append(spec.name)
+    return created
+
+
+def apply_validators(db: Any) -> None:
+    """Push validators onto existing collections (Atlas migration step)."""
+    for spec in COLLECTIONS.values():
+        db.command(
+            {
+                "collMod": spec.name,
+                "validator": spec.validator,
+                "validationLevel": "strict",
+                "validationAction": "error",
+            }
+        )
+
+
+def ensure_indexes(db: Any) -> list[str]:
+    """Create every declared index. Returns ``collection.index`` names."""
+    created: list[str] = []
+    for spec in COLLECTIONS.values():
+        collection = db[spec.name]
+        for index in spec.indexes:
+            options: dict[str, Any] = {"name": index.name}
+            if index.unique:
+                options["unique"] = True
+            if index.expire_after_seconds is not None:
+                options["expireAfterSeconds"] = index.expire_after_seconds
+            if index.partial:
+                options["partialFilterExpression"] = dict(index.partial)
+            collection.create_index(list(index.keys), **options)
+            created.append(f"{spec.name}.{index.name}")
+    return created
+
+
+def ensure_schema(db: Any, *, update_validators: bool = False, with_validators: bool = True) -> dict[str, list[str]]:
+    """Idempotent bootstrap. Validator updates on existing collections are
+    opt-in because ``collMod`` is an administrative operation."""
+    created = ensure_collections(db, with_validators=with_validators)
+    if update_validators:
+        apply_validators(db)
+    indexes = ensure_indexes(db)
+    return {"collections": created, "indexes": indexes}
