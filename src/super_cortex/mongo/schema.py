@@ -212,6 +212,36 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="rel_scope_object"),
         ),
     ),
+    "exchanges": CollectionSpec(
+        name="exchanges",
+        validator=_envelope(
+            required=("exchange_id", "session_id", "seq", "turn_hash", "parent_hash"),
+            properties={
+                "exchange_id": {"bsonType": "string", "minLength": 1},
+                "session_id": {"bsonType": "string", "minLength": 1},
+                "seq": _INT,
+                "prompt_text": _STRING,
+                "prompt_hash": _STRING,
+                "response_text": _STRING,
+                "response_hash": _STRING,
+                "thinking_text": _STRING,
+                "tool_calls": {"bsonType": "array"},
+                "context_hashes": {"bsonType": "array"},
+                "turn_hash": {"bsonType": "string", "minLength": 64},
+                "parent_hash": {"bsonType": "string", "minLength": 64},
+                "scope_id": {"bsonType": ["string", "null"]},
+                "agent_id": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("session_id", 1), ("seq", 1)),
+                      name="exch_session_seq", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("exchange_id", 1)),
+                      name="exch_scope_exchange_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", 1)),
+                      name="exch_scope_created"),
+        ),
+    ),
     "namespaces": CollectionSpec(
         name="namespaces",
         validator=_envelope(
