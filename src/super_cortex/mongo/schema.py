@@ -31,6 +31,13 @@ from ..fleet_model import (
     LivenessState,
     RegistrationState,
 )
+from ..scope_model import (
+    ActionClass,
+    MembershipRole,
+    MembershipState,
+    NamespaceScope,
+    PrincipalKind,
+)
 
 SCHEMA_VERSION = 1
 
@@ -147,9 +154,11 @@ COLLECTIONS: dict[str, CollectionSpec] = {
     "memory_shares": CollectionSpec(
         name="memory_shares",
         validator=_envelope(
-            required=("shared_memory_id", "recipient_id", "granted_by_id", "purpose", "expires_at"),
+            required=("recipient_id", "granted_by_id", "purpose", "expires_at"),
             properties={
-                "shared_memory_id": {"bsonType": "string", "minLength": 1},
+                "shared_memory_id": {"bsonType": ["string", "null"]},
+                "namespace_id": {"bsonType": ["string", "null"]},
+                "from_tenant_id": {"bsonType": ["string", "null"]},
                 "recipient_id": {"bsonType": "string", "minLength": 1},
                 "recipient_kind": {"enum": ["tenant", "agent"]},
                 "granted_by_id": {"bsonType": "string", "minLength": 1},
@@ -171,6 +180,9 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                 "namespace_id": {"bsonType": "string", "minLength": 1},
                 "name": {"bsonType": "string", "minLength": 1},
                 "scope_type": {"enum": ["shared", "single_agent"]},
+                "scope": {"enum": [s.value for s in NamespaceScope]},
+                "workspace_id": {"bsonType": ["string", "null"]},
+                "bound_agent_id": {"bsonType": ["string", "null"]},
                 "agent_id": {"bsonType": ["string", "null"]},
                 "description": _STRING,
             },
@@ -406,6 +418,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             properties={
                 "account_id": {"bsonType": "string", "minLength": 1},
                 "operator_id": {"bsonType": "string", "minLength": 1},
+                "principal_id": {"bsonType": ["string", "null"]},
                 "status": {"enum": ["active", "disabled"]},
             },
         ),
@@ -450,6 +463,10 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                 "synthetic": {"bsonType": "bool"},
                 "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
                 "controlled_by_operator_id": {"bsonType": ["string", "null"]},
+                "controlled_by_principal_ids": {"bsonType": "array", "items": {"bsonType": "string"}},
+                "acts_for_principal_ids": {"bsonType": "array", "items": {"bsonType": "string"}},
+                "current_did": {"bsonType": ["string", "null"]},
+                "active_identity_id": {"bsonType": ["string", "null"]},
                 "asserted_by": {"enum": [a.value for a in AssertionSource]},
             },
         ),
@@ -482,6 +499,132 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("tenant_id", 1), ("registration_state", 1), ("liveness_state", 1)),
                       name="fleet_tenant_state"),
             IndexSpec((("tenant_id", 1), ("asserted_by", 1)), name="fleet_tenant_asserted"),
+        ),
+    ),
+    # -- scope chain and identity (ontology v0.6) ---------------------------------------------
+    "organizations": CollectionSpec(
+        name="organizations",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("organization_id", "name"),
+            properties={
+                "organization_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "status": {"enum": ["active", "suspended", "closed"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("organization_id", 1),), name="org_id_unique", unique=True),
+        ),
+    ),
+    "workspaces": CollectionSpec(
+        name="workspaces",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("workspace_id", "tenant_id", "name"),
+            properties={
+                "workspace_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "status": {"enum": ["active", "archived"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("workspace_id", 1)), name="workspace_tenant_id", unique=True),
+        ),
+    ),
+    "agent_identities": CollectionSpec(
+        name="agent_identities",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("identity_id", "agent_id", "subject_id", "did", "did_class",
+                      "key_algorithm", "public_key_fingerprint", "valid_from"),
+            properties={
+                "identity_id": {"bsonType": "string", "minLength": 1},
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "subject_id": {"bsonType": "string", "minLength": 1},
+                "did": {"bsonType": "string", "pattern": "^did:integrity:"},
+                "did_class": {"enum": [c.value for c in DidClass]},
+                "key_algorithm": {"bsonType": "string", "minLength": 1},
+                "public_key_fingerprint": {"bsonType": "string", "minLength": 1},
+                "valid_from": {"bsonType": "string", "minLength": 20},
+                "valid_until": {"bsonType": ["string", "null"]},
+                "revoked_at": {"bsonType": ["string", "null"]},
+                "supersedes_identity_id": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("identity_id", 1),), name="identity_id_unique", unique=True),
+            IndexSpec((("did", 1),), name="identity_did"),
+            IndexSpec((("agent_id", 1), ("valid_from", -1)), name="identity_agent_valid"),
+        ),
+    ),
+    "agent_instances": CollectionSpec(
+        name="agent_instances",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("instance_id", "agent_id", "host_id", "deployment_scope", "started_at"),
+            properties={
+                "instance_id": {"bsonType": "string", "minLength": 1},
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "host_id": {"bsonType": "string", "minLength": 1},
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                "started_at": {"bsonType": "string", "minLength": 20},
+                "ended_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("instance_id", 1),), name="instance_id_unique", unique=True),
+            IndexSpec((("agent_id", 1), ("started_at", -1)), name="instance_agent_started"),
+            IndexSpec((("host_id", 1), ("ended_at", 1)), name="instance_host_open"),
+        ),
+    ),
+    "authority_grants": CollectionSpec(
+        name="authority_grants",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("grant_id", "principal_id", "agent_id", "tenant_id",
+                      "action_class", "valid_from", "valid_until"),
+            properties={
+                "grant_id": {"bsonType": "string", "minLength": 1},
+                "principal_id": {"bsonType": "string", "minLength": 1},
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "action_class": {"enum": [a.value for a in ActionClass]},
+                "valid_from": {"bsonType": "string", "minLength": 20},
+                "valid_until": {"bsonType": "string", "minLength": 20},
+                "revoked_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("grant_id", 1),), name="grant_id_unique", unique=True),
+            IndexSpec((("agent_id", 1), ("tenant_id", 1), ("valid_until", 1)), name="grant_agent_tenant"),
+            IndexSpec((("principal_id", 1), ("agent_id", 1)), name="grant_principal_agent"),
+        ),
+    ),
+    "publication_records": CollectionSpec(
+        name="publication_records",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("publication_id", "memory_id", "tenant_id", "published_by", "published_at"),
+            properties={
+                "publication_id": {"bsonType": "string", "minLength": 1},
+                "memory_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "published_by": {"bsonType": "string", "minLength": 1},
+                "published_at": {"bsonType": "string", "minLength": 20},
+                "revoked_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("publication_id", 1),), name="publication_id_unique", unique=True),
+            IndexSpec((("memory_id", 1), ("revoked_at", 1)), name="publication_memory"),
         ),
     ),
 }
