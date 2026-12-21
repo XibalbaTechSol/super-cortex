@@ -202,6 +202,23 @@ def create_app(
     cortex.store.hosted = bool(m_cfg.require_auth)
     cortex.store.migrate_plaintext_provider_keys()
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
+    if snapshot_sync.enabled:
+        try:
+            import sqlite3
+
+            from .mongo_mirror import mirror_sqlite_to_mongo as _mirror_managed
+            from .mongo_mirror import start_mirror_loop as _start_managed_mirror
+
+            _mconn = sqlite3.connect(str(managed.db_path), timeout=30.0)
+            _mconn.row_factory = sqlite3.Row
+            try:
+                _mirror_managed(_mconn)
+            finally:
+                _mconn.close()
+            if os.getenv("RENDER"):
+                _start_managed_mirror(str(managed.db_path))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Managed control mirror unavailable: %s", exc)
     if (
         snapshot_sync.enabled
         and os.getenv("RENDER")
