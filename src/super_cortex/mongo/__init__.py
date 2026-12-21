@@ -12,6 +12,7 @@ from .fleet_repository import FleetRepository
 from .provenance import ProvenanceEvent, ProvenanceRepository
 from .repository import MemoryRepository
 from .scope_repository import ScopeRepository
+from .search_indexes import EmbeddingRegistry, SearchIndex, VectorIndex, ensure_atlas_indexes
 from .session_repository import SessionRepository
 from .schema import COLLECTIONS, CollectionSpec, IndexSpec, ensure_collections, ensure_indexes
 from .tenancy import TenantContext
@@ -20,6 +21,7 @@ __all__ = [
     "COLLECTIONS",
     "CollectionSpec",
     "ControlPlaneRepository",
+    "EmbeddingRegistry",
     "FleetRepository",
     "IndexSpec",
     "MemoryRepository",
@@ -27,8 +29,10 @@ __all__ = [
     "ProvenanceEvent",
     "ProvenanceRepository",
     "ScopeRepository",
+    "SearchIndex",
     "SessionRepository",
     "TenantContext",
+    "VectorIndex",
     "ensure_collections",
     "ensure_indexes",
 ]
