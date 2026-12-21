@@ -7,6 +7,7 @@ source of truth yet.
 """
 
 from .config import MongoConfig
+from .control_plane import ControlPlaneRepository
 from .fleet_repository import FleetRepository
 from .provenance import ProvenanceEvent, ProvenanceRepository
 from .repository import MemoryRepository
@@ -18,6 +19,7 @@ from .tenancy import TenantContext
 __all__ = [
     "COLLECTIONS",
     "CollectionSpec",
+    "ControlPlaneRepository",
     "FleetRepository",
     "IndexSpec",
     "MemoryRepository",
