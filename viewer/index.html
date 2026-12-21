@@ -17523,23 +17523,28 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       container.innerHTML = '<div class="text-outline text-xs py-8 flex items-center justify-center gap-2.5"><span class="w-2.5 h-2.5 rounded-full bg-primary-container animate-ping"></span> Loading Memory Fabric & Provenance Audit Ledger...</div>';
 
       try {
-        const [memResp, auditResp, contraResp] = await Promise.allSettled([
-          fetch('/api/memories'),
-          fetch('/api/audit'),
-          fetch('/api/contradictions')
-        ]);
+        const memoriesPromise = fetch('/api/memories');
+        // The contradictions scan can take minutes; it must never hold the
+        // memories list hostage. Update its badge whenever it lands.
+        const contradictionsPromise = fetch('/api/contradictions');
 
-        if (memResp.status === 'fulfilled' && memResp.value.ok) {
-          const data = await memResp.value.json();
+        const memResp = await memoriesPromise;
+        if (memResp.ok) {
+          const data = await memResp.json();
           cachedMemories = data.memories || [];
           if (totalEl) totalEl.innerText = cachedMemories.length;
           if (navBadge) navBadge.innerText = cachedMemories.length;
         }
 
-        if (contraResp.status === 'fulfilled' && contraResp.value.ok) {
-          const cData = await contraResp.value.json();
-          const contraBadge = document.getElementById('mem-contradictions-badge');
-          if (contraBadge) {
+        renderEpistemicDistributionBar(cachedMemories);
+        renderScopeChipsRibbon(cachedMemories);
+        window.filterMemoriesCatalog();
+
+        contradictionsPromise
+          .then(resp => (resp.ok ? resp.json() : null))
+          .then(cData => {
+            const contraBadge = document.getElementById('mem-contradictions-badge');
+            if (!cData || !contraBadge) return;
             if (cData.count > 0) {
               contraBadge.innerText = `${cData.count} CONFLICTS`;
               contraBadge.parentElement.className = "bg-surface-container-low hover:bg-surface-container-high px-3 py-1.5 border border-error/60 rounded-none flex items-center gap-1.5 text-[10px] text-error transition-colors shadow-sm animate-pulse";
@@ -17547,12 +17552,8 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
               contraBadge.innerText = "0 CONFLICTS";
               contraBadge.parentElement.className = "bg-surface-container-low hover:bg-surface-container-high px-3 py-1.5 border border-[#ffd166]/40 rounded-none flex items-center gap-1.5 text-[10px] text-[#ffd166] transition-colors shadow-sm";
             }
-          }
-        }
-
-        renderEpistemicDistributionBar(cachedMemories);
-        renderScopeChipsRibbon(cachedMemories);
-        window.filterMemoriesCatalog();
+          })
+          .catch(() => {});
       } catch (err) {
         container.innerHTML = `<div class="text-error text-xs p-4 bg-error/10 border border-error/30 rounded-none">Failed to load memories: ${escapeHtml(err.message)}</div>`;
       }
