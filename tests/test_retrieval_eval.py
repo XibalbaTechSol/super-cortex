@@ -7,7 +7,13 @@ import json
 import pytest
 
 from super_cortex.engine import EngineStore, HashingEmbedder, hybrid_search
-from super_cortex.retrieval_eval.dataset import generate_queries, lexical_overlap, looks_secret
+from super_cortex.mongo.tenancy import TenantContext
+from super_cortex.retrieval_eval.dataset import (
+    generate_queries,
+    lexical_overlap,
+    looks_secret,
+    sample_cortex_corpus,
+)
 from super_cortex.retrieval_eval.metrics import paired_difference_ci, per_query_scores, reciprocal_rank
 from super_cortex.retrieval_eval.runner import compare, control_check, evaluate, render_markdown
 from super_cortex.retrieval_eval.targets import RandomTarget, dedupe, document_id
@@ -107,3 +113,64 @@ def test_secret_filter_and_overlap():
     assert looks_secret("postgres://user:hunter2pass@db:5432/x")
     assert not looks_secret("ordinary memory about deploys")
     assert lexical_overlap("which port broke the sensor", "the sensor port was wrong") == pytest.approx(2 / 4)
+
+
+def _corpus_db():
+    import mongomock
+
+    db = mongomock.MongoClient()["cortex"]
+    docs = [
+        # in scope, right length, active
+        {"memory_id": "m1", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "active",
+         "text": "a" * 200, "content_hash": "h1", "created_at": "2026-01-01"},
+        # duplicate content hash: dropped
+        {"memory_id": "m2", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "active",
+         "text": "b" * 200, "content_hash": "h1", "created_at": "2026-01-02"},
+        # too short: dropped
+        {"memory_id": "m3", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "active",
+         "text": "short", "content_hash": "h3", "created_at": "2026-01-03"},
+        # wrong status: dropped
+        {"memory_id": "m4", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "archived",
+         "text": "c" * 200, "content_hash": "h4", "created_at": "2026-01-04"},
+        # another tenant: never read
+        {"memory_id": "m5", "tenant_id": "t2", "namespace_id": "ns1", "lifecycle_status": "active",
+         "text": "d" * 200, "content_hash": "h5", "created_at": "2026-01-05"},
+        # another namespace of the same tenant: never read
+        {"memory_id": "m6", "tenant_id": "t1", "namespace_id": "ns2", "lifecycle_status": "active",
+         "text": "e" * 200, "content_hash": "h6", "created_at": "2026-01-06"},
+        # in scope, credential-looking: dropped
+        {"memory_id": "m7", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "active",
+         "text": "key sk-" + "x" * 30, "content_hash": "h7", "created_at": "2026-01-07"},
+        # in scope, second usable document
+        {"memory_id": "m8", "tenant_id": "t1", "namespace_id": "ns1", "lifecycle_status": "confirmed",
+         "text": "f" * 200, "content_hash": "h8", "created_at": "2026-01-08"},
+    ]
+    db["memories"].insert_many(docs)
+    return db
+
+
+def test_corpus_sampler_reads_only_the_callers_scope():
+    ctx = TenantContext(tenant_id="t1", namespace_ids=frozenset({"ns1"}))
+    corpus = sample_cortex_corpus(_corpus_db(), 10, ctx=ctx)
+    assert {d["id"] for d in corpus} == {"eval-m1", "eval-m8"}
+    assert all(d["metadata"]["source"] == "cortex" for d in corpus)
+
+
+def test_corpus_sampler_is_seeded_sized_and_stable():
+    ctx = TenantContext(tenant_id="t1", namespace_ids=frozenset({"ns1"}))
+    db = _corpus_db()
+    full = sample_cortex_corpus(db, 10, seed=7, ctx=ctx)
+    assert sample_cortex_corpus(db, 10, seed=7, ctx=ctx) == full  # reproducible
+    assert sample_cortex_corpus(db, 1, seed=7, ctx=ctx) == full[:1]  # size truncates after the shuffle
+    assert sample_cortex_corpus(db, 0, ctx=ctx) == []
+
+
+def test_corpus_sampler_validates_arguments():
+    ctx = TenantContext(tenant_id="t1", namespace_ids=frozenset({"ns1"}))
+    db = _corpus_db()
+    with pytest.raises(ValueError):
+        sample_cortex_corpus(db, 10, min_chars=300, max_chars=100, ctx=ctx)
+    with pytest.raises(ValueError):
+        sample_cortex_corpus(db, 10, statuses=(), ctx=ctx)
+    with pytest.raises(ValueError):
+        sample_cortex_corpus(db, -1, ctx=ctx)
