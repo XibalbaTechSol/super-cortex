@@ -22,6 +22,15 @@ from ..memory_model import (
     MEMORY_TYPES,
     VISIBILITY_SCOPES,
 )
+from ..fleet_model import (
+    AgentRole,
+    AssertionSource,
+    DeploymentScope,
+    DidClass,
+    Harness,
+    LivenessState,
+    RegistrationState,
+)
 
 SCHEMA_VERSION = 1
 
@@ -353,6 +362,126 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         ),
         indexes=(
             IndexSpec((("version", 1),), name="migration_version", unique=True),
+        ),
+    ),
+    # -- fleet, account and control (ontology v0.5) ------------------------------------------
+    "tenants": CollectionSpec(
+        name="tenants",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("tenant_id", "name"),
+            properties={
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "plan": {"bsonType": "string"},
+                "status": {"enum": ["active", "suspended", "closed"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1),), name="tenant_id_unique", unique=True),
+        ),
+    ),
+    "operators": CollectionSpec(
+        name="operators",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("operator_id", "display_name"),
+            properties={
+                "operator_id": {"bsonType": "string", "minLength": 1},
+                "display_name": {"bsonType": "string", "minLength": 1},
+            },
+        ),
+        indexes=(
+            IndexSpec((("operator_id", 1),), name="operator_id_unique", unique=True),
+        ),
+    ),
+    "accounts": CollectionSpec(
+        name="accounts",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("account_id", "operator_id"),
+            properties={
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "operator_id": {"bsonType": "string", "minLength": 1},
+                "status": {"enum": ["active", "disabled"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("account_id", 1),), name="account_id_unique", unique=True),
+            IndexSpec((("operator_id", 1),), name="account_operator"),
+        ),
+    ),
+    "account_memberships": CollectionSpec(
+        name="account_memberships",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("account_id", "tenant_id", "role"),
+            properties={
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "role": {"enum": ["owner", "admin", "operator", "agent", "reader"]},
+                "state": {"enum": ["invited", "active", "suspended", "removed"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("account_id", 1), ("tenant_id", 1)), name="acct_member_unique", unique=True),
+            IndexSpec((("tenant_id", 1), ("role", 1)), name="acct_member_tenant_role"),
+        ),
+    ),
+    "agents": CollectionSpec(
+        name="agents",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("agent_id", "did", "did_class", "display_name", "asserted_by"),
+            properties={
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "did": {"bsonType": "string", "pattern": "^did:integrity:"},
+                "did_class": {"enum": [c.value for c in DidClass]},
+                "display_name": {"bsonType": "string", "minLength": 1},
+                "handle": {"bsonType": ["string", "null"]},
+                "harness": {"enum": [h.value for h in Harness]},
+                "agent_role": {"enum": [r.value for r in AgentRole]},
+                "agent_class": {"bsonType": "string"},
+                "synthetic": {"bsonType": "bool"},
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                "controlled_by_operator_id": {"bsonType": ["string", "null"]},
+                "asserted_by": {"enum": [a.value for a in AssertionSource]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("agent_id", 1),), name="agent_id_unique", unique=True),
+            IndexSpec((("did", 1),), name="agent_did_unique", unique=True),
+            IndexSpec((("controlled_by_operator_id", 1),), name="agent_operator"),
+        ),
+    ),
+    "fleet_memberships": CollectionSpec(
+        name="fleet_memberships",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("agent_id", "tenant_id", "asserted_by"),
+            properties={
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "asserted_by": {"enum": [a.value for a in AssertionSource]},
+                "registration_state": {"enum": [s.value for s in RegistrationState]},
+                "liveness_state": {"enum": [s.value for s in LivenessState]},
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                "enrolled_at": {"bsonType": ["string", "null"]},
+                "last_seen_at": {"bsonType": ["string", "null"]},
+                "observed_on": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("agent_id", 1), ("tenant_id", 1)), name="fleet_member_unique", unique=True),
+            IndexSpec((("tenant_id", 1), ("registration_state", 1), ("liveness_state", 1)),
+                      name="fleet_tenant_state"),
+            IndexSpec((("tenant_id", 1), ("asserted_by", 1)), name="fleet_tenant_asserted"),
         ),
     ),
 }
