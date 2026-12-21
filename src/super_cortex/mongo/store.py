@@ -27,19 +27,36 @@ from typing import Any
 
 from pymongo.errors import DuplicateKeyError
 
+from ..merkle import (
+    GENESIS_HASH,
+    compute_merkle_proof,
+    compute_merkle_root,
+    sha256_hex,
+    verify_merkle_proof,
+)
 from ..models import (
     EntityRecord,
     EventRecord,
+    ExchangeRecord,
     LifecycleStatus,
     MemoryRecord,
     RelationRecord,
     utc_now_iso,
 )
-from .provenance import ProvenanceRepository
+from ..session_views import chronological_actions, empty_rebuild
+from ..session_views import rebuild_session as rebuild_session_view
+from .provenance import ProvenanceRepository, canonical_json
 from .tenancy import TenantContext
 
 SCHEMA_VERSION = 1
 VISIBILITY_DEFAULT = "private"
+MAX_EXCHANGE_RETRIES = 8
+_AGENT_CANDIDATES = (
+    "hermes", "agy", "claude", "codex", "cortex", "cursor",
+    "shield", "deepseek", "chrome", "quant", "xibalba",
+)
+# The SQLite distribution aggregator never infers codex, so neither do we.
+_DISTRIBUTION_AGENT_CANDIDATES = tuple(c for c in _AGENT_CANDIDATES if c != "codex")
 _MODEL_DEFAULT_NAMESPACE = MemoryRecord.model_fields["namespace"].default
 
 
@@ -65,6 +82,7 @@ class MongoStore:
         self._memories = db["memories"]
         self._entities = db["entities"]
         self._relations = db["relations"]
+        self._exchanges = db["exchanges"]
         if namespace_id is not None:
             self._default_namespace = ctx.require_namespace(namespace_id)
         else:
@@ -527,4 +545,271 @@ class MongoStore:
             .limit(limit)
         )
         return [self._to_relation_row(document) for document in cursor]
+
+    # -- exchanges and sessions ----------------------------------------------------------
+
+    def _exchange_rows(self, session_id: str, projection: dict[str, Any] | None = None):
+        return self._exchanges.find(
+            self._ctx.query_filter({"session_id": session_id}),
+            {"_id": 0, **(projection or {})},
+        ).sort("seq", 1)
+
+    def save_exchange(
+        self,
+        session_id: str,
+        prompt_text: str,
+        response_text: str,
+        thinking_text: str = "",
+        tool_calls: list[dict[str, Any]] | None = None,
+        context_hashes: list[str] | None = None,
+        created_at: str | None = None,
+        scope_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> ExchangeRecord:
+        """Capture a turn with the same hash link and scoping as SQLite.
+
+        ``seq`` is the per-session position (the SQLite rowid). It is assigned
+        from the last exchange and the insert retries if a concurrent writer
+        took it, so the chain stays linear with no gaps.
+        """
+        tool_calls = tool_calls or []
+        context_hashes = context_hashes or []
+        exchange_id = f"exch_{uuid.uuid4().hex[:16]}"
+        now = created_at or utc_now_iso()
+
+        if not agent_id:
+            for cand in _AGENT_CANDIDATES:
+                if cand in session_id.lower():
+                    agent_id = cand
+                    break
+            agent_id = agent_id or "xibalba"
+
+        if not scope_id:
+            scope_id = f"agent:{agent_id}" if agent_id != "shared" else "shared"
+
+        prompt_hash = sha256_hex(prompt_text)
+        response_hash = sha256_hex(response_text)
+        tools_str = canonical_json(tool_calls)
+        context_str = canonical_json(context_hashes)
+
+        for _ in range(MAX_EXCHANGE_RETRIES):
+            last = next(
+                iter(
+                    self._exchanges.find(
+                        self._ctx.query_filter({"session_id": session_id}),
+                        {"_id": 0, "seq": 1, "turn_hash": 1},
+                    )
+                    .sort("seq", -1)
+                    .limit(1)
+                ),
+                None,
+            )
+            seq = int(last["seq"]) + 1 if last else 1
+            parent_hash = last["turn_hash"] if last else GENESIS_HASH
+            turn_raw = (
+                f"{parent_hash}:{session_id}:{prompt_hash}:{response_hash}:"
+                f"{thinking_text}:{tools_str}:{context_str}:{now}"
+            )
+            turn_hash = sha256_hex(turn_raw)
+            try:
+                self._exchanges.insert_one(
+                    self._ctx.stamp(
+                        {
+                            "exchange_id": exchange_id,
+                            "namespace_id": self._default_namespace,
+                            "session_id": session_id,
+                            "seq": seq,
+                            "prompt_text": prompt_text,
+                            "prompt_hash": prompt_hash,
+                            "response_text": response_text,
+                            "response_hash": response_hash,
+                            "thinking_text": thinking_text,
+                            "tool_calls": tool_calls,
+                            "context_hashes": context_hashes,
+                            "turn_hash": turn_hash,
+                            "parent_hash": parent_hash,
+                            "scope_id": scope_id,
+                            "agent_id": agent_id,
+                            "schema_version": SCHEMA_VERSION,
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                    )
+                )
+            except DuplicateKeyError:
+                continue
+            break
+        else:
+            raise RuntimeError("could not append the exchange after repeated seq conflicts")
+
+        return ExchangeRecord(
+            exchange_id=exchange_id,
+            session_id=session_id,
+            prompt_text=prompt_text,
+            prompt_hash=prompt_hash,
+            response_text=response_text,
+            response_hash=response_hash,
+            thinking_text=thinking_text,
+            tool_calls=tool_calls,
+            context_hashes=context_hashes,
+            turn_hash=turn_hash,
+            parent_hash=parent_hash,
+            created_at=now,
+            scope_id=scope_id,
+            agent_id=agent_id,
+        )
+
+    def session_merkle_root(self, session_id: str) -> str:
+        """Merkle root over the session's turn hashes in insertion order."""
+        leaves = [
+            document["turn_hash"]
+            for document in self._exchange_rows(session_id, {"turn_hash": 1})
+        ]
+        return compute_merkle_root(leaves) if leaves else GENESIS_HASH
+
+    def get_session_merkle_proof(
+        self, session_id: str, turn_index: int = 0
+    ) -> dict[str, Any]:
+        """Inclusion proof for one turn, shaped like the SQLite result."""
+        rows = list(
+            self._exchange_rows(session_id, {"turn_hash": 1, "exchange_id": 1})
+        )
+        if not rows or turn_index >= len(rows):
+            return {"verified": False, "error": "Invalid turn index or empty session"}
+
+        leaf_hashes = [row["turn_hash"] for row in rows]
+        target_leaf = leaf_hashes[turn_index]
+        root = compute_merkle_root(leaf_hashes)
+        proof = compute_merkle_proof(leaf_hashes, turn_index)
+        valid = verify_merkle_proof(target_leaf, proof, root)
+
+        return {
+            "session_id": session_id,
+            "turn_index": turn_index,
+            "exchange_id": rows[turn_index]["exchange_id"],
+            "target_turn_hash": target_leaf,
+            "merkle_root": root,
+            "proof_depth": len(proof),
+            "proof_path": proof,
+            "verified": valid,
+        }
+
+    def get_session_turns(self, session_id: str) -> list[dict[str, Any]]:
+        """Chronological turns in the same shape as the SQLite ledger."""
+        return [
+            {
+                "exchange_id": document["exchange_id"],
+                "session_id": document["session_id"],
+                "prompt_text": document.get("prompt_text", ""),
+                "response_text": document.get("response_text", ""),
+                "thinking_text": document.get("thinking_text") or "",
+                "tool_calls": document.get("tool_calls") or [],
+                "turn_hash": document["turn_hash"],
+                "parent_hash": document["parent_hash"],
+                "created_at": document["created_at"],
+                "scope_id": document.get("scope_id"),
+                "agent_id": document.get("agent_id"),
+            }
+            for document in self._exchange_rows(session_id)
+        ]
+
+    def get_chronological_actions(
+        self,
+        session_id: str | None = None,
+        scope_id: str | None = None,
+        limit: int = 300,
+    ) -> list[dict[str, Any]]:
+        """Flatten exchanges into the atomic action stream."""
+        limit = max(0, int(limit))
+        if limit == 0:
+            return []
+        extra: dict[str, Any] = {}
+        if session_id:
+            extra["session_id"] = session_id
+        conditions: list[dict[str, Any]] = []
+        if extra:
+            conditions.append(extra)
+        if scope_id and scope_id != "all":
+            target = scope_id.replace("agent:", "").lower()
+            conditions.append(
+                {
+                    "$or": [
+                        {"agent_id": {"$regex": f"^{re.escape(target)}$", "$options": "i"}},
+                        {"scope_id": {"$regex": f"^{re.escape(scope_id)}$", "$options": "i"}},
+                    ]
+                }
+            )
+        query = {"$and": conditions} if conditions else {}
+        cursor = (
+            self._exchanges.find(self._ctx.query_filter(query), {"_id": 0})
+            .sort([("created_at", 1), ("seq", 1)])
+            .limit(limit)
+        )
+        return chronological_actions(cursor)
+
+    def get_session_distribution(self) -> list[dict[str, Any]]:
+        """Per-session aggregates, newest session first, like SQLite."""
+        groups: dict[str, dict[str, Any]] = {}
+        for document in self._exchanges.find(self._ctx.scope_filter(), {"_id": 0}):
+            sid = document["session_id"]
+            group = groups.get(sid)
+            if group is None:
+                group = groups[sid] = {
+                    "session_id": sid,
+                    "start_time": document["created_at"],
+                    "end_time": document["created_at"],
+                    "turn_count": 0,
+                    "tool_count": 0,
+                    "thought_count": 0,
+                    "scope_id": None,
+                    "agent_id": None,
+                }
+            group["start_time"] = min(group["start_time"], document["created_at"])
+            group["end_time"] = max(group["end_time"], document["created_at"])
+            group["turn_count"] += 1
+            tools = document.get("tool_calls") or []
+            group["tool_count"] += canonical_json(tools).count('"name"')
+            if (document.get("thinking_text") or "").strip():
+                group["thought_count"] += 1
+            scope = document.get("scope_id")
+            if scope is not None and (group["scope_id"] is None or scope > group["scope_id"]):
+                group["scope_id"] = scope
+            agent = document.get("agent_id")
+            if agent is not None and (group["agent_id"] is None or agent > group["agent_id"]):
+                group["agent_id"] = agent
+
+        sessions = []
+        for group in sorted(groups.values(), key=lambda g: g["start_time"], reverse=True):
+            sid = group["session_id"]
+            agent_id = group["agent_id"]
+            if not agent_id or agent_id == "unknown":
+                for cand in _DISTRIBUTION_AGENT_CANDIDATES:
+                    if cand in sid.lower():
+                        agent_id = cand
+                        break
+                agent_id = agent_id or "xibalba"
+            scope_id = group["scope_id"] or (
+                f"agent:{agent_id}" if agent_id != "shared" else "shared"
+            )
+            sessions.append({
+                "session_id": sid,
+                "agent_id": agent_id,
+                "scope_id": scope_id,
+                "start_time": group["start_time"],
+                "end_time": group["end_time"],
+                "turn_count": group["turn_count"],
+                "tool_execution_count": group["tool_count"],
+                "thought_count": group["thought_count"],
+                "merkle_root": self.session_merkle_root(sid),
+            })
+        return sessions
+
+    def rebuild_session(self, session_id: str) -> dict[str, Any]:
+        """Reconstruct the full forensic timeline and markdown transcript."""
+        turns = self.get_session_turns(session_id)
+        if not turns:
+            return empty_rebuild(session_id)
+        return rebuild_session_view(
+            session_id, turns, self.session_merkle_root(session_id)
+        )
 
