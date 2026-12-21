@@ -17,6 +17,9 @@ class TenantContext:
     tenant_id: str
     namespace_ids: frozenset[str] = field(default_factory=frozenset)
     agent_id: str | None = None
+    workspace_ids: frozenset[str] = field(default_factory=frozenset)
+    principal_id: str | None = None
+    account_id: str | None = None
 
     def __post_init__(self) -> None:
         tenant = (self.tenant_id or "").strip()
@@ -29,6 +32,9 @@ class TenantContext:
             )
         object.__setattr__(self, "tenant_id", tenant)
         object.__setattr__(self, "namespace_ids", namespaces)
+        object.__setattr__(
+            self, "workspace_ids", frozenset(str(w).strip() for w in self.workspace_ids if str(w).strip())
+        )
 
     def scope_filter(self) -> dict[str, Any]:
         """The mandatory pre-filter. Always includes both tenant and namespaces."""
