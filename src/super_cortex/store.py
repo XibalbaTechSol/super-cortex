@@ -188,6 +188,7 @@ class ProvenanceStore:
                     source_id TEXT,
                     text TEXT NOT NULL,
                     epistemic_class TEXT NOT NULL,
+                    memory_type TEXT NOT NULL DEFAULT 'semantic',
                     lifecycle_status TEXT NOT NULL,
                     content_hash TEXT NOT NULL,
                     namespace TEXT NOT NULL,
@@ -335,6 +336,10 @@ class ProvenanceStore:
             # Automatic column migration for existing databases
             try:
                 conn.execute("ALTER TABLE exchanges ADD COLUMN thinking_text TEXT DEFAULT ''")
+            except Exception:
+                pass
+            try:
+                conn.execute("ALTER TABLE memories ADD COLUMN memory_type TEXT NOT NULL DEFAULT 'semantic'")
             except Exception:
                 pass
 
@@ -608,11 +613,12 @@ class ProvenanceStore:
         with self._get_conn() as conn:
             conn.execute(
                 """
-                INSERT INTO memories (id, source_id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO memories (id, source_id, text, epistemic_class, memory_type, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     text = excluded.text,
                     epistemic_class = excluded.epistemic_class,
+                    memory_type = excluded.memory_type,
                     lifecycle_status = excluded.lifecycle_status,
                     metadata_json = excluded.metadata_json,
                     updated_at = excluded.updated_at
@@ -622,6 +628,7 @@ class ProvenanceStore:
                     memory.source_id,
                     memory.text,
                     memory.epistemic_class,
+                    memory.memory_type,
                     memory.lifecycle_status,
                     memory.content_hash,
                     memory.namespace,
@@ -636,7 +643,7 @@ class ProvenanceStore:
         """Fetch a memory record by ID."""
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "SELECT id, source_id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at FROM memories WHERE id = ?",
+                "SELECT id, source_id, text, epistemic_class, memory_type, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at FROM memories WHERE id = ?",
                 (memory_id,),
             )
             row = cursor.fetchone()
@@ -647,6 +654,7 @@ class ProvenanceStore:
                 source_id=row["source_id"],
                 text=row["text"],
                 epistemic_class=row["epistemic_class"],
+                memory_type=row["memory_type"],
                 lifecycle_status=row["lifecycle_status"],
                 content_hash=row["content_hash"],
                 namespace=row["namespace"],
@@ -854,6 +862,7 @@ class ProvenanceStore:
         *,
         text: str | None = None,
         epistemic_class: str | None = None,
+        memory_type: str | None = None,
         status: str | None = None,
         metadata_patch: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
@@ -865,6 +874,7 @@ class ProvenanceStore:
         now = utc_now_iso()
         new_text = text if text is not None else mem.text
         new_ep = epistemic_class if epistemic_class is not None else mem.epistemic_class
+        new_mt = memory_type if memory_type is not None else mem.memory_type
         curr_status = mem.lifecycle_status.value if hasattr(mem.lifecycle_status, "value") else str(mem.lifecycle_status)
         new_status = status if status is not None else curr_status
 
@@ -876,10 +886,10 @@ class ProvenanceStore:
             conn.execute(
                 """
                 UPDATE memories
-                SET text = ?, epistemic_class = ?, lifecycle_status = ?, metadata_json = ?, updated_at = ?
+                SET text = ?, epistemic_class = ?, memory_type = ?, lifecycle_status = ?, metadata_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (new_text, new_ep, new_status, canonical_json(meta), now, memory_id),
+                (new_text, new_ep, new_mt, new_status, canonical_json(meta), now, memory_id),
             )
             conn.commit()
 
@@ -1806,6 +1816,7 @@ class ProvenanceStore:
                     "source_id": r["source_id"],
                     "text": r["text"],
                     "epistemic_class": r["epistemic_class"],
+                    "memory_type": r["memory_type"],
                     "lifecycle_status": r["lifecycle_status"],
                     "content_hash": r["content_hash"],
                     "namespace": r["namespace"],

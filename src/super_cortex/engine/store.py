@@ -28,6 +28,13 @@ from typing import Any
 from .chunking import chunk_text
 from .embedder import Embedder
 from .policy import RetentionPolicy, build_policy, default_preset
+from ..memory_model import (
+    LEGACY_KINDS,
+    epistemic_class_for_kind,
+    infer_memory_type,
+    legacy_kind_for_epistemic,
+    normalize_kind,
+)
 
 _STOPWORDS = frozenset(
     "a an and are as at be by did do does for from has have how i in is it its of on or that the "
@@ -36,7 +43,9 @@ _STOPWORDS = frozenset(
 
 
 # What a memory says, set at extraction. Profile buckets select by it (embeddings cannot).
-MEMORY_KINDS = ("fact", "preference", "goal", "decision", "rule", "event")
+# Deprecated as an API surface: epistemic_class is canonical. Kept as the storage-compatible
+# alias while SQLite is still the engine store.
+MEMORY_KINDS = LEGACY_KINDS
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -162,6 +171,7 @@ class EngineStore:
                     is_inference INTEGER NOT NULL DEFAULT 0,
                     confidence REAL NOT NULL,
                     kind TEXT NOT NULL DEFAULT 'fact',  -- fact | preference | goal | decision | rule | event
+                    memory_type TEXT NOT NULL DEFAULT 'semantic',  -- semantic | episodic | procedural | taxonomic | thought
                     supersedes_id TEXT,
                     extractor TEXT NOT NULL,         -- model that proposed it
                     model_key TEXT NOT NULL,
@@ -265,6 +275,8 @@ class EngineStore:
             self._conn.execute("CREATE INDEX IF NOT EXISTS documents_dream ON documents(dream_status, namespace, created_at)")
             if "kind" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(memories)")}:
                 self._conn.execute("ALTER TABLE memories ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact'")
+            if "memory_type" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(memories)")}:
+                self._conn.execute("ALTER TABLE memories ADD COLUMN memory_type TEXT NOT NULL DEFAULT 'semantic'")
             self._conn.execute("CREATE INDEX IF NOT EXISTS memories_ns_kind ON memories(namespace, status, kind)")
             self._conn.execute(
                 """INSERT INTO document_versions(namespace, doc_id, version, content, content_hash, metadata_json,
@@ -802,20 +814,30 @@ class EngineStore:
         supersedes_id: str | None = None,
         vector: list[float] | None = None,
         kind: str = "fact",
+        epistemic_class: str | None = None,
+        memory_type: str | None = None,
     ) -> str:
-        """Insert a memory with its evidence; superseding `supersedes_id` in the same transaction."""
+        """Insert a memory with its evidence; superseding `supersedes_id` in the same transaction.
+
+        `epistemic_class` is the canonical input. `kind` is the deprecated storage alias and is
+        derived from it when both are supplied.
+        """
         if not sources or any(chunk_id is None for _, chunk_id, _ in sources):
             raise ValueError("a memory needs at least one source, each located in a chunk")
         vector = vector if vector is not None else self.embedder.embed([content])[0]
+        kind = normalize_kind(kind if epistemic_class is None else legacy_kind_for_epistemic(epistemic_class))
+        memory_type = infer_memory_type(
+            kind=kind, epistemic_class=epistemic_class, memory_type=memory_type
+        )
         memory_id = "m_" + uuid.uuid4().hex[:20]
         now = _now()
         with self._lock, self._conn:
             self._conn.execute(
-                """INSERT INTO memories(id, namespace, content, status, is_inference, confidence, kind, supersedes_id,
+                """INSERT INTO memories(id, namespace, content, status, is_inference, confidence, kind, memory_type, supersedes_id,
                                        extractor, model_key, embedding, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (memory_id, namespace, content, status, int(is_inference), confidence,
-                 kind if kind in MEMORY_KINDS else "fact", supersedes_id,
+                 kind, memory_type, supersedes_id,
                  extractor, self.embedder.model_key, _pack(vector), now, now),
             )
             self._conn.execute("INSERT INTO memories_fts(content, memory_id, namespace) VALUES (?, ?, ?)",
@@ -874,7 +896,9 @@ class EngineStore:
             r["id"]: {
                 "id": r["id"], "namespace": r["namespace"], "memory": r["content"], "status": r["status"],
                 "isLatest": r["status"] == "latest", "isInference": bool(r["is_inference"]),
-                "confidence": r["confidence"], "kind": r["kind"], "supersedes": r["supersedes_id"], "extractor": r["extractor"],
+                "confidence": r["confidence"], "kind": r["kind"],
+                "epistemicClass": epistemic_class_for_kind(r["kind"]), "memoryType": r["memory_type"],
+                "supersedes": r["supersedes_id"], "extractor": r["extractor"],
                 "createdAt": r["created_at"], "updatedAt": r["updated_at"], "sources": sources.get(r["id"], []),
                 "detachedSources": detached.get(r["id"], []),
                 # Synthesised from ingested content, so classed as metadata with its provenance.

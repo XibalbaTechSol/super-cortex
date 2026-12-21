@@ -287,6 +287,8 @@ def apply_proposals(store: EngineStore, namespace: str, documents: list[dict[str
             extractor=extractor_model, is_inference=is_inference,
             supersedes_id=target["id"] if target else None, vector=vector,
             kind=str(proposal.get("kind") or "fact"),
+            epistemic_class=str(proposal.get("epistemic_class") or "") or None,
+            memory_type=str(proposal.get("memory_type") or "") or None,
         )
         stats.stored += 1
         if status == "candidate":

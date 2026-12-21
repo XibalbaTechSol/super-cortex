@@ -5,28 +5,11 @@ from enum import Enum
 from typing import Any
 from pydantic import BaseModel, Field
 
+from .memory_model import EpistemicClass, LifecycleStatus, MemoryType
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-class EpistemicClass(str, Enum):
-    FACT = "fact"
-    INFERENCE = "inference"
-    ASSUMPTION = "assumption"
-    BELIEF = "belief"
-    GOAL = "goal"
-    OBSERVATION = "observation"
-    RULE = "rule"
-    DECISION = "decision"
-
-
-class LifecycleStatus(str, Enum):
-    ACTIVE = "active"
-    SUPERSEDED = "superseded"
-    CONTRADICTED = "contradicted"
-    QUARANTINED = "quarantined"
-    FORGOTTEN = "forgotten"
 
 
 class ScopeType(str, Enum):
@@ -58,6 +41,7 @@ class MemoryRecord(BaseModel):
     source_id: str | None = None
     text: str
     epistemic_class: str = EpistemicClass.FACT.value
+    memory_type: str = MemoryType.SEMANTIC.value
     lifecycle_status: str = LifecycleStatus.ACTIVE.value
     content_hash: str
     namespace: str = "xibalba"
