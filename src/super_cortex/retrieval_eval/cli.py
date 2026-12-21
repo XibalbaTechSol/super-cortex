@@ -9,12 +9,13 @@ from pathlib import Path
 import typer
 
 from ..config import resolve_api_key
+from ..mongo.config import MongoConfig
+from ..mongo.tenancy import TenantContext
 from .dataset import generate_queries, lexical_overlap, sample_cortex_corpus, write_jsonl
 from .runner import compare, control_check, evaluate, load_jsonl, render_markdown
 from .targets import HttpTarget, RandomTarget
 
 DEFAULT_DIR = Path.home() / ".super-cortex" / "eval"
-DEFAULT_CORTEX_DB = Path.home() / ".claude" / "xibalba-cortex-claude" / "graph-memory.sqlite3"
 
 eval_app = typer.Typer(help="Retrieval evaluation harness (data stays under ~/.super-cortex/eval)")
 engine_app = typer.Typer(help="SuperCortex engine server")
@@ -24,12 +25,32 @@ engine_app = typer.Typer(help="SuperCortex engine server")
 def build(
     corpus_size: int = typer.Option(600, help="Documents in the haystack"),
     query_count: int = typer.Option(150, help="Documents that get a known-item query"),
-    source_db: Path = typer.Option(DEFAULT_CORTEX_DB, help="Cortex SQLite store, opened read-only"),
+    tenant_id: str = typer.Option(..., help="Tenant whose memories are sampled (required)"),
+    namespace: list[str] = typer.Option(
+        [], "--namespace", help="Accessible namespace id; repeat for more (required)"
+    ),
+    status: list[str] = typer.Option(
+        ["active", "confirmed", "candidate"], help="Lifecycle status to include; repeat for more"
+    ),
+    mongo_uri: str = typer.Option("", envvar="MONGODB_URI", help="MongoDB URI (defaults to MONGODB_URI)"),
+    mongo_db: str = typer.Option("", envvar="MONGODB_DB_NAME", help="Database (defaults to MONGODB_DB_NAME)"),
     out_dir: Path = typer.Option(DEFAULT_DIR),
     seed: int = typer.Option(42),
 ) -> None:
-    """Sample a corpus and generate queries with Gemini (free tier; resumable)."""
-    corpus = sample_cortex_corpus(source_db, corpus_size, seed=seed)
+    """Sample a corpus from MongoDB and generate queries with Gemini (free tier; resumable)."""
+    config = MongoConfig()
+    if mongo_uri:
+        config.uri = mongo_uri
+    if mongo_db:
+        config.database = mongo_db
+    client = config.client()
+    try:
+        ctx = TenantContext(tenant_id=tenant_id, namespace_ids=frozenset(namespace))
+        corpus = sample_cortex_corpus(
+            config.database_handle(client), corpus_size, seed=seed, statuses=tuple(status), ctx=ctx
+        )
+    finally:
+        client.close()
     write_jsonl(corpus, out_dir / "corpus.jsonl")
     queries = generate_queries(corpus[:query_count], out_dir / "queries.jsonl")
     by_id = {d["id"]: d for d in corpus}
