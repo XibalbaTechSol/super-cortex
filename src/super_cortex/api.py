@@ -86,7 +86,7 @@ from .models import ProviderRecord, ProviderType
 from xibalba_auth0 import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     OAuthFlowStore,
-    SupabaseSnapshotSync,
+    SnapshotSync,
     generate_pkce,
     sign_oauth_state,
     verify_oauth_state,
@@ -139,6 +139,31 @@ def _cors_origins() -> list[str]:
     return list(_DEFAULT_CORS_ORIGINS)
 
 
+def _start_snapshot_autobackup(
+    snapshot_sync: SnapshotSync,
+    targets: list[tuple[Path, str]],
+    interval_seconds: int,
+) -> None:
+    """Periodically persist working SQLite files to MongoDB GridFS.
+
+    Render instances are ephemeral, so the SQLite files are a working cache and
+    MongoDB Atlas holds the durable copy. A short interval bounds data loss.
+    """
+    import threading
+
+    def _loop() -> None:
+        while True:
+            time.sleep(interval_seconds)
+            for path, snapshot_key in targets:
+                try:
+                    if Path(path).exists():
+                        snapshot_sync.backup_database(Path(path), snapshot_key)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Snapshot autobackup failed for %s: %s", snapshot_key, exc)
+
+    threading.Thread(target=_loop, name="cortex-snapshot-autobackup", daemon=True).start()
+
+
 def create_app(
     config: SuperCortexConfig | None = None,
     managed_config: ManagedConfig | None = None,
@@ -146,14 +171,47 @@ def create_app(
     stripe_gateway: Any = None,
 ) -> Starlette:
     cfg = config or SuperCortexConfig()
-    cortex = SuperCortex(cfg)
     m_cfg = managed_config or ManagedConfig.from_env(default_home=cfg.db_path.parent)
+    # Durable snapshots live in MongoDB GridFS. On an ephemeral Render instance
+    # the SQLite working files are absent after a deploy, so restore before the
+    # stores are opened. A missing snapshot is not fatal: a fresh DB is created.
+    snapshot_sync = SnapshotSync(hosted=bool(m_cfg.require_auth))
+    managed_db_path = m_cfg.home / "managed_control.sqlite3"
+    if snapshot_sync.enabled:
+        for target_path, snapshot_key in (
+            (cfg.db_path, "provenance.db"),
+            (managed_db_path, "managed_control.sqlite3"),
+        ):
+            if target_path.exists():
+                continue
+            try:
+                restored = snapshot_sync.restore_database(target_path, snapshot_key)
+                logger.info(
+                    "Snapshot restore on boot (%s): %s",
+                    snapshot_key,
+                    "restored" if restored.get("restored") else restored.get("reason"),
+                )
+            except SecretKeyMissing:
+                logger.warning("Snapshot restore skipped: SUPER_CORTEX_SNAPSHOT_KEY is not set")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Snapshot restore on boot failed for %s: %s", snapshot_key, exc)
+    cortex = SuperCortex(cfg)
     # P1#5: pin secrets-at-rest hosted mode to the real auth mode; hosted
     # with legacy plaintext provider keys and no SUPER_CORTEX_SECRET_KEY
     # fails startup instead of serving with plaintext keys at rest.
     cortex.store.hosted = bool(m_cfg.require_auth)
     cortex.store.migrate_plaintext_provider_keys()
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
+    if (
+        snapshot_sync.enabled
+        and os.getenv("RENDER")
+        and os.getenv("SUPER_CORTEX_SNAPSHOT_AUTOBACKUP", "1") != "0"
+    ):
+        _start_snapshot_autobackup(
+            snapshot_sync,
+            [(cfg.db_path, "provenance.db"), (managed.db_path, "managed_control.sqlite3")],
+            max(30, int(os.getenv("SUPER_CORTEX_SNAPSHOT_INTERVAL_SECONDS", "300"))),
+        )
     # Tenant-scoped broadcast registry (P1#7): tenant_id -> subscriber queues.
     # Local mode (require_auth=False) uses the None key, preserving the old
     # single-operator fan-out. Hosted events with no tenant are dropped.
@@ -4517,7 +4575,6 @@ em {{ color: #94a3b8; }}
         except PermissionError as exc:
             return JSONResponse({"error": str(exc)}, status_code=401)
 
-    snapshot_sync = SupabaseSnapshotSync(hosted=bool(m_cfg.require_auth))
     auth0_verifier = Auth0Verifier()
 
     # --- OAuth hardening (P1#8) -------------------------------------------

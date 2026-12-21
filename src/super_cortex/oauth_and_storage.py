@@ -32,24 +32,6 @@ from .secrets_at_rest import (
 log = logging.getLogger(__name__)
 
 
-def require_https_supabase_url(url: str) -> str:
-    """Enforce https for SUPABASE_URL (loopback http allowed for local dev).
-
-    An http:// value would send the service-role key + snapshot ciphertext
-    metadata in plaintext and make JWKS fetchable over http.
-    """
-    cleaned = (url or "").strip().rstrip("/")
-    if not cleaned:
-        return ""
-    parsed = urllib.parse.urlparse(cleaned)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme == "https" and host:
-        return cleaned
-    if parsed.scheme == "http" and host in {"localhost", "127.0.0.1", "::1"}:
-        return cleaned
-    raise ValueError("SUPABASE_URL must be an https:// URL (http allowed only for loopback)")
-
-
 def _b64url_encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
@@ -323,69 +305,84 @@ class GitHubOAuthProvider:
         )
 
 
-DEFAULT_SUPABASE_URL = "https://ftspunijfgcbkuybobhf.supabase.co"
-DEFAULT_SUPABASE_AUDIENCE = "authenticated"
 SUPPORTED_OAUTH_PROVIDERS = ("google", "github")
 
 
-class SupabaseAuthError(RuntimeError):
-    """Raised when Supabase Auth JWT or user verification fails."""
+class SnapshotObjectStore:
+    """Minimal durable object store for encrypted SQLite snapshots."""
+
+    backend_name = "none"
+
+    def put(self, object_key: str, data: bytes, content_type: str) -> None:  # pragma: no cover
+        raise NotImplementedError
+
+    def get(self, object_key: str) -> bytes | None:  # pragma: no cover
+        raise NotImplementedError
 
 
-class SupabaseAuthVerifier:
-    """Shared Supabase Auth broker verifier (used across Super-Cortex, Xibalba Shield, and Integrity Console)."""
+class LocalDirObjectStore(SnapshotObjectStore):
+    """Filesystem snapshot store (local dev and single-disk deployments)."""
+
+    backend_name = "local_snapshot_dir"
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = Path(directory)
+
+    def put(self, object_key: str, data: bytes, content_type: str) -> None:
+        write_private_bytes(self.directory / object_key, data)
+
+    def get(self, object_key: str) -> bytes | None:
+        target = self.directory / object_key
+        return target.read_bytes() if target.exists() else None
+
+
+class MongoGridFSObjectStore(SnapshotObjectStore):
+    """MongoDB Atlas GridFS snapshot store (durable hosted persistence)."""
+
+    backend_name = "mongodb_gridfs"
 
     def __init__(
         self,
-        supabase_url: str | None = None,
-        audience: str | None = None,
-        jwks_client: Any = None,
+        *,
+        uri: str | None = None,
+        db_name: str | None = None,
+        bucket: str | None = None,
+        client: Any = None,
     ) -> None:
-        raw_url = supabase_url or os.getenv("SUPABASE_URL", DEFAULT_SUPABASE_URL)
-        self.supabase_url = require_https_supabase_url(raw_url)
-        self.audience = (audience or os.getenv("SUPABASE_JWT_AUDIENCE", DEFAULT_SUPABASE_AUDIENCE)).strip()
-        self.jwks_url = f"{self.supabase_url}/auth/v1/.well-known/jwks.json"
-        self._jwks_client = jwks_client
+        import gridfs
+        from pymongo import MongoClient
 
-    def get_authorization_url(self, provider: str, redirect_to: str) -> str:
-        provider_norm = provider.strip().lower()
-        if provider_norm not in SUPPORTED_OAUTH_PROVIDERS:
-            raise ValueError(f"Unsupported OAuth provider: {provider}")
-        params = {
-            "provider": provider_norm,
-            "redirect_to": redirect_to.strip(),
-        }
-        return f"{self.supabase_url}/auth/v1/authorize?{urllib.parse.urlencode(params)}"
+        resolved_uri = uri or os.getenv("MONGODB_URI", "")
+        if not resolved_uri:
+            raise ValueError("MONGODB_URI is required for MongoDB snapshot storage")
+        self._client = client or MongoClient(
+            resolved_uri,
+            serverSelectionTimeoutMS=8000,
+            connectTimeoutMS=8000,
+            appname="super-cortex-snapshots",
+        )
+        self._db = self._client[
+            db_name or os.getenv("MONGODB_DB_NAME") or "super_cortex"
+        ]
+        self._fs = gridfs.GridFS(
+            self._db,
+            collection=bucket or os.getenv("SUPER_CORTEX_SNAPSHOT_BUCKET", "snapshots"),
+        )
 
-    def verify_token(self, token: str) -> dict[str, Any]:
-        cleaned = token.strip()
-        if not cleaned or len(cleaned) > 16384:
-            raise SupabaseAuthError("Missing or malformed Supabase access token")
-        try:
-            import jwt
-            from jwt import PyJWKClient
+    def put(self, object_key: str, data: bytes, content_type: str) -> None:
+        for existing in self._fs.find({"filename": object_key}):
+            self._fs.delete(existing._id)
+        self._fs.put(data, filename=object_key, content_type=content_type)
 
-            if self._jwks_client is None:
-                self._jwks_client = PyJWKClient(self.jwks_url, timeout=10)
-            signing_key = self._jwks_client.get_signing_key_from_jwt(cleaned)
-            claims = jwt.decode(
-                cleaned,
-                signing_key.key,
-                algorithms=["RS256", "ES256", "EdDSA"],
-                audience=self.audience,
-                options={
-                    "verify_exp": True,
-                    "verify_aud": bool(self.audience),
-                },
-            )
-            return dict(claims)
-        except Exception as exc:
-            raise SupabaseAuthError(f"Invalid or expired Supabase token: {exc}") from exc
+    def get(self, object_key: str) -> bytes | None:
+        latest = self._fs.find_one({"filename": object_key}, sort=[("uploadDate", -1)])
+        if latest is None:
+            return None
+        return latest.read()
 
 
-
-class SupabaseSnapshotSync:
-    """Encrypted SQLite snapshot sync (Supabase Storage or local directory).
+class SnapshotSync:
+    """Encrypted SQLite snapshot sync (MongoDB GridFS or local directory).
 
     P0#3: the DB is encrypted client-side with AES-256-GCM
     (``SUPER_CORTEX_SNAPSHOT_KEY``; fail-closed in hosted mode, local-dev
@@ -393,9 +390,8 @@ class SupabaseSnapshotSync:
     (sizes + SHA-256 of plaintext and ciphertext) is HMAC-SHA256 signed
     with a key derived from the snapshot key and verified *before* restore
     touches the live DB; tampered/missing manifest or ciphertext is
-    rejected. Only ``SUPABASE_SERVICE_ROLE_KEY`` is used — there is no
-    anon-key fallback. Legacy plaintext snapshots (no manifest) are
-    rejected by design: take a fresh backup after setting the key.
+    rejected. Legacy plaintext snapshots (no manifest) are rejected by
+    design: take a fresh backup after setting the key.
     """
 
     MANIFEST_SUFFIX = ".manifest.json"
@@ -403,29 +399,28 @@ class SupabaseSnapshotSync:
     def __init__(
         self,
         *,
-        supabase_url: str | None = None,
-        supabase_service_key: str | None = None,
+        object_store: SnapshotObjectStore | None = None,
         snapshot_dir: Path | None = None,
         encryption_key: bytes | str | None = None,
         hosted: bool | None = None,
     ) -> None:
-        self.supabase_url = require_https_supabase_url(
-            supabase_url if supabase_url is not None else os.getenv("SUPABASE_URL", "")
-        )
-        # Service-role only. SUPABASE_ANON_KEY is deliberately never read here.
-        self.supabase_service_key = (
-            supabase_service_key
-            if supabase_service_key is not None
-            else os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-        ).strip()
         default_snap_dir = os.getenv("SUPER_CORTEX_SNAPSHOT_DIR")
-        self.snapshot_dir = Path(default_snap_dir) if default_snap_dir else snapshot_dir
+        resolved_dir = Path(default_snap_dir) if default_snap_dir else snapshot_dir
+        if object_store is not None:
+            self._object_store = object_store
+        elif resolved_dir is not None:
+            self._object_store = LocalDirObjectStore(resolved_dir)
+        elif os.getenv("MONGODB_URI"):
+            self._object_store = MongoGridFSObjectStore()
+        else:
+            self._object_store = None
+        self.snapshot_dir = resolved_dir
         self._encryption_key = encryption_key
         self._hosted = hosted
 
     @property
     def enabled(self) -> bool:
-        return bool((self.supabase_url and self.supabase_service_key) or self.snapshot_dir)
+        return self._object_store is not None
 
     def _key(self, db_path: Path) -> bytes:
         if isinstance(self._encryption_key, bytes):
@@ -494,39 +489,18 @@ class SupabaseSnapshotSync:
                 conn.close()
             return dest.read_bytes()
 
-    def _supabase_put(self, object_key: str, data: bytes, content_type: str) -> None:
-        bucket = os.getenv("SUPER_CORTEX_SUPABASE_BUCKET", "cortex-snapshots")
-        url = f"{self.supabase_url}/storage/v1/object/{bucket}/{urllib.parse.quote(object_key)}"
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={
-                "Authorization": f"Bearer {self.supabase_service_key}",
-                "apikey": self.supabase_service_key,
-                "Content-Type": content_type,
-                "x-upsert": "true",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            _ = resp.read()
+    def _put_object(self, object_key: str, data: bytes, content_type: str) -> None:
+        if self._object_store is None:
+            raise RuntimeError("no snapshot object store configured")
+        self._object_store.put(object_key, data, content_type)
 
-    def _supabase_get(self, object_key: str) -> bytes | None:
-        bucket = os.getenv("SUPER_CORTEX_SUPABASE_BUCKET", "cortex-snapshots")
-        url = f"{self.supabase_url}/storage/v1/object/{bucket}/{urllib.parse.quote(object_key)}"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {self.supabase_service_key}",
-                "apikey": self.supabase_service_key,
-            },
-            method="GET",
-        )
+    def _get_object(self, object_key: str) -> bytes | None:
+        if self._object_store is None:
+            return None
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return resp.read()
+            return self._object_store.get(object_key)
         except Exception as exc:
-            log.warning("Could not fetch snapshot object %s from Supabase: %s", object_key, exc)
+            log.warning("Could not fetch snapshot object %s: %s", object_key, exc)
             return None
 
     def backup_database(self, db_path: Path, snapshot_key: str = "provenance.db") -> dict[str, Any]:
@@ -554,17 +528,11 @@ class SupabaseSnapshotSync:
         manifest["hmac_sha256"] = self._manifest_hmac(key, manifest)
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode("utf-8")
 
-        if self.snapshot_dir is not None:
-            target = self.snapshot_dir / snapshot_key
-            write_private_bytes(target, ciphertext)
-            write_private_bytes(
-                self.snapshot_dir / f"{snapshot_key}{self.MANIFEST_SUFFIX}", manifest_bytes)
-            backend = "local_snapshot_dir"
-        else:
-            self._supabase_put(snapshot_key, ciphertext, "application/octet-stream")
-            self._supabase_put(
-                f"{snapshot_key}{self.MANIFEST_SUFFIX}", manifest_bytes, "application/json")
-            backend = "supabase_storage"
+        self._put_object(snapshot_key, ciphertext, "application/octet-stream")
+        self._put_object(
+            f"{snapshot_key}{self.MANIFEST_SUFFIX}", manifest_bytes, "application/json")
+        backend = self._object_store.backend_name if self._object_store else "none"
+
         return {
             "backed_up": True,
             "backend": backend,
@@ -588,16 +556,9 @@ class SupabaseSnapshotSync:
                     "reason": "no_snapshot_backend_configured"}
         key = self._key(db_path)  # hosted fail-closed before fetching anything
 
-        if self.snapshot_dir is not None:
-            backend = "local_snapshot_dir"
-            manifest_path = self.snapshot_dir / f"{snapshot_key}{self.MANIFEST_SUFFIX}"
-            blob_path = self.snapshot_dir / snapshot_key
-            manifest_bytes = manifest_path.read_bytes() if manifest_path.exists() else None
-            ciphertext = blob_path.read_bytes() if blob_path.exists() else None
-        else:
-            backend = "supabase_storage"
-            manifest_bytes = self._supabase_get(f"{snapshot_key}{self.MANIFEST_SUFFIX}")
-            ciphertext = self._supabase_get(snapshot_key)
+        backend = self._object_store.backend_name if self._object_store else "none"
+        manifest_bytes = self._get_object(f"{snapshot_key}{self.MANIFEST_SUFFIX}")
+        ciphertext = self._get_object(snapshot_key)
 
         def _reject(reason: str) -> dict[str, Any]:
             log.warning("Snapshot restore rejected for %s: %s", snapshot_key, reason)
