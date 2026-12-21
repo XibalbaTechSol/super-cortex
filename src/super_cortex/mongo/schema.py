@@ -627,6 +627,45 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("memory_id", 1), ("revoked_at", 1)), name="publication_memory"),
         ),
     ),
+    "auth_identities": CollectionSpec(
+        name="auth_identities",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("auth0_sub", "account_id"),
+            properties={
+                "auth0_sub": {"bsonType": "string", "minLength": 1},
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "issuer": {"bsonType": "string"},
+                "email": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("auth0_sub", 1),), name="identity_sub_unique", unique=True),
+            IndexSpec((("account_id", 1),), name="identity_account"),
+        ),
+    ),
+    "auth_sessions": CollectionSpec(
+        name="auth_sessions",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("account_id", "token_hash", "expires_at"),
+            properties={
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "token_hash": {"bsonType": "string", "pattern": "^[0-9a-f]{64}$"},
+                "expires_at": {"bsonType": "string", "minLength": 20},
+                "revoked_at": {"bsonType": ["string", "null"]},
+                "last_used_at": {"bsonType": ["string", "null"]},
+                "user_agent": {"bsonType": ["string", "null"]},
+                "ip": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("token_hash", 1),), name="session_token_unique", unique=True),
+            IndexSpec((("account_id", 1), ("created_at", -1)), name="session_account_created"),
+        ),
+    ),
 }
 
 
