@@ -51,13 +51,32 @@ def _tokenize(text: str) -> list[str]:
     return re.findall(r"\b[a-zA-Z0-9_\-\:]+\b", text.lower())
 
 
+_TRIVIAL_OVERLAP = {
+    "this", "that", "with", "from", "have", "been", "will", "would", "should", "could"
+}
+
+
+def _meaningful_tokens(tokens: set[str]) -> set[str]:
+    """Substantive topic tokens: no polarity operators, short words or filler."""
+    return {
+        w for w in tokens
+        if len(w) > 3
+        and w not in _TRIVIAL_OVERLAP
+        and w not in AFFIRMATIVE_OPERATORS
+        and w not in NEGATIVE_OPERATORS
+    }
+
+
 def detect_contradictions(
     memories: list[dict[str, Any]],
     relations: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Detects deterministic dialectic conflicts and polar contradictions across memories and relations.
 
-    Runs in O(N^2) over memory records and relations without LLM token cost.
+    Each memory is tokenized once and only pairs sharing at least two
+    substantive tokens are compared, so a polar clash cannot be missed while
+    the cost drops from a full O(N^2) text scan to hash lookups. The returned
+    contradictions are identical, in the same order.
     """
     contradictions: list[dict[str, Any]] = []
     relations = relations or []
@@ -66,52 +85,81 @@ def detect_contradictions(
     # Compare rule, fact, and decision memories with shared entity/subject vocabulary
     active_mems = [m for m in memories if m.get("lifecycle_status") not in {"archived", "superseded", "forgotten"}]
 
-    for i, m1 in enumerate(active_mems):
-        t1 = m1.get("text", "") or m1.get("content", "")
-        tokens1 = set(_tokenize(t1))
-        has_pos1 = bool(tokens1 & AFFIRMATIVE_OPERATORS)
-        has_neg1 = bool(tokens1 & NEGATIVE_OPERATORS)
+    prepared = []
+    for m in active_mems:
+        text = m.get("text", "") or m.get("content", "")
+        tokens = set(_tokenize(text))
+        prepared.append({
+            "memory": m,
+            "text": text,
+            "has_pos": bool(tokens & AFFIRMATIVE_OPERATORS),
+            "has_neg": bool(tokens & NEGATIVE_OPERATORS),
+            "meaningful": _meaningful_tokens(tokens),
+        })
 
-        for m2 in active_mems[i + 1:]:
-            t2 = m2.get("text", "") or m2.get("content", "")
-            tokens2 = set(_tokenize(t2))
-            has_pos2 = bool(tokens2 & AFFIRMATIVE_OPERATORS)
-            has_neg2 = bool(tokens2 & NEGATIVE_OPERATORS)
+    # Inverted indexes over substantive tokens, split by polarity. A clash
+    # needs opposite polarity, so a positive memory only ever meets negative
+    # ones (and a memory with both operators meets any operator-bearing one).
+    index_pos: dict[str, list[int]] = collections.defaultdict(list)
+    index_neg: dict[str, list[int]] = collections.defaultdict(list)
+    for idx, entry in enumerate(prepared):
+        if entry["has_pos"]:
+            for word in entry["meaningful"]:
+                index_pos[word].append(idx)
+        if entry["has_neg"]:
+            for word in entry["meaningful"]:
+                index_neg[word].append(idx)
+
+    for i, first in enumerate(prepared):
+        if not (first["has_pos"] or first["has_neg"]):
+            continue
+        sources = []
+        if first["has_pos"]:
+            sources.append(index_neg)
+        if first["has_neg"]:
+            sources.append(index_pos)
+        shared: dict[int, int] = {}
+        for source in sources:
+            for word in first["meaningful"]:
+                for j in source[word]:
+                    if j > i:
+                        shared[j] = shared.get(j, 0) + 1
+        for j in sorted(shared):
+            if shared[j] < 2:
+                continue
+            second = prepared[j]
 
             # Check for polar opposition (one is affirmative, the other is negative)
-            is_polar_clash = (has_pos1 and has_neg2) or (has_neg1 and has_pos2)
+            is_polar_clash = (first["has_pos"] and second["has_neg"]) or (
+                first["has_neg"] and second["has_pos"]
+            )
             if not is_polar_clash:
                 continue
 
-            # Check lexical overlap of substantive topic nouns/verbs (excluding stop-words and operators)
-            content_tokens1 = tokens1 - AFFIRMATIVE_OPERATORS - NEGATIVE_OPERATORS
-            content_tokens2 = tokens2 - AFFIRMATIVE_OPERATORS - NEGATIVE_OPERATORS
-            overlap = content_tokens1 & content_tokens2
+            # Lexical overlap of substantive topic nouns/verbs
+            meaningful_overlap = first["meaningful"] & second["meaningful"]
+            if len(meaningful_overlap) < 2:
+                continue
+            m1, m2 = first["memory"], second["memory"]
+            t1, t2 = first["text"], second["text"]
+            matched_topic = ", ".join(sorted(list(meaningful_overlap))[:3])
+            ep1 = m1.get("epistemic_class", "fact")
+            ep2 = m2.get("epistemic_class", "fact")
+            severity = "critical" if ep1 == "rule" or ep2 == "rule" else "high"
 
-            # Filter trivial common stop words
-            meaningful_overlap = {w for w in overlap if len(w) > 3 and w not in {
-                "this", "that", "with", "from", "have", "been", "will", "would", "should", "could"
-            }}
-
-            if len(meaningful_overlap) >= 2:
-                matched_topic = ", ".join(sorted(list(meaningful_overlap))[:3])
-                ep1 = m1.get("epistemic_class", "fact")
-                ep2 = m2.get("epistemic_class", "fact")
-                severity = "critical" if ep1 == "rule" or ep2 == "rule" else "high"
-
-                contradictions.append({
-                    "id": f"contra_{m1['id']}_{m2['id']}",
-                    "source_id": m1["id"],
-                    "target_id": m2["id"],
-                    "memory_a": m1["id"],
-                    "memory_b": m2["id"],
-                    "text_a": t1,
-                    "text_b": t2,
-                    "type": "polar_dialectic_opposition",
-                    "severity": severity,
-                    "reason": f"Opposing directives on topic [{matched_topic}]",
-                    "overlap_terms": list(meaningful_overlap),
-                })
+            contradictions.append({
+                "id": f"contra_{m1['id']}_{m2['id']}",
+                "source_id": m1["id"],
+                "target_id": m2["id"],
+                "memory_a": m1["id"],
+                "memory_b": m2["id"],
+                "text_a": t1,
+                "text_b": t2,
+                "type": "polar_dialectic_opposition",
+                "severity": severity,
+                "reason": f"Opposing directives on topic [{matched_topic}]",
+                "overlap_terms": list(meaningful_overlap),
+            })
 
     # 2. SOP Relation Opposing Predicates
     # Check if (Subj, Pred1, Obj) opposes (Subj, Pred2, Obj)
