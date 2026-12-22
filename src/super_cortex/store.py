@@ -2528,19 +2528,51 @@ class ProvenanceStore:
         return out
 
     def iter_relation_rows(
-        self, *, order: str = "insertion", limit: int | None = None
+        self,
+        *,
+        order: str = "insertion",
+        limit: int | None = None,
+        subject: str | None = None,
+        object: str | None = None,
+        predicates: tuple[str, ...] | None = None,
+        predicate_contains: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
-        """Plain relation rows with ``evidence_links`` parsed."""
+        """Plain relation rows with ``evidence_links`` parsed.
+
+        ``predicates`` matches exact predicate names; ``predicate_contains``
+        matches substrings (case-insensitive, like SQL ``LIKE``). Both are
+        OR-ed together, as the causal-chain queries need.
+        """
         query = (
             "SELECT relation_id, subject, predicate, object, confidence, "
             "evidence_links_json, created_at FROM relations"
         )
+        clauses: list[str] = []
+        params: list[Any] = []
+        if subject:
+            clauses.append("subject = ?")
+            params.append(subject)
+        if object:
+            clauses.append("object = ?")
+            params.append(object)
+        predicate_parts: list[str] = []
+        if predicates:
+            predicate_parts.append(
+                "predicate IN (" + ",".join("?" for _ in predicates) + ")"
+            )
+            params.extend(predicates)
+        for fragment in predicate_contains or ():
+            predicate_parts.append("predicate LIKE ?")
+            params.append(f"%{fragment}%")
+        if predicate_parts:
+            clauses.append("(" + " OR ".join(predicate_parts) + ")")
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += {
             "created_asc": " ORDER BY created_at ASC, relation_id ASC",
             "insertion": " ORDER BY rowid ASC",
             "insertion_desc": " ORDER BY rowid DESC",
         }[order]
-        params: list[Any] = []
         if limit is not None:
             query += " LIMIT ?"
             params.append(int(limit))
