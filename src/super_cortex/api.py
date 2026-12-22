@@ -3944,14 +3944,26 @@ em {{ color: #94a3b8; }}
             rel_rows = cortex.store.iter_relation_rows()
             return detect_contradictions(mem_rows, rel_rows)
 
+        try:
+            limit = max(1, int(request.query_params.get("limit", 1000)))
+        except (TypeError, ValueError):
+            limit = 1000
+
         # The scan is CPU-bound and can take a minute on a large ledger. Run it
         # off the event loop so every other viewer endpoint stays responsive.
         contradictions = await asyncio.to_thread(_scan)
 
+        # The scan stays complete so `count` is exact; only the serialized
+        # response is capped. The viewer shows the count, not every entry.
+        total = len(contradictions)
+        returned = contradictions[:limit]
+
         return JSONResponse({
-            "contradictions": contradictions,
-            "count": len(contradictions),
-            "status": "consistent" if not contradictions else "dialectic_conflict",
+            "contradictions": returned,
+            "count": total,
+            "returned": len(returned),
+            "truncated": total > len(returned),
+            "status": "consistent" if not total else "dialectic_conflict",
         })
 
     async def api_contradictions_resolve(request: Request) -> JSONResponse:
