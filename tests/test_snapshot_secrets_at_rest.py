@@ -418,3 +418,33 @@ def test_api_snapshot_operator_only_and_connector_config_tenant_bound(tmp_path, 
     assert resp.json()["backed_up"] is True and resp.json()["encrypted"] is True
     ciphertext = (tmp_path / "snapshots" / "provenance.db").read_bytes()
     assert not ciphertext.startswith(b"SQLite format 3")
+
+
+def test_snapshot_working_copy_is_written_beside_the_database(tmp_path, monkeypatch):
+    """The temp copy must use the DB's filesystem, not a container /tmp that can be full.
+
+    Regression for `Snapshot autobackup failed for managed_control.sqlite3:
+    disk I/O error` on the ephemeral Render instance.
+    """
+    from super_cortex import oauth_and_storage as mod
+
+    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
+    db = _make_db(tmp_path / "managed_control.sqlite3")
+    sync = SnapshotSync(object_store=_MemoryObjectStore(), hosted=True)
+    seen: dict = {}
+    real = mod.tempfile.TemporaryDirectory
+
+    class _Recorder:
+        def __init__(self, *args, **kwargs):
+            seen["dir"] = kwargs.get("dir")
+            self._inner = real(*args, **kwargs)
+
+        def __enter__(self):
+            return self._inner.__enter__()
+
+        def __exit__(self, *exc):
+            return self._inner.__exit__(*exc)
+
+    monkeypatch.setattr(mod.tempfile, "TemporaryDirectory", _Recorder)
+    assert sync.create_clean_sqlite_snapshot(db)
+    assert seen["dir"] == str(tmp_path)

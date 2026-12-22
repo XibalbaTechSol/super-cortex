@@ -465,29 +465,55 @@ class SnapshotSync:
         """
         if not source_db.exists():
             return b""
-        with tempfile.TemporaryDirectory(prefix="super_cortex_snap_") as tmp:
-            dest = Path(tmp) / source_db.name
-            src_conn = sqlite3.connect(str(source_db), timeout=30.0)
-            dst_conn = sqlite3.connect(str(dest), timeout=30.0)
+        # Write the working copy beside the source DB when possible: that
+        # filesystem is known writable and sized for the database, while a
+        # container's /tmp can be small, full, or on a different mount -- the
+        # observed failure was sqlite3 "disk I/O error" while backing up
+        # managed_control.sqlite3 on an ephemeral Render instance.
+        tmp_parent: str | None = None
+        try:
+            if source_db.parent.is_dir() and os.access(source_db.parent, os.W_OK):
+                tmp_parent = str(source_db.parent)
+        except OSError:
+            tmp_parent = None
+        last_error: Exception | None = None
+        for attempt in range(2):
             try:
-                src_conn.backup(dst_conn)
-            finally:
-                dst_conn.close()
-                src_conn.close()
-            conn = sqlite3.connect(str(dest), timeout=30.0)
-            try:
-                tables = {r[0] for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'")}
-                if "providers" in tables:
-                    rows = conn.execute("SELECT id, api_key FROM providers").fetchall()
-                    for provider_id, api_key in rows:
-                        if api_key and not is_encrypted_text(str(api_key)):
-                            conn.execute(
-                                "UPDATE providers SET api_key='' WHERE id=?", (provider_id,))
-                    conn.commit()
-            finally:
-                conn.close()
-            return dest.read_bytes()
+                with tempfile.TemporaryDirectory(prefix="super_cortex_snap_", dir=tmp_parent) as tmp:
+                    dest = Path(tmp) / source_db.name
+                    src_conn = sqlite3.connect(str(source_db), timeout=30.0)
+                    dst_conn = sqlite3.connect(str(dest), timeout=30.0)
+                    try:
+                        src_conn.backup(dst_conn)
+                    finally:
+                        dst_conn.close()
+                        src_conn.close()
+                    conn = sqlite3.connect(str(dest), timeout=30.0)
+                    try:
+                        tables = {r[0] for r in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'")}
+                        if "providers" in tables:
+                            rows = conn.execute("SELECT id, api_key FROM providers").fetchall()
+                            for provider_id, api_key in rows:
+                                if api_key and not is_encrypted_text(str(api_key)):
+                                    conn.execute(
+                                        "UPDATE providers SET api_key='' WHERE id=?", (provider_id,))
+                            conn.commit()
+                    finally:
+                        conn.close()
+                    return dest.read_bytes()
+            except sqlite3.OperationalError as exc:
+                # A live WAL DB under concurrent writes can transiently fail the
+                # backup with SQLITE_IOERR/BUSY; one retry on a fresh connection
+                # is cheap and the next autobackup tick would otherwise be 60s away.
+                last_error = exc
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                raise
+        if last_error is not None:  # pragma: no cover - loop always returns or raises
+            raise last_error
+        return b""
 
     def _put_object(self, object_key: str, data: bytes, content_type: str) -> None:
         if self._object_store is None:
