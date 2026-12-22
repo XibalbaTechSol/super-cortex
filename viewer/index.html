@@ -939,9 +939,9 @@
   <!-- ========================================================================= -->
   <!-- 1. SLEEK AEROSPACE HEADER (h-10, 40px Minimalist Command Bar)              -->
   <!-- ========================================================================= -->
-  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex items-center justify-between px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] max-w-full" style="overflow-x: clip">
+  <header id="app-top-header" class="fixed top-0 left-0 right-0 h-10 z-50 bg-[#070a11]/95 backdrop-blur-2xl border-b border-slate-800/80 flex flex-nowrap items-center justify-between gap-2 px-2 sm:px-3 font-mono text-[11px] text-on-surface-variant select-none shadow-[0_4px_24px_rgba(0,0,0,0.6)] w-full max-w-full min-w-0 box-border" style="overflow-x: clip">
     <!-- Left Section: Clean Brand Mark & Agent Scope Dropdown -->
-    <div class="flex items-center gap-2.5 shrink-0">
+    <div class="flex items-center gap-2.5 shrink-0 min-w-0">
       <!-- Brand Logo / Glyph: Click to Return to Landing Page -->
       <button onclick="window.openLandingOverlay()" class="flex items-center gap-2 group cursor-pointer text-left focus:outline-none" title="Return to Super-Cortex Landing Page">
         <div class="relative flex items-center justify-center w-7 h-7 rounded-none bg-slate-900 border border-slate-700/80 group-hover:border-cyan-400/60 transition-colors shadow-inner">
@@ -982,18 +982,20 @@
     </div>
 
     <!-- Center Section: DUAL-CORE HERO SEGMENTED CONTROLLER & SATELLITE PILLS -->
-    <div class="flex items-center justify-center shrink-0 mx-2">
-      <div class="flex items-center p-0.5 rounded-none bg-slate-950/90 border border-slate-800/90 shadow-[inset_0_1px_4px_rgba(0,0,0,0.8),0_0_15px_rgba(0,240,255,0.05)]">
+    <!-- The only shrinkable section: it gives way first so the brand (left) and
+         controls (right) are never pushed past the viewport edge. -->
+    <div class="flex items-center justify-center min-w-0 shrink mx-1 sm:mx-2 overflow-hidden">
+      <div class="flex items-center min-w-0 max-w-full overflow-hidden p-0.5 rounded-none bg-slate-950/90 border border-slate-800/90 shadow-[inset_0_1px_4px_rgba(0,0,0,0.8),0_0_15px_rgba(0,240,255,0.05)]">
         <!-- 1. Hero Anchor: 3D GRAPH -->
         <button onclick="switchView('graph')" id="header-btn-graph" class="hero-nav-btn active flex items-center gap-1.5 px-3 py-1 rounded-none text-[11px] font-bold transition-all cursor-pointer bg-gradient-to-r from-cyan-500/20 to-cyan-500/10 text-cyan-300 border border-cyan-400/50 shadow-[0_0_12px_rgba(0,240,255,0.25)]" title="3D Neural Graph Manifold [1]">
           <span class="material-symbols-outlined text-[15px]">view_in_ar</span>
-          <span class="tracking-wide">3D GRAPH</span>
+          <span class="tracking-wide hidden lg:inline">3D GRAPH</span>
         </button>
 
         <!-- 2. Hero Anchor: TIMELINE -->
         <button onclick="switchView('timeline')" id="header-btn-timeline" class="hero-nav-btn flex items-center gap-1.5 px-3 py-1 rounded-none text-[11px] font-medium text-slate-400 hover:text-white transition-all cursor-pointer border border-transparent" title="Temporal Session Timeline & Provenance Lens [2]">
           <span class="material-symbols-outlined text-[15px]">timeline</span>
-          <span class="tracking-wide">TIMELINE</span>
+          <span class="tracking-wide hidden lg:inline">TIMELINE</span>
         </button>
 
         <div class="h-4 w-[1px] bg-slate-800/80 mx-1"></div>
@@ -1013,7 +1015,7 @@
     </div>
 
     <!-- Right Section: Streamlined Executive Controls (Decluttered) -->
-    <div class="flex items-center gap-1.5 shrink-0 overflow-hidden">
+    <div class="flex items-center gap-1.5 shrink-0 min-w-0">
       <!-- Plain vs Technical Mode Switch + Domain Lens Picker -->
       <div id="ux-mode-switch" class="hidden md:flex items-center bg-[#070b16] border border-emerald-500/40 rounded-none p-0.5 text-[9px] font-mono font-bold" title="Switch between Plain-Language Domain labels and Technical Math labels">
         <button id="btn-ux-plain" type="button" onclick="window.setUxComplexityMode('plain')" class="px-1.5 py-0.5 bg-[#00ffa3] text-[#041310] font-extrabold cursor-pointer transition-all">PLAIN</button>
@@ -1038,18 +1040,18 @@
       </div>
 
       <!-- Live Agent Sync -->
-      <button onclick="window.syncLiveAgentSessions()" id="btn-header-sync" aria-label="Sync Live Agent Sessions" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-cyan-300 transition-colors cursor-pointer" title="Sync Live Agent Sessions &amp; Turns">
+      <button onclick="window.syncLiveAgentSessions()" id="btn-header-sync" aria-label="Sync Live Agent Sessions" class="hidden sm:flex w-7 h-7 rounded-none items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-400/60 text-cyan-300 transition-colors cursor-pointer" title="Sync Live Agent Sessions &amp; Turns">
         <span id="header-sync-icon" class="material-symbols-outlined text-[15px]">sync</span>
       </button>
 
       <!-- Contradiction Dialectic Scanner -->
-      <button onclick="window.runContradictionScan()" id="btn-header-contradictions" aria-label="Scan Contradictions" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-rose-400/60 text-rose-300 transition-colors relative cursor-pointer" title="Scan Dialectic Contradictions">
+      <button onclick="window.runContradictionScan()" id="btn-header-contradictions" aria-label="Scan Contradictions" class="hidden sm:flex w-7 h-7 rounded-none items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-rose-400/60 text-rose-300 transition-colors relative cursor-pointer" title="Scan Dialectic Contradictions">
         <span class="material-symbols-outlined text-[15px]">crisis_alert</span>
         <span id="header-contra-badge" class="hidden absolute -top-1 -right-1 px-1 bg-rose-500 text-white font-bold text-[7px]">0</span>
       </button>
 
       <!-- Guided Walkthrough Tour Replay Button -->
-      <button onclick="window.startOnboardingTour(true)" id="btn-header-tour-help" aria-label="Replay Guided Tooltip Walkthrough" class="w-7 h-7 rounded-none flex items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-[#00ffa3]/60 text-slate-300 hover:text-[#00ffa3] transition-colors cursor-pointer" title="Interactive Tooltip Walkthrough (Fast-Forward Tour)">
+      <button onclick="window.startOnboardingTour(true)" id="btn-header-tour-help" aria-label="Replay Guided Tooltip Walkthrough" class="hidden lg:flex w-7 h-7 rounded-none items-center justify-center bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-[#00ffa3]/60 text-slate-300 hover:text-[#00ffa3] transition-colors cursor-pointer" title="Interactive Tooltip Walkthrough (Fast-Forward Tour)">
         <span class="material-symbols-outlined text-[15px]">help</span>
       </button>
 
@@ -1151,11 +1153,11 @@
     <div class="space-y-1.5">
       <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
         <span class="text-slate-200">Hide Left Panel</span>
-        <input type="checkbox" id="pop-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+        <input type="checkbox" id="pop-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
       </label>
       <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
         <span class="text-slate-200">Hide Right Panel</span>
-        <input type="checkbox" id="pop-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+        <input type="checkbox" id="pop-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
       </label>
       <label class="flex items-center justify-between py-1 px-1.5 hover:bg-slate-900/80 cursor-pointer">
         <span class="text-slate-200">Hide Top (Up) Panel</span>
@@ -6834,11 +6836,11 @@
           <div class="grid grid-cols-2 gap-2 text-[10px]">
             <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
               <span class="text-slate-200">Hide Left Panel</span>
-              <input type="checkbox" id="setting-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+              <input type="checkbox" id="setting-panel-hide-left" onchange="window.setPanelVisibilitySetting('hideLeft', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
             </label>
             <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
               <span class="text-slate-200">Hide Right Panel</span>
-              <input type="checkbox" id="setting-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" checked />
+              <input type="checkbox" id="setting-panel-hide-right" onchange="window.setPanelVisibilitySetting('hideRight', this.checked)" class="accent-[#00f0ff] cursor-pointer" />
             </label>
             <label class="flex items-center justify-between p-1.5 bg-[#070a11] border border-slate-800 cursor-pointer">
               <span class="text-slate-200">Hide Top (Up) Panel</span>
@@ -25147,12 +25149,15 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
     // =========================================================================
     // WORKSPACE PANEL VISIBILITY SETTINGS (LEFT / RIGHT / TOP / BOTTOM)
-    // Default: hide left & right panels only; top & bottom remain visible.
+    // Default: every panel visible, so the left navbar and right rail (and the
+    // margins they reserve in #main-viewport) show on first load.
     // =========================================================================
-    const PANEL_VISIBILITY_STORAGE_KEY = 'super_cortex_panel_visibility_v1';
+    // Bumped v1 -> v2: the key version is the only way a browser that stored the
+    // old hide-left/hide-right defaults picks up the new ones.
+    const PANEL_VISIBILITY_STORAGE_KEY = 'super_cortex_panel_visibility_v2';
     const DEFAULT_PANEL_VISIBILITY = {
-      hideLeft: true,
-      hideRight: true,
+      hideLeft: false,
+      hideRight: false,
       hideTop: false,
       hideBottom: false
     };

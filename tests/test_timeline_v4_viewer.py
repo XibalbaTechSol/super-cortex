@@ -67,7 +67,8 @@ def test_timeline_v4_viewer_contract_and_sessions_api(tmp_path: Path) -> None:
         assert "M ${x}% ${y}" not in html
         assert "viewBox', '0 0 1000 52'" in html
 
-        # Workspace Panel Visibility Settings (default: hide left/right only; optional top/bottom)
+        # Workspace Panel Visibility Settings (default: every panel visible, so the
+        # left navbar and right rail - and their viewport margins - show on load)
         panel_markers = [
             'id="btn-header-panel-settings"',
             'id="panel-visibility-popover"',
@@ -85,10 +86,11 @@ def test_timeline_v4_viewer_contract_and_sessions_api(tmp_path: Path) -> None:
             "window.applyPanelVisibilitySettings",
             "window.applyPanelPreset",
             "window.togglePanelSettingsPopover",
-            "hideLeft: true",
-            "hideRight: true",
+            "hideLeft: false",
+            "hideRight: false",
             "hideTop: false",
             "hideBottom: false",
+            "super_cortex_panel_visibility_v2",
         ]
         for marker in panel_markers:
             assert marker in html, f"Missing panel visibility marker: {marker}"
