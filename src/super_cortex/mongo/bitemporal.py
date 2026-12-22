@@ -735,6 +735,96 @@ class MongoBitemporalLedger:
             },
         )
 
+    # -- working-memory helpers (Zep temporal edges + STAGING ring) -----------------------
+
+    def find_active_edge(
+        self,
+        namespace: str,
+        *,
+        subject_id: str,
+        predicate: str,
+        exclude_object_id: str,
+    ) -> dict[str, Any] | None:
+        """Latest ACTIVE fact for ``(subject, predicate)`` whose object differs."""
+        fact = self._facts.find_one(
+            {
+                "tenant_id": self._tenant_id,
+                "namespace_id": namespace,
+                "status": "ACTIVE",
+                "subject_id": subject_id,
+                "predicate": predicate,
+                "object_id": {"$ne": exclude_object_id},
+            },
+            {"_id": 0},
+            sort=[("tx_from", -1)],
+        )
+        if fact is None:
+            return None
+        telemetry = self._telemetry.find_one(self._fact_filter(fact["fact_id"]), {"_id": 0}) or {}
+        return self._fact_row(fact, telemetry)
+
+    def increment_corroboration(self, fact_id: str) -> None:
+        """Bump the telemetry corroboration counter for ``fact_id``."""
+        self._telemetry.update_one(self._fact_filter(fact_id), {"$inc": {"corroboration_count": 1}})
+
+    def list_staging_facts(self, namespace: str) -> list[dict[str, Any]]:
+        """ACTIVE facts in the STAGING tier that have not been evicted."""
+        telemetry_docs = list(
+            self._telemetry.find(
+                {
+                    "tenant_id": self._tenant_id,
+                    "namespace_id": namespace,
+                    "tier": "STAGING",
+                    "segment_id": {"$ne": "staging:evicted"},
+                },
+                {"_id": 0},
+            )
+        )
+        if not telemetry_docs:
+            return []
+        fact_ids = [doc["fact_id"] for doc in telemetry_docs]
+        facts = {
+            fact["fact_id"]: fact
+            for fact in self._facts.find(
+                {
+                    "tenant_id": self._tenant_id,
+                    "fact_id": {"$in": fact_ids},
+                    "status": "ACTIVE",
+                },
+                {"_id": 0},
+            )
+        }
+        rows = []
+        for telemetry in telemetry_docs:
+            fact = facts.get(telemetry["fact_id"])
+            if fact is None:
+                continue
+            rows.append(
+                {
+                    "fact_id": fact["fact_id"],
+                    "namespace": fact["namespace_id"],
+                    "subject_id": fact["subject_id"],
+                    "predicate": fact["predicate"],
+                    "object_id": fact["object_id"],
+                    "tier": telemetry.get("tier"),
+                    "time_added": telemetry.get("time_added"),
+                    "last_accessed": telemetry.get("last_accessed"),
+                    "num_recalled": telemetry.get("num_recalled"),
+                    "salience_score": telemetry.get("salience_score"),
+                    "segment_id": telemetry.get("segment_id"),
+                }
+            )
+        return rows
+
+    def evict_staging_facts(self, fact_ids: list[str]) -> None:
+        """Mark staging telemetry rows as evicted; facts and the event log stay intact."""
+        if not fact_ids:
+            return
+        self._telemetry.update_many(
+            {"tenant_id": self._tenant_id, "fact_id": {"$in": list(fact_ids)}},
+            {"$set": {"segment_id": "staging:evicted"}},
+        )
+
     # -- legal holds ---------------------------------------------------------------------
 
     @staticmethod

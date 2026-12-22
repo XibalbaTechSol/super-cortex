@@ -847,6 +847,65 @@ class BitemporalLedger:
                 conn.execute("ROLLBACK")
                 raise
 
+    # -- Working-memory helpers (Zep temporal edges + STAGING ring) -----------------------
+
+    def find_active_edge(
+        self,
+        namespace: str,
+        *,
+        subject_id: str,
+        predicate: str,
+        exclude_object_id: str,
+    ) -> dict[str, Any] | None:
+        """Latest ACTIVE fact for ``(subject, predicate)`` whose object differs."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                """SELECT f.*, t.tier, t.time_added, t.last_accessed, t.num_recalled,
+                          t.salience_score, t.corroboration_count, t.vector_version, t.segment_id
+                   FROM cortex_facts f
+                   JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                   WHERE f.namespace = ? AND f.status = 'ACTIVE'
+                     AND f.subject_id = ? AND f.predicate = ? AND f.object_id != ?
+                   ORDER BY f.tx_from DESC LIMIT 1""",
+                (namespace, subject_id, predicate, exclude_object_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def increment_corroboration(self, fact_id: str) -> None:
+        """Bump the telemetry corroboration counter for ``fact_id``."""
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE cortex_fact_telemetry SET corroboration_count = corroboration_count + 1 WHERE fact_id = ?",
+                (fact_id,),
+            )
+
+    def list_staging_facts(self, namespace: str) -> list[dict[str, Any]]:
+        """ACTIVE facts in the STAGING tier that have not been evicted."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                """SELECT f.fact_id, f.namespace, f.subject_id, f.predicate, f.object_id,
+                          t.tier, t.time_added, t.last_accessed, t.num_recalled,
+                          t.salience_score, t.segment_id
+                   FROM cortex_facts f
+                   JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                   WHERE f.namespace = ? AND f.status = 'ACTIVE' AND t.tier = 'STAGING'
+                     AND COALESCE(t.segment_id, '') != 'staging:evicted'""",
+                (namespace,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def evict_staging_facts(self, fact_ids: list[str]) -> None:
+        """Mark staging telemetry rows as evicted; facts and the event log stay intact."""
+        if not fact_ids:
+            return
+        with self._get_conn() as conn:
+            placeholders = ",".join("?" for _ in fact_ids)
+            conn.execute(
+                f"""UPDATE cortex_fact_telemetry SET segment_id = 'staging:evicted'
+                    WHERE fact_id IN ({placeholders})""",
+                list(fact_ids),
+            )
+
     def get_fact(self, fact_id: str) -> dict[str, Any] | None:
         with self._get_conn() as conn:
             row = conn.execute(

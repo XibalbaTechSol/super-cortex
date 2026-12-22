@@ -110,14 +110,12 @@ class ZepTemporalMemory:
             # and DIFFERENT object exists, supersede/invalidate the old edge!
             superseded_old = None
             if invalidate_contradictions:
-                with self.ledger._get_conn() as conn:
-                    old = conn.execute(
-                        """SELECT fact_id, object_id FROM cortex_facts
-                           WHERE namespace = ? AND status = 'ACTIVE'
-                             AND subject_id = ? AND predicate = ? AND object_id != ?
-                           ORDER BY tx_from DESC LIMIT 1""",
-                        (namespace, subj, pred, obj),
-                    ).fetchone()
+                old = self.ledger.find_active_edge(
+                    namespace,
+                    subject_id=subj,
+                    predicate=pred,
+                    exclude_object_id=obj,
+                )
                 if old is not None:
                     superseded_old = str(old["fact_id"])
 
@@ -154,12 +152,7 @@ class ZepTemporalMemory:
                 expected_fid = compute_fact_id(namespace, subj, pred, obj, valid_time, tx_time + idx + 1)
                 existing_exact = self.ledger.get_fact(expected_fid)
                 if existing_exact is not None:
-                    with self.ledger._get_conn() as conn:
-                        conn.execute(
-                            "UPDATE cortex_fact_telemetry SET corroboration_count = corroboration_count + 1 WHERE fact_id = ?",
-                            (expected_fid,),
-                        )
-                        conn.commit()
+                    self.ledger.increment_corroboration(expected_fid)
                     rec = existing_exact
                 else:
                     rec = self.ledger.insert_fact(
