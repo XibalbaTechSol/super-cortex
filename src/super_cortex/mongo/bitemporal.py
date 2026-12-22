@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import secrets
 import time
 from contextlib import contextmanager
@@ -30,7 +31,7 @@ from ..crypto_v2 import (
     hash_event_header,
 )
 from ..models import utc_now_iso
-from ..ledger_policy import PROMOTION_POLICY_VERSION, LedgerPolicyError
+from ..ledger_policy import PROMOTION_POLICY_VERSION, LedgerPolicyError, LegalHoldViolationError
 from .schema import SCHEMA_VERSION
 from .smt import MongoSMTNodeStore
 
@@ -962,4 +963,226 @@ class MongoBitemporalLedger:
             "event_hash": event_hash,
             "merkle_state_root": new_root,
             "policy_trace_hash": policy_trace_hash,
+        }
+
+    # -- tombstone erasure and reasoning-step verification -------------------------------
+
+    def tombstone_fact(
+        self,
+        namespace: str,
+        fact_id: str,
+        *,
+        tx_time: int,
+        redaction_reason: str,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Erase claim content and salt, preserving the commitment and SMT integrity."""
+        active_holds = [
+            hold
+            for hold in self.list_legal_holds(namespace, active_only=True, tx_time=tx_time)
+            if hold["scope_fact_ids"] is None or fact_id in hold["scope_fact_ids"]
+        ]
+        if active_holds:
+            hold_ids = [str(h["hold_id"]) for h in active_holds]
+            raise LegalHoldViolationError(
+                f"TOMBSTONE blocked by active legal hold(s): {', '.join(hold_ids)}",
+                hold_ids=hold_ids,
+                fact_id=fact_id,
+                namespace=namespace,
+            )
+
+        now_iso = utc_now_iso()
+        with self._transaction() as session:
+            facts = self._scoped(self._facts, session)
+            tombstones = self._scoped(self._vector_tombstones, session)
+            namespaces = self._scoped(self._namespaces, session)
+
+            fact = facts.find_one(
+                {**self._fact_filter(fact_id), "namespace_id": namespace}, {"_id": 0}
+            )
+            if fact is None:
+                raise KeyError(f"fact not found: {fact_id}")
+
+            policy_trace_hash = hashlib.sha256(
+                canonical_json_bytes({
+                    "policy_version": PROMOTION_POLICY_VERSION,
+                    "op": "TOMBSTONE",
+                    "namespace": namespace,
+                    "fact_id": fact_id,
+                    "redaction_reason": redaction_reason,
+                    "tx_time": tx_time,
+                })
+            ).hexdigest()
+
+            seq, event_hash = self._append_event_tx(
+                session,
+                namespace=namespace,
+                op="TOMBSTONE",
+                fact_id=fact_id,
+                target_fact_id=fact_id,
+                valid_from=int(fact["valid_from"]),
+                valid_to=fact.get("valid_to"),
+                tx_from=int(fact["tx_from"]),
+                tx_to=tx_time,
+                payload_commitment=str(fact["payload_commitment"]),
+                policy_trace_hash=policy_trace_hash,
+                actor_id=actor_id or "governance:erasure",
+                purpose_tag=redaction_reason,
+            )
+
+            facts.update_one(
+                self._fact_filter(fact_id),
+                {
+                    "$set": {
+                        "claim_json": None,
+                        "salt_hex": None,
+                        "status": "TOMBSTONED",
+                        "tx_to": tx_time,
+                        "updated_event_seq": seq,
+                    }
+                },
+            )
+
+            new_root = IncrementalStateSMT.update_leaf_from(
+                MongoSMTNodeStore(
+                    self._scoped(self._smt, session), tenant_id=self._tenant_id
+                ),
+                namespace,
+                fact_id,
+                _smt_leaf_payload(
+                    fact_id=fact_id,
+                    status="TOMBSTONED",
+                    payload_commitment=str(fact["payload_commitment"]),
+                    valid_from=int(fact["valid_from"]),
+                    valid_to=fact.get("valid_to"),
+                    tx_from=int(fact["tx_from"]),
+                    tx_to=tx_time,
+                    event_seq=seq,
+                ),
+            )
+
+            tombstones.update_one(
+                {
+                    "tenant_id": self._tenant_id,
+                    "namespace_id": namespace,
+                    "fact_id": fact_id,
+                },
+                {
+                    "$max": {"recorded_at_tx": tx_time},
+                    "$set": {"purge_all_versions": 1},
+                    "$setOnInsert": {
+                        "obsolete_up_to_ver": 0,
+                        "schema_version": SCHEMA_VERSION,
+                        "created_at": now_iso,
+                    },
+                },
+                upsert=True,
+            )
+
+            namespaces.update_one(
+                self._namespace_filter(namespace),
+                {
+                    "$set": {
+                        "chain_head_hash": event_hash,
+                        "merkle_state_root": new_root,
+                        "chain_seq": seq,
+                        "updated_at_tx": tx_time,
+                    }
+                },
+            )
+
+        return {
+            "fact_id": fact_id,
+            "namespace": namespace,
+            "status": "TOMBSTONED",
+            "payload_commitment_preserved": str(fact["payload_commitment"]),
+            "event_seq": seq,
+            "event_hash": event_hash,
+            "merkle_state_root": new_root,
+            "policy_trace_hash": policy_trace_hash,
+        }
+
+    def verify_reasoning_step(
+        self,
+        namespace: str,
+        *,
+        trajectory_id: str,
+        step_index: int,
+        event_seq: int,
+    ) -> dict[str, Any]:
+        """Verify the chain, the StateSMT inclusion proof and the payload commitment at ``event_seq``."""
+        chain_check = self.verify_namespace_chain(namespace)
+        ns_state = self.get_namespace_state(namespace)
+
+        event = self._events.find_one(
+            {**self._namespace_filter(namespace), "seq": event_seq}, {"_id": 0}
+        )
+        if event is None:
+            return {
+                "verified": False,
+                "reason": f"event_seq {event_seq} not found in namespace {namespace!r}",
+                "namespace": namespace,
+                "trajectory_id": trajectory_id,
+                "step_index": step_index,
+                "event_seq": event_seq,
+            }
+
+        fact_id = str(event["fact_id"])
+        fact = self._facts.find_one(
+            {**self._fact_filter(fact_id), "namespace_id": namespace}, {"_id": 0}
+        )
+        if fact is None:
+            return {
+                "verified": False,
+                "reason": f"fact {fact_id} missing from cortex_facts",
+                "namespace": namespace,
+                "trajectory_id": trajectory_id,
+                "step_index": step_index,
+                "event_seq": event_seq,
+            }
+
+        leaf = _smt_leaf_payload(
+            fact_id=fact_id,
+            status=str(fact["status"]),
+            payload_commitment=str(fact["payload_commitment"]),
+            valid_from=int(fact["valid_from"]),
+            valid_to=fact.get("valid_to"),
+            tx_from=int(fact["tx_from"]),
+            tx_to=fact.get("tx_to"),
+            event_seq=int(fact["updated_event_seq"]),
+        )
+        proof = IncrementalStateSMT.get_inclusion_proof_from(
+            MongoSMTNodeStore(self._smt, tenant_id=self._tenant_id), namespace, fact_id
+        )
+        expected_root = str(ns_state["merkle_state_root"]) if ns_state else ""
+        smt_valid = IncrementalStateSMT.verify_inclusion_proof(
+            fact_id, leaf, proof, expected_root
+        )
+
+        status = str(fact["status"])
+        if status == "TOMBSTONED":
+            payload_valid = fact.get("claim_json") is None and fact.get("salt_hex") is None
+        elif fact.get("claim_json") is None or fact.get("salt_hex") is None:
+            payload_valid = False
+        else:
+            recomputed = compute_salted_payload_commitment(
+                bytes.fromhex(str(fact["salt_hex"])),
+                json.loads(str(fact["claim_json"])),
+            )
+            payload_valid = recomputed == str(fact["payload_commitment"])
+
+        return {
+            "verified": bool(chain_check.get("valid")) and smt_valid and payload_valid,
+            "namespace": namespace,
+            "trajectory_id": trajectory_id,
+            "step_index": step_index,
+            "event_seq": event_seq,
+            "op": str(event["op"]),
+            "fact_id": fact_id,
+            "status": status,
+            "chain_valid": bool(chain_check.get("valid")),
+            "smt_valid": smt_valid,
+            "payload_commitment_valid": payload_valid,
+            "policy_trace_hash": str(event.get("policy_trace_hash") or ""),
+            "merkle_state_root": expected_root,
         }

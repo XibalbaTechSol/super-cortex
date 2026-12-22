@@ -17,7 +17,7 @@ from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 from support_mongo import BulkCompatCollection
-from super_cortex.ledger_policy import LedgerPolicyError
+from super_cortex.ledger_policy import LedgerPolicyError, LegalHoldViolationError
 
 NS = "shared"
 SALT = b"\x07" * 32
@@ -291,3 +291,60 @@ def test_promotion_denials_match(tmp_path):
         ledger.supersede_fact(NS, fact_id, {"v": 2}, valid_from=2000, tx_time=2500)
         with pytest.raises(LedgerPolicyError, match="cannot promote non-ACTIVE"):
             ledger.promote_fact(NS, fact_id, target_tier="EPISODIC", tx_time=3000)
+
+
+def test_tombstone_matches(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    snapshots = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        fact_id = _insert(ledger)["fact_id"]
+        result = ledger.tombstone_fact(
+            NS, fact_id, tx_time=2000, redaction_reason="retention"
+        )
+        fact = ledger.get_fact(fact_id)
+        verification = ledger.verify_reasoning_step(
+            NS, trajectory_id="traj", step_index=1, event_seq=result["event_seq"]
+        )
+        snapshots.append({
+            "result": result,
+            "fact": fact,
+            "verification": verification,
+            "chain": ledger.verify_namespace_chain(NS),
+        })
+    assert snapshots[0] == snapshots[1]
+    assert snapshots[0]["result"]["status"] == "TOMBSTONED"
+    assert snapshots[0]["fact"]["claim_json"] is None
+    assert snapshots[0]["fact"]["salt_hex"] is None
+    assert snapshots[0]["fact"]["tx_to"] == 2000
+    assert snapshots[0]["verification"]["verified"] is True
+    assert snapshots[0]["verification"]["payload_commitment_valid"] is True
+    assert snapshots[0]["chain"]["valid"] is True
+
+
+def test_legal_hold_blocks_tombstone(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    for ledger in (sqlite_ledger, mongo_ledger):
+        fact_id = _insert(ledger)["fact_id"]
+        hold = ledger.place_legal_hold(
+            NS, reason="litigation", tx_time=100, scope_fact_ids=[fact_id]
+        )
+        with pytest.raises(LegalHoldViolationError):
+            ledger.tombstone_fact(NS, fact_id, tx_time=200, redaction_reason="retention")
+        assert ledger.get_fact(fact_id)["status"] == "ACTIVE"
+
+        ledger.release_legal_hold(hold["hold_id"], tx_time=150)
+        # A hold scoped to another fact does not block this one.
+        ledger.place_legal_hold(NS, reason="other", tx_time=160, scope_fact_ids=["other"])
+        ledger.tombstone_fact(NS, fact_id, tx_time=300, redaction_reason="retention")
+        assert ledger.get_fact(fact_id)["status"] == "TOMBSTONED"
+
+
+def test_verify_reasoning_step_reports_missing_event(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    for ledger in (sqlite_ledger, mongo_ledger):
+        _insert(ledger)
+        result = ledger.verify_reasoning_step(
+            NS, trajectory_id="traj", step_index=0, event_seq=99
+        )
+        assert result["verified"] is False
+        assert "not found" in result["reason"]
