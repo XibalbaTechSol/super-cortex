@@ -1008,6 +1008,22 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="telemetry_rank"),
         ),
     ),
+    "ledger_vector_tombstones": CollectionSpec(
+        name="ledger_vector_tombstones",
+        validator=_envelope(
+            required=("fact_id", "obsolete_up_to_ver", "purge_all_versions", "recorded_at_tx"),
+            properties={
+                "fact_id": {"bsonType": "string", "minLength": 64},
+                "obsolete_up_to_ver": _INT,
+                "purge_all_versions": _INT,
+                "recorded_at_tx": _INT,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("fact_id", 1)),
+                      name="vector_tombstone_fact", unique=True),
+        ),
+    ),
 }
 
 
