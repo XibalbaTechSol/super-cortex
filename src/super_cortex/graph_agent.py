@@ -6,7 +6,6 @@ and real-time execution of graph manipulation operations on the 3D canvas.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
@@ -35,82 +34,33 @@ class GraphAIAgent:
 
     def get_manifold_summary(self, scope: str = "all") -> dict[str, Any]:
         """Extract high-fidelity topology metrics across the full graph."""
-        with self.store._get_conn() as conn:
-            # Memory count by epistemic class
-            ep_counts = dict(
-                conn.execute(
-                    """
-                    SELECT epistemic_class, count(*)
-                    FROM memories
-                    WHERE lifecycle_status != 'forgotten'
-                    GROUP BY epistemic_class
-                    """
-                ).fetchall()
-            )
+        ep_counts = self.store.epistemic_class_counts(exclude_lifecycle=("forgotten",))
+        total_memories = self.store.count_memories(exclude_lifecycle=("forgotten",))
+        total_relations = self.store.count_relations()
+        total_entities = self.store.count_entities()
 
-            # Total memories
-            total_memories = conn.execute(
-                "SELECT count(*) FROM memories WHERE lifecycle_status != 'forgotten'"
-            ).fetchone()[0]
+        stats = self.store.exchange_statistics()
+        total_exchanges = stats["total"]
+        total_thoughts = stats["with_thinking"]
+        total_tool_calls = stats["with_tool_calls"]
+        agent_breakdown = stats["by_agent"]
 
-            # Total relations
-            total_relations = conn.execute("SELECT count(*) FROM relations").fetchone()[0]
+        # Top tool names used across the most recent tool-carrying exchanges.
+        tool_freq: dict[str, int] = {}
+        for row in self.store.iter_exchange_rows(
+            has_tool_calls=True, order="insertion_desc", limit=400
+        ):
+            for call in row["tool_calls"] or []:
+                if not isinstance(call, dict):
+                    continue
+                name = call.get("name") or call.get("tool_name") or "unknown"
+                tool_freq[name] = tool_freq.get(name, 0) + 1
 
-            # Total entities
-            total_entities = conn.execute("SELECT count(*) FROM entities").fetchone()[0]
-
-            # Total exchanges and thoughts
-            thought_stats = conn.execute(
-                """
-                SELECT count(*),
-                       count(CASE WHEN thinking_text IS NOT NULL AND trim(thinking_text) != '' THEN 1 END),
-                       count(CASE WHEN tool_calls_json IS NOT NULL AND tool_calls_json != '[]' AND trim(tool_calls_json) != '' THEN 1 END)
-                FROM exchanges
-                """
-            ).fetchone()
-            total_exchanges = thought_stats[0]
-            total_thoughts = thought_stats[1]
-            total_tool_calls = thought_stats[2]
-
-            # Exchanges by agent
-            agent_breakdown = dict(
-                conn.execute(
-                    """
-                    SELECT agent_id, count(*)
-                    FROM exchanges
-                    GROUP BY agent_id
-                    """
-                ).fetchall()
-            )
-
-            # Top tool names used across exchanges
-            tool_rows = conn.execute(
-                """
-                SELECT tool_calls_json FROM exchanges
-                WHERE tool_calls_json IS NOT NULL AND tool_calls_json != '[]'
-                ORDER BY rowid DESC LIMIT 400
-                """
-            ).fetchall()
-
-            tool_freq: dict[str, int] = {}
-            for tr in tool_rows:
-                try:
-                    calls = json.loads(tr[0])
-                    if isinstance(calls, list):
-                        for c in calls:
-                            name = c.get("name") or c.get("tool_name") or "unknown"
-                            tool_freq[name] = tool_freq.get(name, 0) + 1
-                except Exception:
-                    pass
-
-            # Recent Git PRs
-            git_prs = conn.execute(
-                """
-                SELECT text FROM memories
-                WHERE text LIKE '%PR #%' OR text LIKE '%pull request%'
-                ORDER BY rowid DESC LIMIT 8
-                """
-            ).fetchall()
+        # Recent Git PRs
+        git_prs = self.store.iter_memory_rows(
+            exclude_lifecycle=(), text_any_of=("PR #", "pull request"),
+            order="insertion_desc", limit=8,
+        )
 
         return {
             "total_memories": total_memories,
@@ -122,26 +72,17 @@ class GraphAIAgent:
             "epistemic_counts": ep_counts,
             "agent_breakdown": agent_breakdown,
             "top_tools": sorted(tool_freq.items(), key=lambda x: x[1], reverse=True)[:10],
-            "recent_git_prs": [r[0][:120] for r in git_prs],
+            "recent_git_prs": [row["text"][:120] for row in git_prs],
         }
 
     def discover_patterns(self, scope: str = "all", query: str = "") -> list[dict[str, Any]]:
         """Identify significant emergent patterns across the graph manifold."""
         patterns: list[dict[str, Any]] = []
 
-        with self.store._get_conn() as conn:
-            mem_rows = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT id, text, epistemic_class, metadata_json, created_at FROM memories WHERE lifecycle_status != 'forgotten' ORDER BY rowid DESC LIMIT 200"
-                ).fetchall()
-            ]
-            rel_rows = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT relation_id, subject, predicate, object, confidence FROM relations ORDER BY rowid DESC LIMIT 200"
-                ).fetchall()
-            ]
+        mem_rows = self.store.iter_memory_rows(
+            exclude_lifecycle=("forgotten",), order="insertion_desc", limit=200
+        )
+        rel_rows = self.store.iter_relation_rows(order="insertion_desc", limit=200)
 
         # 1. Dialectic Contradiction Patterns
         contradictions = detect_contradictions(mem_rows, rel_rows)
@@ -168,21 +109,15 @@ class GraphAIAgent:
             })
 
         # 2. Multi-Agent Tool Execution Patterns
-        with self.store._get_conn() as conn:
-            exchanges = conn.execute(
-                """
-                SELECT exchange_id, agent_id, prompt_text, response_text, tool_calls_json, thinking_text, created_at
-                FROM exchanges
-                WHERE tool_calls_json IS NOT NULL AND tool_calls_json != '[]'
-                ORDER BY rowid DESC LIMIT 150
-                """
-            ).fetchall()
+        exchanges = self.store.iter_exchange_rows(
+            has_tool_calls=True, order="insertion_desc", limit=150
+        )
 
         tool_actions: list[dict[str, Any]] = []
         tool_counts: dict[str, int] = {}
         for ex in exchanges:
             try:
-                tc = json.loads(ex["tool_calls_json"])
+                tc = ex["tool_calls"]
                 for call in (tc if isinstance(tc, list) else [tc]):
                     tname = call.get("name") or call.get("tool_name") or "action"
                     tool_counts[tname] = tool_counts.get(tname, 0) + 1
@@ -211,42 +146,34 @@ class GraphAIAgent:
             })
 
         # 3. Causal Workflow Chain Patterns
-        with self.store._get_conn() as conn:
-            sess_counts = conn.execute(
-                """
-                SELECT session_id, count(*), agent_id
-                FROM exchanges
-                GROUP BY session_id
-                HAVING count(*) > 3
-                ORDER BY count(*) DESC LIMIT 5
-                """
-            ).fetchall()
+        sess_counts = sorted(
+            (s for s in self.store.get_session_distribution() if s["turn_count"] > 3),
+            key=lambda s: s["turn_count"],
+            reverse=True,
+        )[:5]
 
         if sess_counts:
             patterns.append({
                 "id": "pat_causal_depth",
                 "category": "causal",
                 "title": f"Deep Causal Reasoning Loops ({len(sess_counts)} continuous sessions)",
-                "description": f"Discovered high-order reasoning pipelines spanning up to {sess_counts[0][1]} sequential deliberation turns. Strong multi-hop causal coherence between intent and terminal validation.",
+                "description": f"Discovered high-order reasoning pipelines spanning up to {sess_counts[0]['turn_count']} sequential deliberation turns. Strong multi-hop causal coherence between intent and terminal validation.",
                 "severity": "info",
                 "top_sessions": [
-                    {"session_id": s[0], "depth": s[1], "agent": s[2]} for s in sess_counts
+                    {"session_id": s["session_id"], "depth": s["turn_count"], "agent": s["agent_id"]}
+                    for s in sess_counts
                 ],
                 "recommended_ops": [
                     {"op": "filter_epistemic", "class": "thought"},
-                    {"op": "trace_causal", "chain_id": f"chain_sess_{sess_counts[0][0]}"},
+                    {"op": "trace_causal", "chain_id": f"chain_sess_{sess_counts[0]['session_id']}"},
                 ],
             })
 
         # 4. Git Pull Request & Architecture Evolution Pattern
-        with self.store._get_conn() as conn:
-            git_nodes = conn.execute(
-                """
-                SELECT text, metadata_json, created_at FROM memories
-                WHERE text LIKE '%PR #%' OR text LIKE '%feat(%' OR text LIKE '%fix(%'
-                ORDER BY rowid DESC LIMIT 8
-                """
-            ).fetchall()
+        git_nodes = self.store.iter_memory_rows(
+            exclude_lifecycle=(), text_any_of=("PR #", "feat(", "fix("),
+            order="insertion_desc", limit=8,
+        )
 
         if git_nodes:
             patterns.append({
@@ -255,7 +182,7 @@ class GraphAIAgent:
                 "title": f"Git Pull Request & Merge Trajectory ({len(git_nodes)} recent PR milestones)",
                 "description": "Continuous integration lineage reflects rapid feature progression with clean PR isolation, zero-conflict merges, and strict verification protocols.",
                 "severity": "info",
-                "recent_milestones": [g[0][:90] for g in git_nodes[:4]],
+                "recent_milestones": [row["text"][:90] for row in git_nodes[:4]],
                 "recommended_ops": [
                     {"op": "spotlight", "query": "PR #"},
                 ],

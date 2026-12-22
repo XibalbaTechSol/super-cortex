@@ -1507,6 +1507,7 @@ class MongoStore:
         scope: str | None = None,
         tenant_id: str | None = None,
         include_legacy: bool = False,
+        text_any_of: tuple[str, ...] | None = None,
         order: str = "created_desc",
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -1538,15 +1539,25 @@ class MongoStore:
                 })
             else:
                 conditions.append({"metadata.tenant_id": tenant_id})
+        if text_any_of:
+            conditions.append({
+                "$or": [
+                    {"text": {"$regex": re.escape(pattern), "$options": "i"}}
+                    for pattern in text_any_of
+                ]
+            })
         query = self._ctx.query_filter({"$and": conditions} if conditions else None)
         cursor = self._memories.find(query, {"_id": 0}).sort(
             {
                 "created_desc": [("created_at", -1)],
                 "created_asc": [("created_at", 1), ("memory_id", 1)],
                 "insertion": [("_id", 1)],
+                "insertion_desc": [("_id", -1)],
             }[order]
         )
         if limit is not None:
+            if int(limit) <= 0:  # Mongo treats limit(0) as "no limit", SQL as "no rows"
+                return []
             cursor = cursor.limit(int(limit))
         rows = []
         for document in cursor:
@@ -1559,14 +1570,20 @@ class MongoStore:
             rows.append(row)
         return rows
 
-    def iter_relation_rows(self, *, order: str = "insertion") -> list[dict[str, Any]]:
+    def iter_relation_rows(
+        self, *, order: str = "insertion", limit: int | None = None
+    ) -> list[dict[str, Any]]:
         """Plain relation rows with ``evidence_links`` as a list, like SQLite."""
-        sort = (
-            [("created_at", 1), ("relation_id", 1)]
-            if order == "created_asc"
-            else [("_id", 1)]
-        )
+        sort = {
+            "created_asc": [("created_at", 1), ("relation_id", 1)],
+            "insertion": [("_id", 1)],
+            "insertion_desc": [("_id", -1)],
+        }[order]
         cursor = self._relations.find(self._ctx.scope_filter(), {"_id": 0}).sort(sort)
+        if limit is not None:
+            if int(limit) <= 0:  # Mongo treats limit(0) as "no limit", SQL as "no rows"
+                return []
+            cursor = cursor.limit(int(limit))
         return [
             {
                 "relation_id": document["relation_id"],
@@ -1598,6 +1615,7 @@ class MongoStore:
         *,
         scope_id: str | None = None,
         has_thinking: bool = False,
+        has_tool_calls: bool = False,
         tenant_prefix: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
@@ -1608,6 +1626,8 @@ class MongoStore:
             extra["scope_id"] = scope_id
         if has_thinking:
             extra["thinking_text"] = {"$ne": ""}
+        if has_tool_calls:
+            extra["tool_calls.0"] = {"$exists": True}
         if tenant_prefix:
             pattern = f"^{re.escape(tenant_prefix)}"
             extra["$or"] = [
@@ -1622,6 +1642,8 @@ class MongoStore:
             }[order]
         )
         if limit is not None:
+            if int(limit) <= 0:  # Mongo treats limit(0) as "no limit", SQL as "no rows"
+                return []
             cursor = cursor.limit(int(limit))
         return [
             {
@@ -1642,3 +1664,53 @@ class MongoStore:
             }
             for document in cursor
         ]
+
+    def count_memories(self, *, exclude_lifecycle: tuple[str, ...] = ()) -> int:
+        extra = (
+            {"lifecycle_status": {"$nin": list(exclude_lifecycle)}}
+            if exclude_lifecycle
+            else None
+        )
+        return int(self._memories.count_documents(self._ctx.query_filter(extra)))
+
+    def count_relations(self) -> int:
+        return int(self._relations.count_documents(self._ctx.scope_filter()))
+
+    def count_entities(self) -> int:
+        return int(self._entities.count_documents(self._ctx.scope_filter()))
+
+    def epistemic_class_counts(
+        self, *, exclude_lifecycle: tuple[str, ...] = ("forgotten",)
+    ) -> dict[str, int]:
+        """Memory count per epistemic class, optionally skipping lifecycles."""
+        match = self._ctx.scope_filter()
+        if exclude_lifecycle:
+            match["lifecycle_status"] = {"$nin": list(exclude_lifecycle)}
+        pipeline = [
+            {"$match": match},
+            {"$group": {"_id": "$epistemic_class", "count": {"$sum": 1}}},
+        ]
+        return {
+            str(document["_id"]): int(document["count"])
+            for document in self._memories.aggregate(pipeline)
+        }
+
+    def exchange_statistics(self) -> dict[str, Any]:
+        """Exchange totals plus how many carry thoughts, tool calls and per agent."""
+        total = with_thinking = with_tool_calls = 0
+        by_agent: dict[Any, int] = {}
+        projection = {"_id": 0, "thinking_text": 1, "tool_calls": 1, "agent_id": 1}
+        for document in self._exchanges.find(self._ctx.scope_filter(), projection):
+            total += 1
+            if (document.get("thinking_text") or "").strip():
+                with_thinking += 1
+            if document.get("tool_calls"):
+                with_tool_calls += 1
+            agent = document.get("agent_id")
+            by_agent[agent] = by_agent.get(agent, 0) + 1
+        return {
+            "total": total,
+            "with_thinking": with_thinking,
+            "with_tool_calls": with_tool_calls,
+            "by_agent": by_agent,
+        }
