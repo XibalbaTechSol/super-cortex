@@ -5,9 +5,10 @@ import json
 import secrets
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .secrets_at_rest import (
     SECRET_KEY_ENV,
@@ -101,13 +102,27 @@ class ProvenanceStore:
             conn.commit()
             return len(plaintext)
 
-    def _get_conn(self) -> sqlite3.Connection:
+    @contextmanager
+    def _get_conn(self) -> Iterator[sqlite3.Connection]:
+        """Open a short-lived connection; commit on success, close always.
+
+        ``with sqlite3.Connection`` only commits - it never closes - so every
+        caller used to leak a file descriptor and a page cache. This wraps the
+        same commit/rollback semantics and closes the connection on exit.
+        """
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 30000")
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._get_conn() as conn:
