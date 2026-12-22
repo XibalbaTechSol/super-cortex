@@ -568,27 +568,21 @@ async def ingest_otlp_traces(
 
     def _hydrate_scope_spans(target_scope: str) -> None:
         """Load recent persisted OTLP span_id -> memory_id mappings for cross-request parentSpanId linking."""
-        if target_scope in hydrated_scopes or store is None or not hasattr(store, "_get_conn"):
+        if target_scope in hydrated_scopes or store is None or not hasattr(store, "iter_memory_rows"):
             return
         hydrated_scopes.add(target_scope)
         try:
-            with store._get_conn() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT id, metadata_json FROM memories
-                    WHERE source_id = 'otlp:traces'
-                      AND coalesce(json_extract(metadata_json, '$.scope'), 'shared') = ?
-                    ORDER BY created_at DESC LIMIT 120
-                    """,
-                    (target_scope,),
-                ).fetchall()
+            rows = store.iter_memory_rows(
+                exclude_lifecycle=(),
+                source_id="otlp:traces",
+                scope=target_scope,
+                order="created_desc",
+                limit=120,
+            )
         except Exception:
             return
         for row in rows:
-            try:
-                raw_meta = json.loads(row["metadata_json"] or "{}")
-            except Exception:
-                continue
+            raw_meta = row["metadata"]
             if not isinstance(raw_meta, dict) or raw_meta.get("otlp_type") != "span":
                 continue
             sid = str(raw_meta.get("span_id") or "")

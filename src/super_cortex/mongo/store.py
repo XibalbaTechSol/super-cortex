@@ -1478,3 +1478,167 @@ class MongoStore:
             self._ctx.query_filter({"run_id": rid}), {"$set": {"result": payload}}
         )
         return signoff
+
+    # -- analytics and export reads ---------------------------------------------------------
+    #
+    # Plain row dicts for modules that used to open a raw SQLite connection.
+    # Shapes match ``ProvenanceStore``'s iterators exactly; insertion order is
+    # approximated by ObjectId order, as rowid order is in SQLite.
+
+    _MEMORY_ROW_FIELDS = {
+        "id": "memory_id",
+        "source_id": "source_id",
+        "text": "text",
+        "epistemic_class": "epistemic_class",
+        "memory_type": "memory_type",
+        "lifecycle_status": "lifecycle_status",
+        "content_hash": "content_hash",
+        "namespace": "namespace_id",
+        "metadata": "metadata",
+        "created_at": "created_at",
+        "updated_at": "updated_at",
+    }
+
+    def iter_memory_rows(
+        self,
+        *,
+        exclude_lifecycle: tuple[str, ...] = ("archived",),
+        source_id: str | None = None,
+        scope: str | None = None,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
+        order: str = "created_desc",
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Plain memory rows with ``metadata`` as a dict, like SQLite."""
+        conditions: list[dict[str, Any]] = []
+        if exclude_lifecycle:
+            conditions.append({"lifecycle_status": {"$nin": list(exclude_lifecycle)}})
+        if source_id:
+            conditions.append({"source_id": source_id})
+        if scope:
+            if scope == "shared":
+                conditions.append({
+                    "$or": [
+                        {"metadata.scope": "shared"},
+                        {"metadata.scope": {"$exists": False}},
+                        {"metadata.scope": None},
+                    ]
+                })
+            else:
+                conditions.append({"metadata.scope": scope})
+        if tenant_id:
+            if include_legacy:
+                conditions.append({
+                    "$or": [
+                        {"metadata.tenant_id": tenant_id},
+                        {"metadata.tenant_id": {"$exists": False}},
+                        {"metadata.tenant_id": None},
+                    ]
+                })
+            else:
+                conditions.append({"metadata.tenant_id": tenant_id})
+        query = self._ctx.query_filter({"$and": conditions} if conditions else None)
+        cursor = self._memories.find(query, {"_id": 0}).sort(
+            {
+                "created_desc": [("created_at", -1)],
+                "created_asc": [("created_at", 1), ("memory_id", 1)],
+                "insertion": [("_id", 1)],
+            }[order]
+        )
+        if limit is not None:
+            cursor = cursor.limit(int(limit))
+        rows = []
+        for document in cursor:
+            row = {
+                name: document.get(field)
+                for name, field in self._MEMORY_ROW_FIELDS.items()
+            }
+            row["metadata"] = row["metadata"] or {}
+            row["updated_at"] = row["updated_at"] or row["created_at"]
+            rows.append(row)
+        return rows
+
+    def iter_relation_rows(self, *, order: str = "insertion") -> list[dict[str, Any]]:
+        """Plain relation rows with ``evidence_links`` as a list, like SQLite."""
+        sort = (
+            [("created_at", 1), ("relation_id", 1)]
+            if order == "created_asc"
+            else [("_id", 1)]
+        )
+        cursor = self._relations.find(self._ctx.scope_filter(), {"_id": 0}).sort(sort)
+        return [
+            {
+                "relation_id": document["relation_id"],
+                "subject": document["subject"],
+                "predicate": document["predicate"],
+                "object": document["object"],
+                "confidence": document.get("confidence"),
+                "evidence_links": document.get("evidence_links") or [],
+                "created_at": document["created_at"],
+            }
+            for document in cursor
+        ]
+
+    def iter_entity_rows(self) -> list[dict[str, Any]]:
+        """Plain entity rows in insertion order, ``evidence_links`` as a list."""
+        cursor = self._entities.find(self._ctx.scope_filter(), {"_id": 0}).sort("_id", 1)
+        return [
+            {
+                "entity_id": document["entity_id"],
+                "label": document["label"],
+                "evidence_links": document.get("evidence_links") or [],
+                "created_at": document["created_at"],
+            }
+            for document in cursor
+        ]
+
+    def iter_exchange_rows(
+        self,
+        *,
+        scope_id: str | None = None,
+        has_thinking: bool = False,
+        tenant_prefix: str | None = None,
+        order: str = "created_desc",
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Plain exchange rows with ``tool_calls``/``context_hashes`` as lists."""
+        extra: dict[str, Any] = {}
+        if scope_id:
+            extra["scope_id"] = scope_id
+        if has_thinking:
+            extra["thinking_text"] = {"$ne": ""}
+        if tenant_prefix:
+            pattern = f"^{re.escape(tenant_prefix)}"
+            extra["$or"] = [
+                {"session_id": {"$regex": pattern}},
+                {"scope_id": {"$regex": pattern}},
+            ]
+        cursor = self._exchanges.find(self._ctx.query_filter(extra), {"_id": 0}).sort(
+            {
+                "created_asc": [("created_at", 1), ("seq", 1)],
+                "created_desc": [("created_at", -1), ("seq", -1)],
+                "insertion_desc": [("_id", -1)],
+            }[order]
+        )
+        if limit is not None:
+            cursor = cursor.limit(int(limit))
+        return [
+            {
+                "exchange_id": document["exchange_id"],
+                "session_id": document["session_id"],
+                "prompt_text": document.get("prompt_text", ""),
+                "prompt_hash": document.get("prompt_hash", ""),
+                "response_text": document.get("response_text", ""),
+                "response_hash": document.get("response_hash", ""),
+                "thinking_text": document.get("thinking_text", ""),
+                "tool_calls": document.get("tool_calls") or [],
+                "context_hashes": document.get("context_hashes") or [],
+                "turn_hash": document["turn_hash"],
+                "parent_hash": document["parent_hash"],
+                "created_at": document["created_at"],
+                "scope_id": document.get("scope_id"),
+                "agent_id": document.get("agent_id"),
+            }
+            for document in cursor
+        ]

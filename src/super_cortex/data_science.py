@@ -30,204 +30,194 @@ def extract_graph_components(
     edges: list[dict[str, Any]] = []
     node_ids: set[str] = set()
 
-    with store._get_conn() as conn:
-        # 1. Scopes & Hubs
-        scopes = [dict(r) for r in conn.execute("SELECT scope_id, name, scope_type FROM scopes").fetchall()]
-        agents = [dict(r) for r in conn.execute("SELECT agent_id, name, default_scope_id, status FROM agents").fetchall()]
+    # 1. Scopes & Hubs
+    scopes = [
+        {"scope_id": s.scope_id, "name": s.name, "scope_type": s.scope_type}
+        for s in store.list_scopes()
+    ]
+    agents = [
+        {"agent_id": a.agent_id, "name": a.name,
+         "default_scope_id": a.default_scope_id, "status": a.status}
+        for a in store.list_agents()
+    ]
 
-        # Shared Hub
+    # Shared Hub
+    nodes.append({
+        "id": "hub_shared",
+        "title": "Shared Memory Fabric",
+        "type": "hub",
+        "epistemic_class": "rule",
+        "category": "shared",
+        "scope": "shared",
+        "degree": 0,
+        "created_at": "2026-01-01T00:00:00Z",
+    })
+    node_ids.add("hub_shared")
+
+    # Agent Hubs
+    for a in agents:
+        hid = f"hub_agent_{a['agent_id']}"
         nodes.append({
-            "id": "hub_shared",
-            "title": "Shared Memory Fabric",
-            "type": "hub",
-            "epistemic_class": "rule",
-            "category": "shared",
-            "scope": "shared",
+            "id": hid,
+            "title": f"Agent Hub: {a['name']}",
+            "type": "agent_hub",
+            "epistemic_class": "decision",
+            "category": "agent",
+            "scope": f"agent:{a['agent_id']}",
             "degree": 0,
             "created_at": "2026-01-01T00:00:00Z",
         })
-        node_ids.add("hub_shared")
+        node_ids.add(hid)
+        edges.append({
+            "source": "hub_shared",
+            "target": hid,
+            "type": "federation",
+            "predicate": "federates",
+            "confidence": 1.0,
+        })
 
-        # Agent Hubs
-        for a in agents:
-            hid = f"hub_agent_{a['agent_id']}"
+    # 2. Memories
+    mem_rows = store.iter_memory_rows(
+        exclude_lifecycle=("forgotten",), order="created_desc"
+    )
+    for m in mem_rows:
+        mid = m["id"]
+        meta = m["metadata"] if isinstance(m["metadata"], dict) else {}
+        m_scope = meta.get("scope") or "shared"
+        m_agent = meta.get("agent_id")
+
+        if scope != "all" and m_scope != scope:
+            continue
+
+        nodes.append({
+            "id": mid,
+            "title": m["text"][:60],
+            "type": "memory",
+            "epistemic_class": m["epistemic_class"] or "fact",
+            "category": meta.get("category") or "general",
+            "scope": m_scope,
+            "degree": 0,
+            "created_at": m["created_at"],
+        })
+        node_ids.add(mid)
+
+        target_hub = f"hub_agent_{m_agent}" if m_agent and f"hub_agent_{m_agent}" in node_ids else "hub_shared"
+        edges.append({
+            "source": target_hub,
+            "target": mid,
+            "type": "scope-to-memory",
+            "predicate": "belongs_to",
+            "confidence": 1.0,
+        })
+
+    # 3. Reasoning Thoughts & Tool Actions from Exchanges
+    ex_rows = store.iter_exchange_rows(order="insertion_desc", limit=1500)
+    last_thought_by_session: dict[str, str] = {}
+
+    for ex in ex_rows:
+        ex_id = ex["exchange_id"]
+        th_text = (ex.get("thinking_text") or "").strip() or (ex.get("prompt_text") or "").strip()
+        th_aid = ex.get("agent_id") or "agent"
+        th_scope = ex.get("scope_id") or f"agent:{th_aid}"
+        sess_id = ex.get("session_id")
+
+        if scope != "all" and th_scope != scope:
+            continue
+
+        th_id = f"thought_{ex_id}"
+        if th_text:
             nodes.append({
-                "id": hid,
-                "title": f"Agent Hub: {a['name']}",
-                "type": "agent_hub",
-                "epistemic_class": "decision",
-                "category": "agent",
-                "scope": f"agent:{a['agent_id']}",
+                "id": th_id,
+                "title": f"Thought: {th_text[:50]}",
+                "type": "thought",
+                "epistemic_class": "inference",
+                "category": "thought",
+                "scope": th_scope,
                 "degree": 0,
-                "created_at": "2026-01-01T00:00:00Z",
+                "created_at": ex["created_at"],
             })
-            node_ids.add(hid)
-            edges.append({
-                "source": "hub_shared",
-                "target": hid,
-                "type": "federation",
-                "predicate": "federates",
-                "confidence": 1.0,
-            })
+            node_ids.add(th_id)
 
-        # 2. Memories
-        m_query = """
-            SELECT id, text, epistemic_class, lifecycle_status, metadata_json, created_at
-            FROM memories
-            WHERE lifecycle_status != 'forgotten'
-        """
-        mem_rows = [dict(r) for r in conn.execute(m_query).fetchall()]
-        for m in mem_rows:
-            mid = m["id"]
-            meta = {}
-            if m.get("metadata_json"):
-                try:
-                    meta = json.loads(m["metadata_json"])
-                except Exception:
-                    meta = {}
-            m_scope = meta.get("scope") or "shared"
-            m_agent = meta.get("agent_id")
-
-            if scope != "all" and m_scope != scope:
-                continue
-
-            nodes.append({
-                "id": mid,
-                "title": m["text"][:60],
-                "type": "memory",
-                "epistemic_class": m["epistemic_class"] or "fact",
-                "category": meta.get("category") or "general",
-                "scope": m_scope,
-                "degree": 0,
-                "created_at": m["created_at"],
-            })
-            node_ids.add(mid)
-
-            target_hub = f"hub_agent_{m_agent}" if m_agent and f"hub_agent_{m_agent}" in node_ids else "hub_shared"
+            target_hub = f"hub_agent_{th_aid}" if f"hub_agent_{th_aid}" in node_ids else "hub_shared"
             edges.append({
                 "source": target_hub,
-                "target": mid,
-                "type": "scope-to-memory",
-                "predicate": "belongs_to",
-                "confidence": 1.0,
+                "target": th_id,
+                "type": "deliberation",
+                "predicate": "deliberates",
+                "confidence": 0.99,
             })
 
-        # 3. Reasoning Thoughts & Tool Actions from Exchanges
-        ex_query = """
-            SELECT exchange_id, session_id, prompt_text, response_text, thinking_text, tool_calls_json,
-                   scope_id, agent_id, created_at
-            FROM exchanges
-            ORDER BY rowid DESC LIMIT 1500
-        """
-        ex_rows = [dict(r) for r in conn.execute(ex_query).fetchall()]
-        last_thought_by_session: dict[str, str] = {}
-
-        for ex in ex_rows:
-            ex_id = ex["exchange_id"]
-            th_text = (ex.get("thinking_text") or "").strip() or (ex.get("prompt_text") or "").strip()
-            th_aid = ex.get("agent_id") or "agent"
-            th_scope = ex.get("scope_id") or f"agent:{th_aid}"
-            sess_id = ex.get("session_id")
-
-            if scope != "all" and th_scope != scope:
-                continue
-
-            th_id = f"thought_{ex_id}"
-            if th_text:
-                nodes.append({
-                    "id": th_id,
-                    "title": f"Thought: {th_text[:50]}",
-                    "type": "thought",
-                    "epistemic_class": "inference",
-                    "category": "thought",
-                    "scope": th_scope,
-                    "degree": 0,
-                    "created_at": ex["created_at"],
-                })
-                node_ids.add(th_id)
-
-                target_hub = f"hub_agent_{th_aid}" if f"hub_agent_{th_aid}" in node_ids else "hub_shared"
+            if sess_id and sess_id in last_thought_by_session:
                 edges.append({
-                    "source": target_hub,
+                    "source": last_thought_by_session[sess_id],
                     "target": th_id,
-                    "type": "deliberation",
-                    "predicate": "deliberates",
-                    "confidence": 0.99,
+                    "type": "causal",
+                    "predicate": "then_deliberates",
+                    "confidence": 0.95,
                 })
+            if sess_id:
+                last_thought_by_session[sess_id] = th_id
 
-                if sess_id and sess_id in last_thought_by_session:
-                    edges.append({
-                        "source": last_thought_by_session[sess_id],
-                        "target": th_id,
-                        "type": "causal",
-                        "predicate": "then_deliberates",
-                        "confidence": 0.95,
-                    })
-                if sess_id:
-                    last_thought_by_session[sess_id] = th_id
+        # Action Nodes
+        calls = ex.get("tool_calls") or []
+        if calls and th_text:
+            try:
+                if isinstance(calls, dict):
+                    calls = [calls]
+                if isinstance(calls, list):
+                    for a_idx, call in enumerate(calls[:3]):
+                        tname = call.get("name") or call.get("tool_name") or "tool"
+                        act_id = f"act_{ex_id}_{a_idx}"
+                        nodes.append({
+                            "id": act_id,
+                            "title": f"Action: {tname}",
+                            "type": "action",
+                            "epistemic_class": "action",
+                            "category": "action",
+                            "scope": th_scope,
+                            "degree": 0,
+                            "created_at": ex["created_at"],
+                        })
+                        node_ids.add(act_id)
+                        edges.append({
+                            "source": th_id,
+                            "target": act_id,
+                            "type": "executes",
+                            "predicate": f"executes_{tname}",
+                            "confidence": 1.0,
+                        })
+            except Exception:
+                pass
 
-            # Action Nodes
-            raw_tools = ex.get("tool_calls_json")
-            if raw_tools and th_text:
-                try:
-                    calls = json.loads(raw_tools)
-                    if isinstance(calls, dict):
-                        calls = [calls]
-                    if isinstance(calls, list):
-                        for a_idx, call in enumerate(calls[:3]):
-                            tname = call.get("name") or call.get("tool_name") or "tool"
-                            act_id = f"act_{ex_id}_{a_idx}"
-                            nodes.append({
-                                "id": act_id,
-                                "title": f"Action: {tname}",
-                                "type": "action",
-                                "epistemic_class": "action",
-                                "category": "action",
-                                "scope": th_scope,
-                                "degree": 0,
-                                "created_at": ex["created_at"],
-                            })
-                            node_ids.add(act_id)
-                            edges.append({
-                                "source": th_id,
-                                "target": act_id,
-                                "type": "executes",
-                                "predicate": f"executes_{tname}",
-                                "confidence": 1.0,
-                            })
-                except Exception:
-                    pass
+    # 4. Relational Triples & Knowledge Entities
+    rel_rows = store.iter_relation_rows()
+    for r in rel_rows:
+        sub = r["subject"]
+        obj = r["object"]
+        pred = r["predicate"]
+        conf = float(r.get("confidence") or 0.95)
 
-        # 4. Relational Triples & Knowledge Entities
-        rel_query = "SELECT relation_id, subject, predicate, object, confidence, created_at FROM relations"
-        rel_rows = [dict(r) for r in conn.execute(rel_query).fetchall()]
-        for r in rel_rows:
-            sub = r["subject"]
-            obj = r["object"]
-            pred = r["predicate"]
-            conf = float(r.get("confidence") or 0.95)
+        for ent in (sub, obj):
+            if ent not in node_ids:
+                nodes.append({
+                    "id": ent,
+                    "title": ent,
+                    "type": "entity",
+                    "epistemic_class": "fact",
+                    "category": "entity",
+                    "scope": "shared",
+                    "degree": 0,
+                    "created_at": r["created_at"],
+                })
+                node_ids.add(ent)
 
-            for ent in (sub, obj):
-                if ent not in node_ids:
-                    nodes.append({
-                        "id": ent,
-                        "title": ent,
-                        "type": "entity",
-                        "epistemic_class": "fact",
-                        "category": "entity",
-                        "scope": "shared",
-                        "degree": 0,
-                        "created_at": r["created_at"],
-                    })
-                    node_ids.add(ent)
-
-            edges.append({
-                "source": sub,
-                "target": obj,
-                "type": "relation",
-                "predicate": pred,
-                "confidence": conf,
-            })
+        edges.append({
+            "source": sub,
+            "target": obj,
+            "type": "relation",
+            "predicate": pred,
+            "confidence": conf,
+        })
 
     # Calculate exact node in/out/total degrees
     deg_map: dict[str, int] = {}

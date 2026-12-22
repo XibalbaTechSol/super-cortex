@@ -407,56 +407,35 @@ def assemble_full_graph_context(
 
     allowed_scopes = scope_match_set()
 
-    with store._get_conn() as conn:
-        scopes = [dict(r) for r in conn.execute(
-            "SELECT scope_id, name, scope_type FROM scopes").fetchall()]
-        agents = [dict(r) for r in conn.execute(
-            "SELECT agent_id, name, default_scope_id, status FROM agents").fetchall()]
+    scopes = [
+        {"scope_id": s.scope_id, "name": s.name, "scope_type": s.scope_type}
+        for s in store.list_scopes()
+    ]
+    agents = [
+        {"agent_id": a.agent_id, "name": a.name,
+         "default_scope_id": a.default_scope_id, "status": a.status}
+        for a in store.list_agents()
+    ]
 
-        mem_sql = (
-            "SELECT id, text, epistemic_class, lifecycle_status, metadata_json, created_at "
-            "FROM memories WHERE lifecycle_status != 'forgotten'"
-        )
-        mem_params: list[Any] = []
-        if tenant_id:
-            if include_legacy:
-                mem_sql += (" AND (json_extract(metadata_json, '$.tenant_id') = ?"
-                            " OR json_extract(metadata_json, '$.tenant_id') IS NULL)")
-            else:
-                mem_sql += " AND json_extract(metadata_json, '$.tenant_id') = ?"
-            mem_params.append(tenant_id)
-        mem_sql += " ORDER BY created_at DESC"
-        raw_mems = conn.execute(mem_sql, mem_params).fetchall()
+    raw_mems = store.iter_memory_rows(
+        exclude_lifecycle=("forgotten",),
+        tenant_id=tenant_id,
+        include_legacy=include_legacy,
+        order="created_desc",
+    )
+    raw_rels = store.iter_relation_rows()
+    raw_entity_rows = store.iter_entity_rows()
+    raw_thoughts = store.iter_exchange_rows(
+        has_thinking=True,
+        tenant_prefix=tenant_prefix if tenant_id else None,
+        order="insertion_desc",
+        limit=50,
+    )
 
-        raw_rels = conn.execute(
-            "SELECT relation_id, subject, predicate, object, confidence, "
-            "evidence_links_json, created_at FROM relations ORDER BY rowid ASC"
-        ).fetchall()
-        raw_entity_rows = conn.execute(
-            "SELECT entity_id, label, evidence_links_json FROM entities ORDER BY rowid ASC"
-        ).fetchall()
-
-        th_sql = (
-            "SELECT exchange_id, session_id, agent_id, thinking_text, prompt_text, "
-            "response_text, created_at, scope_id FROM exchanges WHERE thinking_text != ''"
-        )
-        th_params: list[Any] = []
-        if tenant_id:
-            like = tenant_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            th_sql += " AND (session_id LIKE ? ESCAPE '\\' OR scope_id LIKE ? ESCAPE '\\')"
-            th_params.extend([like, like])
-        th_sql += " ORDER BY rowid DESC LIMIT 50"
-        raw_thoughts = conn.execute(th_sql, th_params).fetchall()
-
-    # --- Memories: tenant filter already in SQL; apply scope narrowing. ---
+    # --- Memories: tenant filter already in the read; apply scope narrowing. ---
     eligible: list[dict[str, Any]] = []
     for m in raw_mems:
-        try:
-            meta = json.loads(m["metadata_json"])
-        except Exception:
-            meta = {}
-        if not isinstance(meta, dict):
-            meta = {}
+        meta = m["metadata"] if isinstance(m["metadata"], dict) else {}
         if tenant_id:
             owner = meta.get("tenant_id")
             # Belt-and-braces re-check of the SQL filter.
@@ -501,6 +480,8 @@ def assemble_full_graph_context(
 
     # --- Relations / entities: evidence-gated in tenant mode. ---
     def evidence_ids(raw: Any) -> set[str]:
+        if isinstance(raw, list):
+            return {str(v) for v in raw}
         try:
             parsed = json.loads(raw or "[]")
         except Exception:
@@ -509,7 +490,7 @@ def assemble_full_graph_context(
 
     relations: list[dict[str, Any]] = []
     for r in raw_rels:
-        if tenant_id and not (evidence_ids(r["evidence_links_json"]) & eligible_ids):
+        if tenant_id and not (evidence_ids(r["evidence_links"]) & eligible_ids):
             continue
         relations.append({
             "relation_id": r["relation_id"],
@@ -530,7 +511,7 @@ def assemble_full_graph_context(
     entity_labels: list[str] = []
     seen_entities: set[str] = set()
     for row in raw_entity_rows:
-        if tenant_id and not (evidence_ids(row["evidence_links_json"]) & eligible_ids):
+        if tenant_id and not (evidence_ids(row["evidence_links"]) & eligible_ids):
             continue
         label = scrub(row["label"], 300)
         if label and label not in seen_entities:

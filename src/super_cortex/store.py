@@ -2422,6 +2422,210 @@ class ProvenanceStore:
             conn.commit()
         return signoff
 
+    # -------------------------------------------------------------------------
+    # Analytics and export reads
+    # -------------------------------------------------------------------------
+    # Plain row dicts (no model wrapping, JSON columns parsed) for modules that
+    # used to open a raw connection: inference context, graph extraction,
+    # trajectory export and OTLP span hydration. The Mongo store implements the
+    # same four methods, so callers no longer know which backend they run on.
+
+    def iter_memory_rows(
+        self,
+        *,
+        exclude_lifecycle: tuple[str, ...] = ("archived",),
+        source_id: str | None = None,
+        scope: str | None = None,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
+        order: str = "created_desc",
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Plain memory rows with ``metadata`` parsed from its JSON column."""
+        query = (
+            "SELECT id, source_id, text, epistemic_class, memory_type, lifecycle_status, "
+            "content_hash, namespace, metadata_json, created_at, updated_at FROM memories"
+        )
+        clauses: list[str] = []
+        params: list[Any] = []
+        if exclude_lifecycle:
+            placeholders = ",".join("?" for _ in exclude_lifecycle)
+            clauses.append(f"lifecycle_status NOT IN ({placeholders})")
+            params.extend(exclude_lifecycle)
+        if source_id:
+            clauses.append("source_id = ?")
+            params.append(source_id)
+        if scope:
+            clauses.append("coalesce(json_extract(metadata_json, '$.scope'), 'shared') = ?")
+            params.append(scope)
+        if tenant_id:
+            if include_legacy:
+                clauses.append(
+                    "(json_extract(metadata_json, '$.tenant_id') = ?"
+                    " OR json_extract(metadata_json, '$.tenant_id') IS NULL)"
+                )
+            else:
+                clauses.append("json_extract(metadata_json, '$.tenant_id') = ?")
+            params.append(tenant_id)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += {
+            "created_desc": " ORDER BY created_at DESC",
+            "created_asc": " ORDER BY created_at ASC, id ASC",
+            "insertion": " ORDER BY rowid ASC",
+        }[order]
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(int(limit))
+
+        with self._get_conn() as conn:
+            rows = conn.execute(query, params).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                metadata = json.loads(r["metadata_json"] or "{}")
+            except (ValueError, TypeError):
+                metadata = {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+            out.append({
+                "id": r["id"],
+                "source_id": r["source_id"],
+                "text": r["text"],
+                "epistemic_class": r["epistemic_class"],
+                "memory_type": r["memory_type"],
+                "lifecycle_status": r["lifecycle_status"],
+                "content_hash": r["content_hash"],
+                "namespace": r["namespace"],
+                "metadata": metadata,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            })
+        return out
+
+    def iter_relation_rows(self, *, order: str = "insertion") -> list[dict[str, Any]]:
+        """Plain relation rows with ``evidence_links`` parsed."""
+        query = (
+            "SELECT relation_id, subject, predicate, object, confidence, "
+            "evidence_links_json, created_at FROM relations"
+        )
+        query += (
+            " ORDER BY created_at ASC, relation_id ASC"
+            if order == "created_asc"
+            else " ORDER BY rowid ASC"
+        )
+        with self._get_conn() as conn:
+            rows = conn.execute(query).fetchall()
+        out = []
+        for r in rows:
+            try:
+                evidence = json.loads(r["evidence_links_json"] or "[]")
+            except (ValueError, TypeError):
+                evidence = []
+            out.append({
+                "relation_id": r["relation_id"],
+                "subject": r["subject"],
+                "predicate": r["predicate"],
+                "object": r["object"],
+                "confidence": r["confidence"],
+                "evidence_links": evidence if isinstance(evidence, list) else [],
+                "created_at": r["created_at"],
+            })
+        return out
+
+    def iter_entity_rows(self) -> list[dict[str, Any]]:
+        """Plain entity rows in insertion order, ``evidence_links`` parsed."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT entity_id, label, evidence_links_json, created_at "
+                "FROM entities ORDER BY rowid ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                evidence = json.loads(r["evidence_links_json"] or "[]")
+            except (ValueError, TypeError):
+                evidence = []
+            out.append({
+                "entity_id": r["entity_id"],
+                "label": r["label"],
+                "evidence_links": evidence if isinstance(evidence, list) else [],
+                "created_at": r["created_at"],
+            })
+        return out
+
+    def iter_exchange_rows(
+        self,
+        *,
+        scope_id: str | None = None,
+        has_thinking: bool = False,
+        tenant_prefix: str | None = None,
+        order: str = "created_desc",
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Plain exchange rows with ``tool_calls``/``context_hashes`` parsed."""
+        query = (
+            "SELECT exchange_id, session_id, prompt_text, prompt_hash, response_text, "
+            "response_hash, thinking_text, tool_calls_json, context_hashes_json, "
+            "turn_hash, parent_hash, created_at, scope_id, agent_id FROM exchanges"
+        )
+        clauses: list[str] = []
+        params: list[Any] = []
+        if scope_id:
+            clauses.append("scope_id = ?")
+            params.append(scope_id)
+        if has_thinking:
+            clauses.append("thinking_text != ''")
+        if tenant_prefix:
+            like = (
+                tenant_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                + "%"
+            )
+            clauses.append("(session_id LIKE ? ESCAPE '\\' OR scope_id LIKE ? ESCAPE '\\')")
+            params.extend([like, like])
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += {
+            "created_asc": " ORDER BY created_at ASC",
+            "created_desc": " ORDER BY created_at DESC",
+            "insertion_desc": " ORDER BY rowid DESC",
+        }[order]
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(int(limit))
+
+        with self._get_conn() as conn:
+            rows = conn.execute(query, params).fetchall()
+        out = []
+        for r in rows:
+            try:
+                tool_calls = json.loads(r["tool_calls_json"]) if r["tool_calls_json"] else []
+            except (ValueError, TypeError):
+                tool_calls = []
+            try:
+                context_hashes = (
+                    json.loads(r["context_hashes_json"]) if r["context_hashes_json"] else []
+                )
+            except (ValueError, TypeError):
+                context_hashes = []
+            out.append({
+                "exchange_id": r["exchange_id"],
+                "session_id": r["session_id"],
+                "prompt_text": r["prompt_text"],
+                "prompt_hash": r["prompt_hash"],
+                "response_text": r["response_text"],
+                "response_hash": r["response_hash"],
+                "thinking_text": r["thinking_text"],
+                "tool_calls": tool_calls,
+                "context_hashes": context_hashes,
+                "turn_hash": r["turn_hash"],
+                "parent_hash": r["parent_hash"],
+                "created_at": r["created_at"],
+                "scope_id": r["scope_id"],
+                "agent_id": r["agent_id"],
+            })
+        return out
+
 
 # Convenient alias
 SuperCortexStore = ProvenanceStore
