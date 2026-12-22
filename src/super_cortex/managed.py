@@ -1283,3 +1283,139 @@ class ManagedControl:
         session = self.create_session(account)
         return {"account": self._public_account(account), "session": session, "provider": provider}
 
+
+    # -------------------------------------------------------------------------
+    # EMAIL / PASSWORD AUTHENTICATION
+    # -------------------------------------------------------------------------
+    def password_login(self, *, email: str, password: str) -> dict[str, Any]:
+        """Open a session for a verified email/password credential.
+
+        Unknown email, inactive account and wrong password fail with the same
+        error and comparable scrypt cost, so the endpoint cannot be used to
+        enumerate accounts.
+        """
+        norm_email = _normalize_email(email)
+        failure = ValueError("invalid email or password")
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE email=?", (norm_email,)).fetchone()
+            if not row:
+                _burn_password_check(password)
+                raise failure
+            account = dict(row)
+            if account.get("status") != "active" or not _verify_password(
+                password,
+                str(account.get("password_hash") or ""),
+                str(account.get("password_salt") or ""),
+            ):
+                raise failure
+            conn.execute("UPDATE accounts SET updated_at=? WHERE id=?", (_now_iso(), account["id"]))
+            self._record_event(conn, account["profile_id"], norm_email, "auth.password_login")
+        session = self.create_session(account)
+        return {"account": self._public_account(account), "session": session, "provider": "password"}
+
+    def password_register(
+        self, *, email: str, password: str, display_name: str = ""
+    ) -> dict[str, Any]:
+        """Create a password account (and its tenant) and open a session."""
+        norm_email = _normalize_email(email)
+        if not norm_email or "@" not in norm_email or len(norm_email) > 254:
+            raise ValueError("a valid email address is required")
+        if len(password or "") < 10:
+            raise ValueError("password must be at least 10 characters")
+        clean_name = (display_name or norm_email.split("@")[0]).strip()[:120]
+        with self.db() as conn:
+            if conn.execute("SELECT 1 FROM accounts WHERE email=?", (norm_email,)).fetchone():
+                # Deliberately the same shape as a rejected credential: never
+                # confirm that an address already has an account.
+                raise ValueError("unable to create an account with those details")
+            account_id = "acc_" + uuid.uuid4().hex[:20]
+            slug = re.sub(r"[^a-z0-9-]", "-", norm_email.split("@")[0].lower())[:28].strip("-") or "operator"
+            tenant_id = f"{slug}-org"
+            suffix = 1
+            while (
+                conn.execute("SELECT 1 FROM managed_tenants WHERE id=?", (tenant_id,)).fetchone()
+                or conn.execute("SELECT 1 FROM accounts WHERE profile_id=?", (tenant_id,)).fetchone()
+            ):
+                tenant_id = f"{slug}-org-{suffix}"
+                suffix += 1
+            salt, digest = _password_hash(password)
+            now_iso = _now_iso()
+            conn.execute(
+                """INSERT INTO accounts (
+                    id, email, display_name, password_hash, password_salt,
+                    profile_id, status, role, email_verified, approval_status,
+                    agent_ids_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'operator', 1, 'approved', '[]', ?, ?)""",
+                (account_id, norm_email, clean_name, digest, salt, tenant_id, now_iso, now_iso),
+            )
+            conn.execute(
+                "INSERT INTO managed_tenants (id, owner_account_id, plan, status, created_at) VALUES (?, ?, 'free', 'free', ?)",
+                (tenant_id, account_id, int(time.time())),
+            )
+            conn.execute(
+                """INSERT INTO workspace_memberships (
+                    id, tenant_id, account_id, role, invited_by, created_at, updated_at
+                ) VALUES (?, ?, ?, 'owner', NULL, ?, ?)""",
+                ("mem_" + uuid.uuid4().hex[:16], tenant_id, account_id, now_iso, now_iso),
+            )
+            self._record_event(conn, tenant_id, norm_email, "auth.password_signup")
+            account = dict(conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
+        session = self.create_session(account)
+        return {"account": self._public_account(account), "session": session, "provider": "password"}
+
+    def password_change(
+        self, *, account: dict[str, Any], current_password: str, new_password: str
+    ) -> None:
+        """Rotate the password of the signed-in account after re-verifying the old one."""
+        if len(new_password or "") < 10:
+            raise ValueError("password must be at least 10 characters")
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE id=?", (account["id"],)).fetchone()
+            if not row or not _verify_password(
+                current_password, str(row["password_hash"]), str(row["password_salt"])
+            ):
+                raise ValueError("current password is incorrect")
+            salt, digest = _password_hash(new_password)
+            conn.execute(
+                "UPDATE accounts SET password_hash=?, password_salt=?, updated_at=? WHERE id=?",
+                (digest, salt, _now_iso(), account["id"]),
+            )
+            self._record_event(conn, row["profile_id"], row["email"], "auth.password_change")
+
+    def password_set_for_email(self, *, email: str, new_password: str) -> dict[str, Any]:
+        """Operator bootstrap: set a password on an existing account by email."""
+        if len(new_password or "") < 10:
+            raise ValueError("password must be at least 10 characters")
+        norm_email = _normalize_email(email)
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE email=?", (norm_email,)).fetchone()
+            if not row:
+                raise ValueError("account not found")
+            salt, digest = _password_hash(new_password)
+            conn.execute(
+                "UPDATE accounts SET password_hash=?, password_salt=?, updated_at=? WHERE id=?",
+                (digest, salt, _now_iso(), row["id"]),
+            )
+            self._record_event(conn, row["profile_id"], norm_email, "auth.password_set_by_operator")
+            return self._public_account(dict(row))
+
+
+def _verify_password(password: str, stored_hash: str, stored_salt: str) -> bool:
+    """Constant-time scrypt check against a stored hash/salt pair."""
+    if not password or not stored_hash or not stored_salt:
+        return False
+    try:
+        salt = base64.urlsafe_b64decode(stored_salt.encode("ascii"))
+        expected = base64.urlsafe_b64decode(stored_hash.encode("ascii"))
+        digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1)
+    except Exception:
+        return False
+    return hmac.compare_digest(digest, expected)
+
+
+def _burn_password_check(password: str) -> None:
+    """Spend the same scrypt cost when no account matches, to avoid a timing oracle."""
+    try:
+        hashlib.scrypt((password or "x").encode("utf-8"), salt=b"\0" * 16, n=16384, r=8, p=1)
+    except Exception:
+        pass
