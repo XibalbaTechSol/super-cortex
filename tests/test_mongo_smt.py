@@ -10,42 +10,14 @@ from __future__ import annotations
 import hashlib
 
 import mongomock
-from pymongo import DeleteOne, UpdateOne
 
 from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.crypto_v2 import EMPTY_SMT_ROOT_HEX, IncrementalStateSMT
 from super_cortex.mongo.schema import ensure_collections
 from super_cortex.mongo.smt import MongoSMTNodeStore
+from support_mongo import BulkCompatCollection
 
 NS = "shared"
-
-
-class BulkCompatCollection:
-    """Apply bulk operations one by one and record each batch.
-
-    mongomock's bulk builder predates the pymongo operation objects it is
-    handed (it rejects the ``sort`` kwarg), so the test double applies them
-    through the regular collection methods while still proving the store
-    issues a single bulk write per leaf update.
-    """
-
-    def __init__(self, inner) -> None:
-        self.inner = inner
-        self.batches: list[int] = []
-
-    def __getattr__(self, name):
-        return getattr(self.inner, name)
-
-    def bulk_write(self, operations, **kwargs):
-        self.batches.append(len(operations))
-        for operation in operations:
-            if isinstance(operation, DeleteOne):
-                self.inner.delete_one(operation._filter)
-            elif isinstance(operation, UpdateOne):
-                self.inner.update_one(operation._filter, operation._doc, upsert=operation._upsert)
-            else:  # pragma: no cover - the store only emits the two above
-                raise TypeError(f"unsupported bulk operation: {type(operation)}")
-        return None
 
 
 def _backends(tmp_path):
