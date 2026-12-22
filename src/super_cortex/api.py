@@ -3821,13 +3821,18 @@ em {{ color: #94a3b8; }}
 
     async def api_contradictions(request: Request) -> JSONResponse:
         """Scans memories and relations for dialectic conflicts and contradictory invariants across scopes."""
-        with cortex.store._get_conn() as conn:
-            m_cursor = conn.execute("SELECT id, text, epistemic_class, lifecycle_status, metadata_json, created_at FROM memories WHERE lifecycle_status NOT IN ('archived', 'superseded', 'forgotten')")
-            mem_rows = [dict(r) for r in m_cursor.fetchall()]
-            r_cursor = conn.execute("SELECT relation_id, subject, predicate, object, confidence, created_at FROM relations")
-            rel_rows = [dict(r) for r in r_cursor.fetchall()]
 
-        contradictions = detect_contradictions(mem_rows, rel_rows)
+        def _scan() -> list[dict[str, Any]]:
+            with cortex.store._get_conn() as conn:
+                m_cursor = conn.execute("SELECT id, text, epistemic_class, lifecycle_status, metadata_json, created_at FROM memories WHERE lifecycle_status NOT IN ('archived', 'superseded', 'forgotten')")
+                mem_rows = [dict(r) for r in m_cursor.fetchall()]
+                r_cursor = conn.execute("SELECT relation_id, subject, predicate, object, confidence, created_at FROM relations")
+                rel_rows = [dict(r) for r in r_cursor.fetchall()]
+            return detect_contradictions(mem_rows, rel_rows)
+
+        # The scan is CPU-bound and can take a minute on a large ledger. Run it
+        # off the event loop so every other viewer endpoint stays responsive.
+        contradictions = await asyncio.to_thread(_scan)
 
         return JSONResponse({
             "contradictions": contradictions,
