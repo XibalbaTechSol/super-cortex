@@ -778,6 +778,80 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("account_id", 1), ("created_at", -1)), name="session_account_created"),
         ),
     ),
+    "providers": CollectionSpec(
+        name="providers",
+        validator=_envelope(
+            required=("provider_id", "name", "provider_type"),
+            properties={
+                "provider_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "provider_type": _STRING,
+                # Only ever enc:v1: ciphertext; legacy plaintext is migrated on
+                # startup and never written back.
+                "api_key": _STRING,
+                "base_url": _STRING,
+                "default_model": _STRING,
+                "is_active": _BOOL,
+                "settings": {"bsonType": "object"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("provider_id", 1)),
+                      name="provider_tenant_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("is_active", 1)),
+                      name="provider_scope_active"),
+        ),
+    ),
+    "tenants": CollectionSpec(
+        name="tenants",
+        # The identity control plane, not tenant data: the operator console
+        # manages tenants across the deployment. Like auth_identities.
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("tenant_id", "name", "plan"),
+            properties={
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "plan": _STRING,
+                "rate_limit_rpm": _INT,
+                "daily_quota_requests": _INT,
+                "is_active": _BOOL,
+                "metadata": {"bsonType": "object"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1),), name="tenant_id_unique", unique=True),
+        ),
+    ),
+    "tenant_keys": CollectionSpec(
+        name="tenant_keys",
+        # Looked up by key hash before a TenantContext exists (auth middleware),
+        # so it cannot be scoped by that context.
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("key_id", "tenant_id", "key_hash", "key_prefix", "label"),
+            properties={
+                "key_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "key_hash": {"bsonType": "string", "pattern": "^[0-9a-f]{64}$"},
+                "key_prefix": _STRING,
+                "label": _STRING,
+                "scopes": {"bsonType": "array"},
+                "rate_limit_rpm": _INT,
+                "requests_count": _INT,
+                "zero_inference_tokens_saved": _INT,
+                "last_used_at": {"bsonType": ["string", "null"]},
+                "expires_at": {"bsonType": ["string", "null"]},
+                "is_revoked": _BOOL,
+            },
+        ),
+        indexes=(
+            IndexSpec((("key_hash", 1),), name="tenant_key_hash_unique", unique=True),
+            IndexSpec((("tenant_id", 1),), name="tenant_key_tenant"),
+        ),
+    ),
 }
 
 

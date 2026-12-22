@@ -21,8 +21,11 @@ namespace and read across the context's namespaces.
 
 from __future__ import annotations
 
+import hashlib
 import re
+import secrets
 import uuid
+from pathlib import Path
 from typing import Any
 
 from pymongo.errors import DuplicateKeyError
@@ -41,9 +44,19 @@ from ..models import (
     ExchangeRecord,
     LifecycleStatus,
     MemoryRecord,
+    ProviderRecord,
+    ProviderType,
     RelationRecord,
     ScopeRecord,
+    TenantRecord,
     utc_now_iso,
+)
+from ..secrets_at_rest import (
+    SECRET_KEY_ENV,
+    decrypt_text,
+    encrypt_text,
+    is_encrypted_text,
+    resolve_key,
 )
 from ..session_views import chronological_actions, empty_rebuild
 from ..session_views import rebuild_session as rebuild_session_view
@@ -77,6 +90,8 @@ class MongoStore:
         ctx: TenantContext,
         *,
         namespace_id: str | None = None,
+        hosted: bool | None = None,
+        secret_key_path: Path | None = None,
     ) -> None:
         self._db = db
         self._ctx = ctx
@@ -87,6 +102,14 @@ class MongoStore:
         self._exchanges = db["exchanges"]
         self._scopes = db["scopes"]
         self._agents = db["agents"]
+        self._providers = db["providers"]
+        self._tenants = db["tenants"]
+        self._tenant_keys = db["tenant_keys"]
+        # None = derive from the environment (secrets_at_rest.hosted_mode), like
+        # ProvenanceStore. The local fallback key lives next to the SQLite one
+        # unless a path is given.
+        self._hosted = hosted
+        self._secret_key_path = secret_key_path
         if namespace_id is not None:
             self._default_namespace = ctx.require_namespace(namespace_id)
         else:
@@ -96,6 +119,9 @@ class MongoStore:
                     "namespace_id is required when the context covers more than one namespace"
                 )
             self._default_namespace = candidates[0]
+        # Same startup migration as the SQLite store: encrypt legacy plaintext
+        # provider keys (fail-closed in hosted mode when no key is configured).
+        self.migrate_plaintext_provider_keys()
 
     @property
     def default_namespace_id(self) -> str:
@@ -932,3 +958,367 @@ class MongoStore:
             {"$set": {"last_active_at": now, "updated_at": now}},
         )
 
+    # -- providers -------------------------------------------------------------------------
+
+    def _secret_key(self) -> bytes:
+        return resolve_key(
+            SECRET_KEY_ENV, hosted=self._hosted, local_key_path=self._secret_key_path
+        )
+
+    def _encrypt_provider_key(self, provider_id: str, api_key: str) -> str:
+        if not api_key or is_encrypted_text(api_key):
+            return api_key or ""
+        return encrypt_text(api_key, self._secret_key(), aad=f"provider:{provider_id}")
+
+    def _decrypt_provider_key(self, provider_id: str, stored: str) -> str:
+        if not stored:
+            return ""
+        if not is_encrypted_text(stored):
+            return stored  # legacy plaintext; migrated on init/save
+        return decrypt_text(stored, self._secret_key(), aad=f"provider:{provider_id}")
+
+    def migrate_plaintext_provider_keys(self) -> int:
+        """Encrypt legacy plaintext provider keys in scope. Returns the count."""
+        plaintext = [
+            (document["provider_id"], document["api_key"])
+            for document in self._providers.find(
+                self._ctx.scope_filter(), {"_id": 0, "provider_id": 1, "api_key": 1}
+            )
+            if document.get("api_key") and not is_encrypted_text(str(document["api_key"]))
+        ]
+        if not plaintext:
+            return 0
+        key = self._secret_key()  # hosted fail-closed before any write
+        for provider_id, api_key in plaintext:
+            self._providers.update_one(
+                self._ctx.query_filter({"provider_id": provider_id}),
+                {
+                    "$set": {
+                        "api_key": encrypt_text(
+                            str(api_key), key, aad=f"provider:{provider_id}"
+                        )
+                    }
+                },
+            )
+        return len(plaintext)
+
+    def _resolve_env_key(self, provider_type: str, current_key: str) -> str:
+        import os
+
+        if current_key and current_key.strip():
+            return current_key.strip()
+        if provider_type == ProviderType.GEMINI.value:
+            return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+        elif provider_type == ProviderType.ANTHROPIC.value:
+            return os.getenv("ANTHROPIC_API_KEY") or ""
+        elif provider_type == ProviderType.OPENAI.value:
+            return os.getenv("OPENAI_API_KEY") or ""
+        elif provider_type == ProviderType.GROQ.value:
+            return os.getenv("GROQ_API_KEY") or ""
+        return ""
+
+    def _to_provider_record(self, document: dict[str, Any]) -> ProviderRecord:
+        provider_type = document.get("provider_type", ProviderType.GEMINI.value)
+        return ProviderRecord(
+            id=document["provider_id"],
+            name=document["name"],
+            provider_type=provider_type,
+            api_key=self._resolve_env_key(
+                provider_type,
+                self._decrypt_provider_key(document["provider_id"], document.get("api_key") or ""),
+            ),
+            base_url=document.get("base_url") or "",
+            default_model=document.get("default_model") or "",
+            is_active=bool(document.get("is_active")),
+            settings=document.get("settings") or {},
+            created_at=document["created_at"],
+            updated_at=document["updated_at"],
+        )
+
+    def list_providers(self) -> list[ProviderRecord]:
+        """List providers in the caller's scope, the active one first."""
+        cursor = self._providers.find(self._ctx.scope_filter(), {"_id": 0}).sort(
+            [("is_active", -1), ("name", 1)]
+        )
+        return [self._to_provider_record(document) for document in cursor]
+
+    def get_provider(self, provider_id: str) -> ProviderRecord | None:
+        document = self._providers.find_one(
+            self._ctx.query_filter({"provider_id": provider_id}), {"_id": 0}
+        )
+        return self._to_provider_record(document) if document else None
+
+    def get_active_provider(self) -> ProviderRecord | None:
+        """The active provider, else any with a key (or ollama), else gemini."""
+        order = [("created_at", 1), ("_id", 1)]
+        document = self._providers.find_one(
+            self._ctx.query_filter({"is_active": True}), {"_id": 0}, sort=order
+        )
+        if not document:
+            document = self._providers.find_one(
+                self._ctx.query_filter(
+                    {
+                        "$or": [
+                            {"api_key": {"$nin": ["", None]}},
+                            {"provider_type": ProviderType.OLLAMA.value},
+                        ]
+                    }
+                ),
+                {"_id": 0},
+                sort=order,
+            )
+        if not document:
+            return self.get_provider(ProviderType.GEMINI.value)
+        return self._to_provider_record(document)
+
+    def save_provider(self, record: ProviderRecord) -> ProviderRecord:
+        """Upsert a provider; an empty api_key never clears the stored one."""
+        now = utc_now_iso()
+        if record.is_active:
+            self._providers.update_many(self._ctx.scope_filter(), {"$set": {"is_active": False}})
+        update: dict[str, dict[str, Any]] = {
+            "$set": {
+                "name": record.name,
+                "provider_type": record.provider_type,
+                "base_url": record.base_url,
+                "default_model": record.default_model,
+                "is_active": bool(record.is_active),
+                "settings": record.settings,
+                "updated_at": now,
+            },
+            "$setOnInsert": {
+                "provider_id": record.id,
+                "namespace_id": self._default_namespace,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": record.created_at or now,
+            },
+        }
+        encrypted = self._encrypt_provider_key(record.id, record.api_key)
+        if encrypted:
+            update["$set"]["api_key"] = encrypted
+        self._providers.update_one(
+            self._ctx.query_filter({"provider_id": record.id}), update, upsert=True
+        )
+        return self.get_provider(record.id) or record
+
+    def delete_provider(self, provider_id: str) -> bool:
+        result = self._providers.delete_one(self._ctx.query_filter({"provider_id": provider_id}))
+        return result.deleted_count > 0
+
+    def set_active_provider(self, provider_id: str) -> bool:
+        self._providers.update_many(self._ctx.scope_filter(), {"$set": {"is_active": False}})
+        result = self._providers.update_one(
+            self._ctx.query_filter({"provider_id": provider_id}),
+            {"$set": {"is_active": True, "updated_at": utc_now_iso()}},
+        )
+        return result.matched_count > 0
+
+    # -- commercial tenants and API keys ---------------------------------------------------
+    #
+    # ``tenants`` and ``tenant_keys`` are the identity control plane, not tenant
+    # data: the auth middleware resolves a key by its hash before any
+    # TenantContext exists, and the operator console manages tenants across the
+    # deployment. They are therefore intentionally unscoped, like
+    # auth_identities/auth_sessions; authorization stays at the API layer just
+    # as it was for the global SQLite tables.
+
+    @staticmethod
+    def _to_tenant_dict(document: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": document["tenant_id"],
+            "name": document["name"],
+            "plan": document.get("plan", "starter"),
+            "rate_limit_rpm": document.get("rate_limit_rpm", 60),
+            "daily_quota_requests": document.get("daily_quota_requests", 10000),
+            "is_active": bool(document.get("is_active", True)),
+            "metadata": document.get("metadata") or {},
+            "created_at": document["created_at"],
+            "updated_at": document["updated_at"],
+        }
+
+    def list_tenants(self) -> list[dict[str, Any]]:
+        """List every tenant with its live-key usage rollup, oldest first."""
+        stats: dict[str, dict[str, int]] = {}
+        for key in self._tenant_keys.find({"is_revoked": False}, {"_id": 0}):
+            entry = stats.setdefault(
+                key["tenant_id"], {"key_count": 0, "total_requests": 0, "total_tokens_saved": 0}
+            )
+            entry["key_count"] += 1
+            entry["total_requests"] += int(key.get("requests_count") or 0)
+            entry["total_tokens_saved"] += int(key.get("zero_inference_tokens_saved") or 0)
+        result = []
+        for document in self._tenants.find({}, {"_id": 0}).sort("created_at", 1):
+            tenant = self._to_tenant_dict(document)
+            entry = stats.get(
+                tenant["id"], {"key_count": 0, "total_requests": 0, "total_tokens_saved": 0}
+            )
+            tenant.update(entry)
+            tenant["estimated_dollar_savings"] = round(entry["total_tokens_saved"] * 0.000003, 4)
+            result.append(tenant)
+        return result
+
+    def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
+        document = self._tenants.find_one({"tenant_id": tenant_id}, {"_id": 0})
+        return self._to_tenant_dict(document) if document else None
+
+    def save_tenant(self, tenant: TenantRecord) -> TenantRecord:
+        """Upsert a tenant; created_at stays at its first value."""
+        now = utc_now_iso()
+        self._tenants.update_one(
+            {"tenant_id": tenant.id},
+            {
+                "$set": {
+                    "name": tenant.name,
+                    "plan": tenant.plan,
+                    "rate_limit_rpm": tenant.rate_limit_rpm,
+                    "daily_quota_requests": tenant.daily_quota_requests,
+                    "is_active": bool(tenant.is_active),
+                    "metadata": tenant.metadata,
+                    "updated_at": now,
+                },
+                "$setOnInsert": {
+                    "tenant_id": tenant.id,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": tenant.created_at or now,
+                },
+            },
+            upsert=True,
+        )
+        return tenant
+
+    def delete_tenant(self, tenant_id: str) -> bool:
+        """Delete a tenant and its keys (SQLite does this with ON DELETE CASCADE)."""
+        result = self._tenants.delete_one({"tenant_id": tenant_id})
+        if result.deleted_count:
+            self._tenant_keys.delete_many({"tenant_id": tenant_id})
+        return result.deleted_count > 0
+
+    def create_tenant_key(
+        self,
+        tenant_id: str,
+        label: str,
+        scopes: list[str] | None = None,
+        rate_limit_rpm: int = 60,
+        expires_at: str | None = None,
+    ) -> tuple[dict[str, Any], str]:
+        """Issue a new scoped API key for a tenant; the raw key is returned once."""
+        now = utc_now_iso()
+        key_id = f"key_{uuid.uuid4().hex[:12]}"
+        raw_key = f"sc_live_{secrets.token_urlsafe(24)}"
+        key_prefix = f"{raw_key[:8]}...{raw_key[-4:]}"
+        key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        scopes = scopes or ["read:graph", "read:memory", "write:memory", "exec:deterministic"]
+
+        self._tenant_keys.insert_one({
+            "key_id": key_id,
+            "tenant_id": tenant_id,
+            "key_hash": key_hash,
+            "key_prefix": key_prefix,
+            "label": label,
+            "scopes": scopes,
+            "rate_limit_rpm": rate_limit_rpm,
+            "requests_count": 0,
+            "zero_inference_tokens_saved": 0,
+            "last_used_at": None,
+            "expires_at": expires_at,
+            "is_revoked": False,
+            "schema_version": SCHEMA_VERSION,
+            "created_at": now,
+        })
+        record = {
+            "key_id": key_id,
+            "tenant_id": tenant_id,
+            "key_prefix": key_prefix,
+            "label": label,
+            "scopes": scopes,
+            "rate_limit_rpm": rate_limit_rpm,
+            "requests_count": 0,
+            "zero_inference_tokens_saved": 0,
+            "last_used_at": None,
+            "expires_at": expires_at,
+            "is_revoked": False,
+            "created_at": now,
+        }
+        return record, raw_key
+
+    def list_tenant_keys(self, tenant_id: str | None = None) -> list[dict[str, Any]]:
+        """List keys joined to their tenant (orphan keys are hidden, like SQL)."""
+        query = {"tenant_id": tenant_id} if tenant_id else {}
+        keys = list(self._tenant_keys.find(query, {"_id": 0}).sort("created_at", -1))
+        tenant_ids = {key["tenant_id"] for key in keys}
+        tenants = {
+            document["tenant_id"]: document
+            for document in self._tenants.find({"tenant_id": {"$in": sorted(tenant_ids)}})
+        }
+        results = []
+        for key in keys:
+            tenant = tenants.get(key["tenant_id"])
+            if tenant is None:
+                continue
+            tokens_saved = int(key.get("zero_inference_tokens_saved") or 0)
+            results.append({
+                "key_id": key["key_id"],
+                "tenant_id": key["tenant_id"],
+                "tenant_name": tenant["name"],
+                "tenant_plan": tenant.get("plan", "starter"),
+                "key_prefix": key["key_prefix"],
+                "label": key["label"],
+                "scopes": key.get("scopes") or [],
+                "rate_limit_rpm": key.get("rate_limit_rpm", 60),
+                "requests_count": int(key.get("requests_count") or 0),
+                "zero_inference_tokens_saved": tokens_saved,
+                "estimated_savings_dollars": round(tokens_saved * 0.000003, 4),
+                "last_used_at": key.get("last_used_at"),
+                "expires_at": key.get("expires_at"),
+                "is_revoked": bool(key.get("is_revoked")),
+                "created_at": key["created_at"],
+            })
+        return results
+
+    def revoke_tenant_key(self, key_id: str, tenant_id: str | None = None) -> bool:
+        query = {"key_id": key_id}
+        if tenant_id:
+            query["tenant_id"] = tenant_id
+        result = self._tenant_keys.update_one(query, {"$set": {"is_revoked": True}})
+        return result.matched_count > 0
+
+    def verify_and_consume_key(self, raw_key: str, cost_tokens: int = 0) -> dict[str, Any] | None:
+        """Authenticate a key, reject revoked/inactive/expired ones, count the use."""
+        key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        key = self._tenant_keys.find_one({"key_hash": key_hash})
+        if not key or key.get("is_revoked"):
+            return None
+        tenant = self._tenants.find_one({"tenant_id": key["tenant_id"]})
+        if not tenant or not tenant.get("is_active", True):
+            return None
+        if key.get("expires_at"):
+            try:
+                from datetime import datetime, timezone
+
+                expires = datetime.fromisoformat(str(key["expires_at"]).replace("Z", "+00:00"))
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) >= expires:
+                    return None
+            except ValueError:
+                return None
+
+        self._tenant_keys.update_one(
+            {"key_id": key["key_id"]},
+            {
+                "$inc": {
+                    "requests_count": 1,
+                    "zero_inference_tokens_saved": cost_tokens,
+                },
+                "$set": {"last_used_at": utc_now_iso()},
+            },
+        )
+        return {
+            "key_id": key["key_id"],
+            "tenant_id": key["tenant_id"],
+            "tenant_name": tenant["name"],
+            "tenant_plan": tenant.get("plan", "starter"),
+            "label": key["label"],
+            "scopes": key.get("scopes") or [],
+            "rate_limit_rpm": key.get("rate_limit_rpm", 60),
+        }
