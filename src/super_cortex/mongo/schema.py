@@ -1099,6 +1099,174 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="legal_hold_namespace"),
         ),
     ),
+    # -- engine store (MongoEngineStore) ----------------------------------------------------
+    # The MongoDB port of the SQLite engine store. Kept together so a later
+    # merge against other engine work resolves in one block.
+    "engine_documents": CollectionSpec(
+        name="engine_documents",
+        validator=_envelope(
+            required=("doc_id", "content", "metadata_json", "content_hash", "task_type",
+                      "dreaming", "dream_status", "dream_attempts"),
+            properties={
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "content": _STRING,
+                "metadata_json": _STRING,
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "task_type": {"enum": ["memory", "superrag"]},
+                "dreaming": {"enum": ["dynamic", "instant"]},
+                "dream_status": _STRING,
+                "dream_attempts": _INT,
+                "raw_dropped": _INT,
+                "dream_claim": {"bsonType": ["string", "null"]},
+                "dream_claim_until": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1)),
+                      name="engine_doc_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("dream_status", 1), ("created_at", 1)),
+                      name="engine_doc_dream"),
+        ),
+    ),
+    "engine_chunks": CollectionSpec(
+        name="engine_chunks",
+        validator=_envelope(
+            required=("chunk_id", "doc_id", "ordinal", "content", "model_key", "embedding"),
+            properties={
+                "chunk_id": {"bsonType": "string", "minLength": 1},
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "ordinal": _INT,
+                "content": _STRING,
+                "model_key": _STRING,
+                "embedding": {"bsonType": "array"},
+                "tokens": {"bsonType": "array"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("chunk_id", 1)),
+                      name="engine_chunk_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1), ("ordinal", 1)),
+                      name="engine_chunk_doc_ordinal"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("model_key", 1)),
+                      name="engine_chunk_model"),
+        ),
+    ),
+    "engine_document_versions": CollectionSpec(
+        name="engine_document_versions",
+        validator=_envelope(
+            required=("doc_id", "version", "content", "content_hash", "metadata_json",
+                      "task_type", "received_at"),
+            properties={
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "version": _INT,
+                "content": _STRING,
+                "content_hash": {"bsonType": "string", "minLength": 64},
+                "metadata_json": _STRING,
+                "task_type": _STRING,
+                "received_at": {"bsonType": "string", "minLength": 20},
+                "replaced_at": {"bsonType": ["string", "null"]},
+                "deleted_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1), ("version", 1)),
+                      name="engine_docver_id", unique=True),
+        ),
+    ),
+    "engine_claims": CollectionSpec(
+        name="engine_claims",
+        validator=_envelope(
+            required=("claim_id", "doc_ids", "related_ids", "expires_at"),
+            properties={
+                "claim_id": {"bsonType": "string", "minLength": 1},
+                "doc_ids": {"bsonType": "array"},
+                "related_ids": {"bsonType": "array"},
+                "expires_at": {"bsonType": "string", "minLength": 20},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("claim_id", 1)), name="engine_claim_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("expires_at", 1)), name="engine_claim_expiry"),
+        ),
+    ),
+    "engine_memories": CollectionSpec(
+        name="engine_memories",
+        validator=_envelope(
+            required=("memory_id", "content", "status", "confidence", "kind", "memory_type",
+                      "model_key", "embedding"),
+            properties={
+                "memory_id": {"bsonType": "string", "minLength": 1},
+                "content": _STRING,
+                "status": {"enum": ["latest", "superseded", "candidate", "forgotten"]},
+                "is_inference": _BOOL,
+                "confidence": {"bsonType": ["double", "int", "long"]},
+                "kind": _STRING,
+                "memory_type": _STRING,
+                "supersedes_id": {"bsonType": ["string", "null"]},
+                "extractor": _STRING,
+                "model_key": _STRING,
+                "embedding": {"bsonType": "array"},
+                "tokens": {"bsonType": "array"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("memory_id", 1)),
+                      name="engine_memory_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("status", 1), ("updated_at", -1)),
+                      name="engine_memory_status"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("model_key", 1)),
+                      name="engine_memory_model"),
+        ),
+    ),
+    "engine_memory_sources": CollectionSpec(
+        name="engine_memory_sources",
+        validator=_envelope(
+            required=("memory_id", "doc_id", "doc_version", "quote"),
+            properties={
+                "memory_id": {"bsonType": "string", "minLength": 1},
+                "doc_id": {"bsonType": "string", "minLength": 1},
+                "doc_version": _INT,
+                "chunk_id": {"bsonType": ["string", "null"]},
+                "quote": _STRING,
+                "detached_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("memory_id", 1),
+                       ("doc_id", 1), ("doc_version", 1)), name="engine_source_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("doc_id", 1)),
+                      name="engine_source_doc"),
+        ),
+    ),
+    "engine_llm_requests": CollectionSpec(
+        name="engine_llm_requests",
+        validator=_envelope(
+            required=("day", "model", "requests"),
+            properties={
+                "day": {"bsonType": "string", "minLength": 10},
+                "model": {"bsonType": "string", "minLength": 1},
+                "requests": _INT,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("day", 1), ("model", 1)),
+                      name="engine_llm_day_model", unique=True),
+        ),
+    ),
+    "engine_policies": CollectionSpec(
+        name="engine_policies",
+        validator=_envelope(
+            required=("preset", "policy_json", "set_at"),
+            properties={
+                "preset": {"enum": ["audit", "standard", "research"]},
+                "policy_json": {"bsonType": "object"},
+                "set_at": {"bsonType": "string", "minLength": 20},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1)), name="engine_policy_ns", unique=True),
+        ),
+    ),
 }
 
 
