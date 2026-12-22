@@ -96,6 +96,7 @@ class MongoBitemporalLedger:
         self._events = db["ledger_events"]
         self._facts = db["ledger_facts"]
         self._telemetry = db["ledger_fact_telemetry"]
+        self._vector_tombstones = db["ledger_vector_tombstones"]
         self._smt = db["smt_nodes"]
         client = getattr(db, "client", None)
         if transactional is None:
@@ -468,3 +469,265 @@ class MongoBitemporalLedger:
             "chain_head_hash": expected_prev,
             "merkle_state_root": smt_root,
         }
+
+    def supersede_fact(
+        self,
+        namespace: str,
+        target_fact_id: str,
+        new_claim_data: dict[str, Any],
+        *,
+        valid_from: int,
+        tx_time: int,
+        subject_id: str | None = None,
+        predicate: str | None = None,
+        object_id: str | None = None,
+        extractor_version: str = "deterministic-v2",
+        source_doc_hash: str = "",
+        tier: str | None = None,
+        salience_score: float | None = None,
+        actor_id: str | None = None,
+        purpose_tag: str | None = None,
+        policy_trace_hash: str = "",
+    ) -> dict[str, Any]:
+        """Close the target fact bitemporally, insert its replacement and tombstone its vector."""
+        now_ms = int(time.time() * 1000)
+        now_iso = utc_now_iso()
+
+        with self._transaction() as session:
+            facts = self._scoped(self._facts, session)
+            telemetry = self._scoped(self._telemetry, session)
+            tombstones = self._scoped(self._vector_tombstones, session)
+            namespaces = self._scoped(self._namespaces, session)
+
+            old_fact = facts.find_one(
+                {**self._fact_filter(target_fact_id), "namespace_id": namespace}, {"_id": 0}
+            )
+            old_telemetry = (
+                telemetry.find_one(self._fact_filter(target_fact_id), {"_id": 0}) or {}
+            )
+            if old_fact is None:
+                raise ValueError(
+                    f"Target fact '{target_fact_id}' not found in namespace '{namespace}'"
+                )
+            if old_fact["status"] == "TOMBSTONED":
+                raise ValueError(f"Cannot supersede TOMBSTONED fact '{target_fact_id}'")
+
+            eff_sub = subject_id or str(old_fact["subject_id"])
+            eff_pred = predicate or str(old_fact["predicate"])
+            eff_obj = object_id or str(old_fact["object_id"])
+            eff_tier = tier or str(old_telemetry.get("tier"))
+            eff_salience = (
+                salience_score
+                if salience_score is not None
+                else float(old_telemetry.get("salience_score") or 0.0)
+            )
+
+            new_fact_id = compute_fact_id(
+                namespace, eff_sub, eff_pred, eff_obj, valid_from, tx_time
+            )
+            salt_bytes = secrets.token_bytes(32)
+            salt_hex = salt_bytes.hex()
+            canonical_claim = canonical_json_bytes(new_claim_data).decode("utf-8")
+            payload_commitment = compute_salted_payload_commitment(salt_bytes, new_claim_data)
+
+            seq, event_hash = self._append_event_tx(
+                session,
+                namespace=namespace,
+                op="SUPERSEDE",
+                fact_id=new_fact_id,
+                target_fact_id=target_fact_id,
+                valid_from=valid_from,
+                valid_to=None,
+                tx_from=tx_time,
+                tx_to=None,
+                payload_commitment=payload_commitment,
+                policy_trace_hash=policy_trace_hash,
+                actor_id=actor_id,
+                purpose_tag=purpose_tag,
+            )
+
+            old_valid_to = (
+                old_fact["valid_to"] if old_fact.get("valid_to") is not None else valid_from
+            )
+            facts.update_one(
+                self._fact_filter(target_fact_id),
+                {
+                    "$set": {
+                        "status": "SUPERSEDED",
+                        "superseded_by_id": new_fact_id,
+                        "valid_to": old_valid_to,
+                        "tx_to": tx_time,
+                        "updated_event_seq": seq,
+                    }
+                },
+            )
+            facts.insert_one({
+                "tenant_id": self._tenant_id,
+                "namespace_id": namespace,
+                "fact_id": new_fact_id,
+                "subject_id": eff_sub,
+                "predicate": eff_pred,
+                "object_id": eff_obj,
+                "claim_json": canonical_claim,
+                "salt_hex": salt_hex,
+                "payload_commitment": payload_commitment,
+                "extractor_version": extractor_version,
+                "source_doc_hash": source_doc_hash or str(old_fact["source_doc_hash"]),
+                "status": "ACTIVE",
+                "superseded_by_id": None,
+                "valid_from": valid_from,
+                "valid_to": None,
+                "tx_from": tx_time,
+                "tx_to": None,
+                "created_event_seq": seq,
+                "updated_event_seq": seq,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": now_iso,
+            })
+            telemetry.insert_one({
+                "tenant_id": self._tenant_id,
+                "namespace_id": namespace,
+                "fact_id": new_fact_id,
+                "tier": eff_tier,
+                "time_added": tx_time,
+                "last_accessed": None,
+                "num_recalled": 0,
+                "salience_score": eff_salience,
+                "corroboration_count": 0,
+                "vector_version": 1,
+                "segment_id": None,
+                "updated_at_ms": now_ms,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": now_iso,
+            })
+
+            # Monotonic vector tombstone for the superseded fact.
+            old_version = int(old_telemetry.get("vector_version") or 1)
+            tombstones.update_one(
+                {
+                    "tenant_id": self._tenant_id,
+                    "namespace_id": namespace,
+                    "fact_id": target_fact_id,
+                },
+                {
+                    "$max": {"obsolete_up_to_ver": old_version},
+                    "$set": {"recorded_at_tx": tx_time},
+                    "$setOnInsert": {
+                        "purge_all_versions": 0,
+                        "schema_version": SCHEMA_VERSION,
+                        "created_at": now_iso,
+                    },
+                },
+                upsert=True,
+            )
+
+            # Update both SMT leaves: the closed one first, then the new one.
+            IncrementalStateSMT.update_leaf_from(
+                MongoSMTNodeStore(
+                    self._scoped(self._smt, session), tenant_id=self._tenant_id
+                ),
+                namespace,
+                target_fact_id,
+                _smt_leaf_payload(
+                    fact_id=target_fact_id,
+                    status="SUPERSEDED",
+                    payload_commitment=str(old_fact["payload_commitment"]),
+                    valid_from=int(old_fact["valid_from"]),
+                    valid_to=old_valid_to,
+                    tx_from=int(old_fact["tx_from"]),
+                    tx_to=tx_time,
+                    event_seq=seq,
+                ),
+            )
+            new_root = IncrementalStateSMT.update_leaf_from(
+                MongoSMTNodeStore(
+                    self._scoped(self._smt, session), tenant_id=self._tenant_id
+                ),
+                namespace,
+                new_fact_id,
+                _smt_leaf_payload(
+                    fact_id=new_fact_id,
+                    status="ACTIVE",
+                    payload_commitment=payload_commitment,
+                    valid_from=valid_from,
+                    valid_to=None,
+                    tx_from=tx_time,
+                    tx_to=None,
+                    event_seq=seq,
+                ),
+            )
+            namespaces.update_one(
+                self._namespace_filter(namespace),
+                {
+                    "$set": {
+                        "chain_head_hash": event_hash,
+                        "merkle_state_root": new_root,
+                        "chain_seq": seq,
+                        "updated_at_tx": tx_time,
+                    }
+                },
+            )
+
+        return {
+            "fact_id": new_fact_id,
+            "superseded_fact_id": target_fact_id,
+            "namespace": namespace,
+            "event_seq": seq,
+            "event_hash": event_hash,
+            "merkle_state_root": new_root,
+            "payload_commitment": payload_commitment,
+            "tier": eff_tier,
+            "status": "ACTIVE",
+        }
+
+    def query_truth_gate(
+        self,
+        namespace: str,
+        *,
+        valid_time: int,
+        tx_time: int,
+        tiers: list[str] | None = None,
+        include_superseded_as_of_tx: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Strict bitemporal TruthGate filtering, same semantics as SQLite.
+
+        With ``include_superseded_as_of_tx`` a fact superseded after
+        ``tx_time`` is still valid at that point in time, unless tombstoned.
+        """
+        query: dict[str, Any] = {
+            "tenant_id": self._tenant_id,
+            "namespace_id": namespace,
+            "status": (
+                {"$ne": "TOMBSTONED"} if include_superseded_as_of_tx else "ACTIVE"
+            ),
+            "valid_from": {"$lte": valid_time},
+            "tx_from": {"$lte": tx_time},
+            "$and": [
+                {"$or": [{"valid_to": None}, {"valid_to": {"$gt": valid_time}}]},
+                {"$or": [{"tx_to": None}, {"tx_to": {"$gt": tx_time}}]},
+            ],
+        }
+        rows: list[dict[str, Any]] = []
+        for fact in self._facts.find(query, {"_id": 0}).sort("fact_id", 1):
+            telemetry = self._telemetry.find_one(
+                self._fact_filter(fact["fact_id"]), {"_id": 0}
+            )
+            if telemetry is None:  # the SQL query inner-joins telemetry
+                continue
+            if tiers and telemetry.get("tier") not in tiers:
+                continue
+            rows.append(self._fact_row(fact, telemetry))
+        return rows
+
+    def touch_telemetry(self, fact_ids: list[str], accessed_at: int) -> None:
+        """Mutate only the operational telemetry plane, like SQLite."""
+        if not fact_ids:
+            return
+        now_ms = int(time.time() * 1000)
+        self._telemetry.update_many(
+            {"tenant_id": self._tenant_id, "fact_id": {"$in": list(fact_ids)}},
+            {
+                "$set": {"last_accessed": accessed_at, "updated_at_ms": now_ms},
+                "$inc": {"num_recalled": 1},
+            },
+        )

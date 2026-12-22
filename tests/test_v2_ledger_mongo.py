@@ -140,3 +140,84 @@ def test_the_ledger_is_contained_by_tenant():
     assert mine.get_fact(other_result["fact_id"]) is None
     assert mine.get_namespace_state(NS) is None
     assert mine.verify_namespace_chain(NS)["valid"] is False
+
+
+def test_supersede_matches(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    sqlite_first = _insert(sqlite_ledger)
+    mongo_first = _insert(mongo_ledger)
+
+    sqlite_result = sqlite_ledger.supersede_fact(
+        NS, sqlite_first["fact_id"], {"text": "updated"}, valid_from=1500, tx_time=2000
+    )
+    mongo_result = mongo_ledger.supersede_fact(
+        NS, mongo_first["fact_id"], {"text": "updated"}, valid_from=1500, tx_time=2000
+    )
+    assert mongo_result == sqlite_result
+
+    old = mongo_ledger.get_fact(mongo_first["fact_id"])
+    assert old == sqlite_ledger.get_fact(sqlite_first["fact_id"])
+    assert old["status"] == "SUPERSEDED"
+    assert old["valid_to"] == 1500
+    assert old["tx_to"] == 2000
+    assert old["superseded_by_id"] == mongo_result["fact_id"]
+    assert mongo_ledger.get_fact(mongo_result["fact_id"]) == sqlite_ledger.get_fact(
+        sqlite_result["fact_id"]
+    )
+
+    with sqlite_ledger._get_conn() as conn:
+        sqlite_tombstones = conn.execute(
+            "SELECT fact_id, obsolete_up_to_ver, purge_all_versions, recorded_at_tx"
+            " FROM cortex_vector_tombstones"
+        ).fetchall()
+    mongo_tombstones = list(
+        mongo_ledger._db["ledger_vector_tombstones"].find({}, {"_id": 0})
+    )
+    assert [tuple(t) for t in sqlite_tombstones] == [
+        (t["fact_id"], t["obsolete_up_to_ver"], t["purge_all_versions"], t["recorded_at_tx"])
+        for t in mongo_tombstones
+    ]
+
+    assert mongo_ledger.verify_namespace_chain(NS) == sqlite_ledger.verify_namespace_chain(NS)
+    assert mongo_ledger.verify_namespace_chain(NS)["valid"] is True
+
+
+def test_supersede_missing_fact_raises(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    for ledger in (sqlite_ledger, mongo_ledger):
+        with pytest.raises(ValueError):
+            ledger.supersede_fact(NS, "0" * 64, {}, valid_from=1, tx_time=1)
+
+
+def test_truth_gate_matches(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    for ledger in (sqlite_ledger, mongo_ledger):
+        first = _insert(ledger, object_id="a" * 64, valid_from=1000, tx_from=1000)
+        _insert(ledger, object_id="b" * 64, valid_from=1500, tx_from=1500)
+        ledger.supersede_fact(NS, first["fact_id"], {"text": "v2"}, valid_from=2000, tx_time=2500)
+
+    for valid_time, tx_time in [(500, 500), (1200, 1200), (2100, 2600), (2100, 1200), (9999, 9999)]:
+        assert mongo_ledger.query_truth_gate(
+            NS, valid_time=valid_time, tx_time=tx_time
+        ) == sqlite_ledger.query_truth_gate(NS, valid_time=valid_time, tx_time=tx_time)
+
+    strict = dict(valid_time=9999, tx_time=9999, include_superseded_as_of_tx=False)
+    assert mongo_ledger.query_truth_gate(NS, **strict) == sqlite_ledger.query_truth_gate(NS, **strict)
+    assert mongo_ledger.query_truth_gate(NS, valid_time=9999, tx_time=9999, tiers=["EPISODIC"]) == []
+
+
+def test_touch_telemetry_matches(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    sqlite_fact = _insert(sqlite_ledger)["fact_id"]
+    mongo_fact = _insert(mongo_ledger)["fact_id"]
+
+    sqlite_ledger.touch_telemetry([sqlite_fact], accessed_at=5000)
+    mongo_ledger.touch_telemetry([mongo_fact], accessed_at=5000)
+
+    mongo_row = mongo_ledger.get_fact(mongo_fact)
+    assert mongo_row == sqlite_ledger.get_fact(sqlite_fact)
+    assert mongo_row["num_recalled"] == 1
+    assert mongo_row["last_accessed"] == 5000
+
+    mongo_ledger.touch_telemetry([], accessed_at=9000)  # no-op
+    assert mongo_ledger.get_fact(mongo_fact)["num_recalled"] == 1
