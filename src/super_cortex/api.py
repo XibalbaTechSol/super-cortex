@@ -5099,6 +5099,93 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=400)
         return _session_json_response(result)
 
+    # -- email/password authentication ------------------------------------
+    _password_attempts: dict[str, list[float]] = {}
+
+    def _password_attempt_limited(key: str, *, limit: int = 10, window: float = 60.0) -> bool:
+        """Per-key sliding window over password attempts (brute-force bound)."""
+        now = time.monotonic()
+        bucket = [t for t in _password_attempts.get(key, []) if now - t < window]
+        bucket.append(now)
+        _password_attempts[key] = bucket
+        return len(bucket) > limit
+
+    async def _json_body(request: Request) -> dict[str, Any] | None:
+        try:
+            body = await request.json()
+        except Exception:
+            return None
+        return body if isinstance(body, dict) else None
+
+    async def api_password_login(request: Request) -> JSONResponse:
+        body = await _json_body(request)
+        if body is None:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        client_ip = request.client.host if request.client else "unknown"
+        if _password_attempt_limited(f"login:{client_ip}"):
+            return JSONResponse({"error": "Too many attempts; try again later"}, status_code=429)
+        try:
+            result = managed.password_login(
+                email=str(body.get("email") or ""),
+                password=str(body.get("password") or ""),
+            )
+        except ValueError:
+            return JSONResponse({"error": "invalid email or password"}, status_code=401)
+        return _session_json_response(result)
+
+    async def api_password_register(request: Request) -> JSONResponse:
+        if (os.getenv("CORTEX_MANAGED_ALLOW_SIGNUP", "") or "").strip().lower() not in {"1", "true", "yes"}:
+            return JSONResponse({"error": "Sign-up is disabled"}, status_code=403)
+        body = await _json_body(request)
+        if body is None:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        client_ip = request.client.host if request.client else "unknown"
+        if _password_attempt_limited(f"register:{client_ip}", limit=5):
+            return JSONResponse({"error": "Too many attempts; try again later"}, status_code=429)
+        try:
+            result = managed.password_register(
+                email=str(body.get("email") or ""),
+                password=str(body.get("password") or ""),
+                display_name=str(body.get("display_name") or ""),
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return _session_json_response(result)
+
+    async def api_password_change(request: Request) -> JSONResponse:
+        try:
+            account, _tenant, _csrf = _resolve_auth_context(request, allow_default_operator=False)
+        except PermissionError:
+            return JSONResponse({"error": "Authentication required"}, status_code=401)
+        body = await _json_body(request)
+        if body is None:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        try:
+            managed.password_change(
+                account=account,
+                current_password=str(body.get("current_password") or ""),
+                new_password=str(body.get("new_password") or ""),
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True})
+
+    async def api_password_set(request: Request) -> JSONResponse:
+        """Operator bootstrap: set a password on an existing account."""
+        if not is_operator_identity(_identity(request), require_auth=bool(m_cfg.require_auth)):
+            return JSONResponse({"error": "Operator authentication required"}, status_code=403)
+        body = await _json_body(request)
+        if body is None:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        try:
+            account = managed.password_set_for_email(
+                email=str(body.get("email") or ""),
+                new_password=str(body.get("new_password") or ""),
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, "account": account})
+
     async def api_oauth_callback(request: Request) -> JSONResponse | RedirectResponse:
         provider_param = str(request.path_params.get("provider") or "").lower()
         if request.query_params.get("error"):
@@ -6467,6 +6554,12 @@ em {{ color: #94a3b8; }}
         Route("/api/auth/auth0/authorize", api_oauth_authorize, methods=["GET"]),
         Route("/api/managed/auth/auth0/session", api_auth0_session, methods=["POST"]),
         Route("/api/auth/auth0/session", api_auth0_session, methods=["POST"]),
+        Route("/api/managed/auth/password/login", api_password_login, methods=["POST"]),
+        Route("/api/auth/password/login", api_password_login, methods=["POST"]),
+        Route("/api/managed/auth/password/register", api_password_register, methods=["POST"]),
+        Route("/api/auth/password/register", api_password_register, methods=["POST"]),
+        Route("/api/auth/password/change", api_password_change, methods=["POST"]),
+        Route("/api/managed/accounts/password", api_password_set, methods=["POST"]),
         Route("/api/managed/auth/session", api_auth0_session, methods=["POST"]),
         Route("/api/managed/ais/reward/evaluate", api_ais_reward_evaluate, methods=["POST"]),
         Route("/api/ais/reward/evaluate", api_ais_reward_evaluate, methods=["POST"]),
@@ -6705,6 +6798,9 @@ em {{ color: #94a3b8; }}
         ("GET", "/api/shield/auth/providers"),
         ("POST", "/api/managed/auth/auth0/session"), ("POST", "/api/auth/auth0/session"),
         ("POST", "/api/managed/auth/session"),
+        # Password sign-in/up must be reachable before a session exists.
+        ("POST", "/api/managed/auth/password/login"), ("POST", "/api/auth/password/login"),
+        ("POST", "/api/managed/auth/password/register"), ("POST", "/api/auth/password/register"),
         ("POST", "/api/managed/stripe/webhook"),  # signature-verified in handler
         ("POST", "/api/managed/device/pair/request"), ("POST", "/api/auth/device/pair/request"),
         ("GET", "/auth"),
