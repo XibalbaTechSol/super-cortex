@@ -361,18 +361,16 @@ def create_app(
         agents = cortex.list_agents()
         sessions = cortex.get_session_distribution()
         identity = _identity(request)
-        with cortex.store._get_conn() as conn:
-            if identity:
-                legacy = " OR json_extract(metadata_json, '$.tenant_id') IS NULL" if _legacy_visible(identity) else ""
-                m_cnt = conn.execute(
-                    "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active' "
-                    f"AND (json_extract(metadata_json, '$.tenant_id') = ?{legacy})",
-                    (identity["tenant_id"],),
-                ).fetchone()[0]
-            else:
-                m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
-            e_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-            r_cnt = conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
+        if identity:
+            m_cnt = cortex.store.count_memories(
+                lifecycle_status="active",
+                tenant_id=identity["tenant_id"],
+                include_legacy=_legacy_visible(identity),
+            )
+        else:
+            m_cnt = cortex.store.count_memories(lifecycle_status="active")
+        e_cnt = cortex.store.count_entities()
+        r_cnt = cortex.store.count_relations()
         return JSONResponse({
             "status": "online",
             "supermemory_local_alive": alive,
@@ -1013,16 +1011,10 @@ def create_app(
         agents = cortex.list_agents()
 
         # 2. Retrieve memories and relations from store
-        with cortex.store._get_conn() as conn:
-            cursor = conn.execute(
-                "SELECT id, source_id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at FROM memories ORDER BY rowid DESC LIMIT 150"
-            )
-            mem_rows = cursor.fetchall()
-
-            rel_cursor = conn.execute(
-                "SELECT relation_id, subject, predicate, object, confidence, evidence_links_json, created_at FROM relations ORDER BY rowid DESC LIMIT 150"
-            )
-            rel_rows = rel_cursor.fetchall()
+        mem_rows = cortex.store.iter_memory_rows(
+            exclude_lifecycle=(), order="insertion_desc", limit=150
+        )
+        rel_rows = cortex.store.iter_relation_rows(order="insertion_desc", limit=150)
 
         nodes: list[dict[str, Any]] = []
         links: list[dict[str, Any]] = []
@@ -1168,10 +1160,7 @@ def create_app(
 
         for idx, row in enumerate(mem_rows):
             mem_id = row["id"]
-            try:
-                meta = json.loads(row["metadata_json"])
-            except Exception:
-                meta = {}
+            meta = row["metadata"] if isinstance(row["metadata"], dict) else {}
 
             mem_scope = meta.get("scope") or "shared"
             mem_agent_id = meta.get("agent_id") or (mem_scope.split("agent:")[1] if mem_scope.startswith("agent:") else None)
@@ -1328,19 +1317,9 @@ def create_app(
             })
 
         # Agent Thought & Deliberation Nodes (Chain-of-Thought Reasoning on Main Graph)
-        with cortex.store._get_conn() as conn:
-            thought_cursor = conn.execute(
-                """
-                SELECT exchange_id, session_id, prompt_text, response_text, thinking_text, tool_calls_json,
-                       turn_hash, parent_hash, created_at, scope_id, agent_id
-                FROM exchanges
-                WHERE (thinking_text IS NOT NULL AND trim(thinking_text) != '')
-                   OR (response_text IS NOT NULL AND trim(response_text) != '' AND length(prompt_text) > 8)
-                   OR (tool_calls_json IS NOT NULL AND tool_calls_json != '[]' AND trim(tool_calls_json) != '')
-                ORDER BY rowid DESC LIMIT 1200
-                """
-            )
-            thought_rows = list(reversed(thought_cursor.fetchall()))
+        thought_rows = list(reversed(cortex.store.iter_exchange_rows(
+            reasoning_only=True, order="insertion_desc", limit=1200,
+        )))
 
         thought_count = 0
         agent_thought_counts: dict[str, int] = {}
@@ -1448,10 +1427,10 @@ def create_app(
             last_thought_by_session[sess_id] = th_id
 
             # Parse ALL tool calls in full detail into Action Nodes orbiting this thought
-            raw_tools = trow["tool_calls_json"]
+            raw_tools = trow["tool_calls"]
             if raw_tools:
                 try:
-                    tc_list = json.loads(raw_tools)
+                    tc_list = raw_tools
                     if isinstance(tc_list, dict):
                         tc_list = [tc_list]
                     if isinstance(tc_list, list):
@@ -1637,8 +1616,8 @@ def create_app(
         # Deterministic Zero-Inference Engine Analysis
         # 1. Dialectic Contradiction Graphing
         # ---------------------------------------------------------------------
-        mem_dicts = [dict(r) for r in mem_rows]
-        rel_dicts = [dict(r) for r in rel_rows]
+        mem_dicts = mem_rows
+        rel_dicts = rel_rows
         contradictions = detect_contradictions(mem_dicts, rel_dicts)
 
         node_map = {n["id"]: n for n in nodes}
@@ -2097,17 +2076,10 @@ def create_app(
     async def api_audit(request: Request) -> JSONResponse:
         """Comprehensive cryptographic provenance and AIS invariant audit report."""
         chain = cortex.verify_chain()
-        with cortex.store._get_conn() as conn:
-            cursor = conn.execute(
-                "SELECT id, event_id, prior_hash, event_hash, actor, transition, timestamp FROM events ORDER BY id DESC LIMIT 20"
-            )
-            events = [dict(r) for r in cursor.fetchall()]
+        events = cortex.store.list_recent_events(limit=20)
 
-            cur_m = conn.execute("SELECT COUNT(*) as c FROM memories WHERE lifecycle_status != 'archived'")
-            mem_count = cur_m.fetchone()["c"]
-
-            cur_r = conn.execute("SELECT COUNT(*) as c FROM relations")
-            rel_count = cur_r.fetchone()["c"]
+        mem_count = cortex.store.count_memories(exclude_lifecycle=("archived",))
+        rel_count = cortex.store.count_relations()
 
         sessions = cortex.get_session_distribution()
         merkle_roots = [{"session_id": s["session_id"], "merkle_root": s["merkle_root"], "turn_count": s["turn_count"]} for s in sessions]
@@ -2664,20 +2636,17 @@ def create_app(
                 # Initial state sync frame, tenant-filtered when hosted:
                 # entities/relations carry no tenant stamp, so hosted counts
                 # report only the caller's memories and no global totals.
-                with cortex.store._get_conn() as conn:
-                    if tenant_id:
-                        legacy = " OR json_extract(metadata_json, '$.tenant_id') IS NULL" \
-                            if _legacy_visible(_identity(request)) else ""
-                        m_cnt = conn.execute(
-                            "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active' "
-                            f"AND (json_extract(metadata_json, '$.tenant_id') = ?{legacy})",
-                            (tenant_id,),
-                        ).fetchone()[0]
-                        e_cnt = r_cnt = 0
-                    else:
-                        m_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
-                        e_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-                        r_cnt = conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
+                if tenant_id:
+                    m_cnt = cortex.store.count_memories(
+                        lifecycle_status="active",
+                        tenant_id=tenant_id,
+                        include_legacy=_legacy_visible(_identity(request)),
+                    )
+                    e_cnt = r_cnt = 0
+                else:
+                    m_cnt = cortex.store.count_memories(lifecycle_status="active")
+                    e_cnt = cortex.store.count_entities()
+                    r_cnt = cortex.store.count_relations()
                 yield {
                     "event": "graph_sync",
                     "data": json.dumps({
@@ -2771,15 +2740,13 @@ def create_app(
                 "name": m["id"],
                 "type": "memory",
             })
-        with cortex.store._get_conn() as conn:
-            ent_rows = conn.execute("SELECT entity_id, label FROM entities LIMIT 5000").fetchall()
-            for r in ent_rows:
-                nodes.append({
-                    "id": r[0],
-                    "name": r[1] or r[0],
-                    "text": str(r[1] or ""),
-                    "type": "entity",
-                })
+        for r in cortex.store.iter_entity_rows():
+            nodes.append({
+                "id": r["entity_id"],
+                "name": r["label"] or r["entity_id"],
+                "text": str(r["label"] or ""),
+                "type": "entity",
+            })
 
         links = [
             {"source": r["subject"], "target": r["object"], "predicate": r.get("predicate", "related")}
@@ -2807,15 +2774,13 @@ def create_app(
                 "name": m["id"],
                 "type": "memory",
             })
-        with cortex.store._get_conn() as conn:
-            ent_rows = conn.execute("SELECT entity_id, label FROM entities LIMIT 5000").fetchall()
-            for r in ent_rows:
-                nodes.append({
-                    "id": r[0],
-                    "name": r[1] or r[0],
-                    "text": str(r[1] or ""),
-                    "type": "entity",
-                })
+        for r in cortex.store.iter_entity_rows():
+            nodes.append({
+                "id": r["entity_id"],
+                "name": r["label"] or r["entity_id"],
+                "text": str(r["label"] or ""),
+                "type": "entity",
+            })
 
         links = [
             {"source": r["subject"], "target": r["object"], "predicate": r.get("predicate", "related")}
@@ -3259,14 +3224,11 @@ def create_app(
                 if rec is None:
                     # Connector-ingested files are previewed by cache id,
                     # recorded as metadata.file_id on the owning memory.
-                    with cortex.store._get_conn() as conn:
-                        row = conn.execute(
-                            "SELECT id FROM memories WHERE "
-                            "json_extract(metadata_json, '$.file_id') IN (?, ?) LIMIT 1",
-                            (file_id, safe_id),
-                        ).fetchone()
-                    if row:
-                        rec = cortex.store.get_memory(row[0])
+                    mem_id = cortex.store.find_memory_id_by_metadata(
+                        "file_id", (file_id, safe_id)
+                    )
+                    if mem_id:
+                        rec = cortex.store.get_memory(mem_id)
             except Exception:
                 rec = None
             if rec is not None and not _owned_by_caller(rec):
@@ -3940,9 +3902,7 @@ em {{ color: #94a3b8; }}
         t0 = time.perf_counter()
         rules = cortex.list_memories(epistemic_class="rule", limit=10)
         memories = cortex.list_memories(scope=scope, limit=20)
-        with cortex.store._get_conn() as conn:
-            cursor = conn.execute("SELECT subject, predicate, object, confidence FROM relations ORDER BY created_at DESC LIMIT 25")
-            relations = [dict(r) for r in cursor.fetchall()]
+        relations = cortex.store.iter_relation_rows(order="created_desc", limit=25)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
 
@@ -3978,11 +3938,10 @@ em {{ color: #94a3b8; }}
         """Scans memories and relations for dialectic conflicts and contradictory invariants across scopes."""
 
         def _scan() -> list[dict[str, Any]]:
-            with cortex.store._get_conn() as conn:
-                m_cursor = conn.execute("SELECT id, text, epistemic_class, lifecycle_status, metadata_json, created_at FROM memories WHERE lifecycle_status NOT IN ('archived', 'superseded', 'forgotten')")
-                mem_rows = [dict(r) for r in m_cursor.fetchall()]
-                r_cursor = conn.execute("SELECT relation_id, subject, predicate, object, confidence, created_at FROM relations")
-                rel_rows = [dict(r) for r in r_cursor.fetchall()]
+            mem_rows = cortex.store.iter_memory_rows(
+                exclude_lifecycle=("archived", "superseded", "forgotten"),
+            )
+            rel_rows = cortex.store.iter_relation_rows()
             return detect_contradictions(mem_rows, rel_rows)
 
         # The scan is CPU-bound and can take a minute on a large ledger. Run it
@@ -4046,58 +4005,28 @@ em {{ color: #94a3b8; }}
         })
 
     async def api_triples_backfill(request: Request) -> JSONResponse:
-        """Backfills Subject-Object-Predicate triples and relations for all stored memories in SQLite."""
-        from .store import canonical_json
-        from .models import utc_now_iso
-        import uuid
-        now = utc_now_iso()
+        """Backfills Subject-Object-Predicate triples and relations for all stored memories."""
         updated_count = 0
         new_relations = 0
 
-        with cortex.store._get_conn() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT id, text, metadata_json FROM memories")
-            rows = [dict(r) for r in cur.fetchall()]
-
-            for r in rows:
-                mem_id = r["id"]
-                text = r["text"]
-                try:
-                    meta = json.loads(r["metadata_json"])
-                except Exception:
-                    meta = {}
-                triples = extract_triples(text)
-                meta["triples"] = triples
-                cur.execute("UPDATE memories SET metadata_json = ? WHERE id = ?", (json.dumps(meta), mem_id))
-                updated_count += 1
-                for t in triples:
-                    sub, pred, obj = t["subject"], t["predicate"], t["object"]
-                    for ent_label in (sub, obj):
-                        cur.execute("SELECT entity_id, aliases_json, evidence_links_json FROM entities WHERE label = ?", (ent_label,))
-                        erow = cur.fetchone()
-                        if erow:
-                            evs = set(json.loads(erow["evidence_links_json"]))
-                            evs.add(mem_id)
-                            cur.execute(
-                                "UPDATE entities SET evidence_links_json = ? WHERE entity_id = ?",
-                                (canonical_json(sorted(evs)), erow["entity_id"])
-                            )
-                        else:
-                            eid = f"ent_{uuid.uuid4().hex[:16]}"
-                            cur.execute(
-                                "INSERT INTO entities (entity_id, label, aliases_json, evidence_links_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                                (eid, ent_label, json.dumps([]), canonical_json([mem_id]), now)
-                            )
-                    rel_key = f"{sub}::{pred}::{obj}"
-                    rid = f"rel_{hashlib.sha256(rel_key.encode()).hexdigest()[:16]}"
-                    cur.execute("SELECT relation_id FROM relations WHERE subject = ? AND predicate = ? AND object = ?", (sub, pred, obj))
-                    if not cur.fetchone():
-                        cur.execute(
-                            "INSERT INTO relations (relation_id, subject, predicate, object, confidence, evidence_links_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (rid, sub, pred, obj, t.get("confidence", 0.95), json.dumps([mem_id]), now)
-                        )
-                        new_relations += 1
-            conn.commit()
+        for row in cortex.store.iter_memory_rows(exclude_lifecycle=()):
+            mem_id = row["id"]
+            triples = extract_triples(row["text"])
+            cortex.store.update_memory_content(mem_id, metadata_patch={"triples": triples})
+            updated_count += 1
+            for t in triples:
+                sub, pred, obj = t["subject"], t["predicate"], t["object"]
+                for ent_label in (sub, obj):
+                    cortex.store.add_entity(ent_label, evidence_links=[mem_id])
+                if not cortex.store.iter_relation_rows(
+                    subject=sub, predicate=pred, object=obj, limit=1
+                ):
+                    cortex.store.add_relation(
+                        sub, pred, obj,
+                        confidence=t.get("confidence", 0.95),
+                        evidence_links=[mem_id],
+                    )
+                    new_relations += 1
         return JSONResponse({"status": "success", "updated_memories": updated_count, "new_relations": new_relations})
 
     async def api_profile(request: Request) -> JSONResponse:
@@ -4505,12 +4434,9 @@ em {{ color: #94a3b8; }}
 
         elif request.method == "DELETE":
             # Remove associated relations and memory node
-            with cortex.store._get_conn() as conn:
-                conn.execute("DELETE FROM relations WHERE subject = ? OR object = ?", (node_id, node_id))
-                cur = conn.execute("DELETE FROM memories WHERE id = ?", (node_id,))
-                conn.commit()
-                if cur.rowcount == 0:
-                    return JSONResponse({"error": f"Node {node_id} not found"}, status_code=404)
+            cortex.store.delete_relations_for_node(node_id)
+            if not cortex.store.hard_delete_memory(node_id):
+                return JSONResponse({"error": f"Node {node_id} not found"}, status_code=404)
             await broadcast_event("node_deleted", {"node_id": node_id})
             return JSONResponse({"ok": True, "node_id": node_id})
 

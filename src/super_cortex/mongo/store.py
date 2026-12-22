@@ -102,6 +102,7 @@ class MongoStore:
         self._exchanges = db["exchanges"]
         self._scopes = db["scopes"]
         self._agents = db["runtime_agents"]
+        self._events = db["events"]
         self._workflow_definitions = db["workflow_definitions"]
         self._workflow_runs = db["workflow_runs"]
         self._providers = db["providers"]
@@ -1602,6 +1603,7 @@ class MongoStore:
             extra["$or"] = predicate_parts
         sort = {
             "created_asc": [("created_at", 1), ("relation_id", 1)],
+            "created_desc": [("created_at", -1), ("relation_id", -1)],
             "insertion": [("_id", 1)],
             "insertion_desc": [("_id", -1)],
         }[order]
@@ -1636,12 +1638,32 @@ class MongoStore:
             for document in cursor
         ]
 
+    @staticmethod
+    def _exchange_row(document: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "exchange_id": document["exchange_id"],
+            "session_id": document["session_id"],
+            "prompt_text": document.get("prompt_text", ""),
+            "prompt_hash": document.get("prompt_hash", ""),
+            "response_text": document.get("response_text", ""),
+            "response_hash": document.get("response_hash", ""),
+            "thinking_text": document.get("thinking_text", ""),
+            "tool_calls": document.get("tool_calls") or [],
+            "context_hashes": document.get("context_hashes") or [],
+            "turn_hash": document["turn_hash"],
+            "parent_hash": document["parent_hash"],
+            "created_at": document["created_at"],
+            "scope_id": document.get("scope_id"),
+            "agent_id": document.get("agent_id"),
+        }
+
     def iter_exchange_rows(
         self,
         *,
         scope_id: str | None = None,
         has_thinking: bool = False,
         has_tool_calls: bool = False,
+        reasoning_only: bool = False,
         tenant_prefix: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
@@ -1660,36 +1682,38 @@ class MongoStore:
                 {"session_id": {"$regex": pattern}},
                 {"scope_id": {"$regex": pattern}},
             ]
-        cursor = self._exchanges.find(self._ctx.query_filter(extra), {"_id": 0}).sort(
-            {
-                "created_asc": [("created_at", 1), ("seq", 1)],
-                "created_desc": [("created_at", -1), ("seq", -1)],
-                "insertion_desc": [("_id", -1)],
-            }[order]
-        )
-        if limit is not None:
-            if int(limit) <= 0:  # Mongo treats limit(0) as "no limit", SQL as "no rows"
-                return []
-            cursor = cursor.limit(int(limit))
-        return [
-            {
-                "exchange_id": document["exchange_id"],
-                "session_id": document["session_id"],
-                "prompt_text": document.get("prompt_text", ""),
-                "prompt_hash": document.get("prompt_hash", ""),
-                "response_text": document.get("response_text", ""),
-                "response_hash": document.get("response_hash", ""),
-                "thinking_text": document.get("thinking_text", ""),
-                "tool_calls": document.get("tool_calls") or [],
-                "context_hashes": document.get("context_hashes") or [],
-                "turn_hash": document["turn_hash"],
-                "parent_hash": document["parent_hash"],
-                "created_at": document["created_at"],
-                "scope_id": document.get("scope_id"),
-                "agent_id": document.get("agent_id"),
-            }
-            for document in cursor
-        ]
+        sort = {
+            "created_asc": [("created_at", 1), ("seq", 1)],
+            "created_desc": [("created_at", -1), ("seq", -1)],
+            "insertion_desc": [("_id", -1)],
+        }[order]
+        if limit is not None and int(limit) <= 0:
+            # Mongo treats limit(0) as "no limit", SQL as "no rows".
+            return []
+        if reasoning_only:
+            # Scan newest first and keep matching turns until the limit, so
+            # the result is exactly the SQL filter-then-limit-then-reverse.
+            documents = []
+            cursor = self._exchanges.find(self._ctx.query_filter(extra), {"_id": 0}).sort(sort)
+            for document in cursor:
+                if not (
+                    (document.get("thinking_text") or "").strip()
+                    or (
+                        (document.get("response_text") or "").strip()
+                        and len(document.get("prompt_text") or "") > 8
+                    )
+                    or document.get("tool_calls")
+                ):
+                    continue
+                documents.append(document)
+                if limit is not None and len(documents) >= int(limit):
+                    break
+        else:
+            cursor = self._exchanges.find(self._ctx.query_filter(extra), {"_id": 0}).sort(sort)
+            if limit is not None:
+                cursor = cursor.limit(int(limit))
+            documents = list(cursor)
+        return [self._exchange_row(document) for document in documents]
 
     def count_memories(
         self,
@@ -1757,3 +1781,53 @@ class MongoStore:
             "with_tool_calls": with_tool_calls,
             "by_agent": by_agent,
         }
+
+    def list_recent_events(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest provenance events first, in the SQLite dashboard shape."""
+        cursor = (
+            self._events.find(self._ctx.scope_filter(), {"_id": 0})
+            .sort("seq", -1)
+            .limit(int(limit))
+        )
+        return [
+            {
+                "id": document["seq"],
+                "event_id": document.get("event_id"),
+                "prior_hash": document["prior_hash"],
+                "event_hash": document["event_hash"],
+                "actor": document.get("actor_id"),
+                "transition": document["transition"],
+                "timestamp": document["timestamp"],
+            }
+            for document in cursor
+        ]
+
+    def find_memory_id_by_metadata(
+        self, field: str, values: tuple[str, ...]
+    ) -> str | None:
+        """First memory id whose ``metadata[field]`` is one of ``values``."""
+        if not values:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_]+", field or ""):
+            raise ValueError(f"invalid metadata field: {field!r}")
+        document = self._memories.find_one(
+            self._ctx.query_filter({f"metadata.{field}": {"$in": list(values)}}),
+            {"_id": 0, "memory_id": 1},
+        )
+        return document["memory_id"] if document else None
+
+    def delete_relations_for_node(self, node_id: str) -> int:
+        """Delete every relation touching a node (either end)."""
+        result = self._relations.delete_many(
+            self._ctx.query_filter({"$or": [{"subject": node_id}, {"object": node_id}]})
+        )
+        return int(result.deleted_count)
+
+    def hard_delete_memory(self, memory_id: str) -> bool:
+        """Delete the memory document outright (admin node deletion).
+
+        Unlike :meth:`delete_memory`, which only forgets the record, this is a
+        hard delete and is meant for the explicit graph-node removal endpoint.
+        """
+        result = self._memories.delete_one(self._ctx.query_filter({"memory_id": memory_id}))
+        return result.deleted_count > 0
