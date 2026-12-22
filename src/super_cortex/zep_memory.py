@@ -21,12 +21,11 @@ from typing import Any
 
 import numpy as np
 
-from .bitemporal_store import BitemporalLedger
 from .classifier import extract_triples
 from .pii_redactor import DeterministicPiiPhiRedactor
 from .sae_engine import TopKSparseAutoencoder, deterministic_text_embedding
 from .spectral_reasoning import SpectralNeuroSymbolicEngine
-from .tiered_vector import TieredVectorIndex
+from .storage_backend import open_v2_ledger, open_vector_index
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
@@ -43,8 +42,8 @@ class ZepTemporalMemory:
         sae_top_k: int = 8,
     ) -> None:
         self.db_path = Path(db_path)
-        self.ledger = BitemporalLedger(self.db_path)
-        self.vector_index = TieredVectorIndex(self.db_path)
+        self.ledger = open_v2_ledger(self.db_path)
+        self.vector_index = open_vector_index(self.db_path)
         self.spectral = SpectralNeuroSymbolicEngine()
         self.sae = TopKSparseAutoencoder(input_dim=embedding_dim, latent_dim=sae_latent_dim, top_k=sae_top_k)
         self.redactor = DeterministicPiiPhiRedactor(master_salt=str(self.db_path).encode("utf-8"))

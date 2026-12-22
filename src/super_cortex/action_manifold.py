@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from .bitemporal_store import BitemporalLedger
+from .storage_backend import open_v2_ledger
 from .path_governance import PathGovernanceEngine, PathStep
 
 
@@ -198,7 +198,7 @@ def build_action_manifold(
     limit: int = 250,
 ) -> dict[str, Any]:
     """Build the full Spectral-Causal Action Manifold over the live bitemporal ledger."""
-    ledger = BitemporalLedger(db_path)
+    ledger = open_v2_ledger(db_path)
     now_ms = int(time.time() * 1000) + 10_000
     active = ledger.query_truth_gate(
         namespace,

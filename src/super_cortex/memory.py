@@ -21,6 +21,7 @@ from .models import (
     utc_now_iso,
 )
 from .store import ProvenanceStore, sha256_hex
+from .storage_backend import open_store
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ class SuperCortex:
     ) -> None:
         self.config = config or SuperCortexConfig()
         self.config.ensure_directories()
-        self.store = store or ProvenanceStore(self.config.db_path)
+        self.store = store or open_store(self.config)
         if client is not None:
             self.client = client
         elif self.config.engine_mode == "external_http" or bool(self.config.supermemory_url.strip()):

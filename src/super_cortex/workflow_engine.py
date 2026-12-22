@@ -1044,10 +1044,10 @@ def enrich_org_state_with_legal_holds(
         return merged
 
     try:
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine
 
-        gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+        gov = CortexGovernanceEngine(open_v2_ledger(db_path))
         ns = None if (not scope or scope == "all") else scope
         holds = gov.list_legal_holds(namespace=ns, active_only=True)
         seen = {str(h) for h in existing}

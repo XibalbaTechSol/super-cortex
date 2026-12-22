@@ -397,11 +397,42 @@ def migrate_v2(
     """Idempotently backfill v1 memories and relations into the v2 Dual-Plane Bitemporal Ledger & StateSMT."""
     from pathlib import Path
     from .migration_v2 import migrate_v1_to_v2
+    from .storage_backend import open_v2_ledger
     from .store import ProvenanceStore
 
     store = ProvenanceStore(Path(db)) if db else SuperCortex().store
-    res = migrate_v1_to_v2(store)
+    ledger = open_v2_ledger(getattr(store, "db_path", None))
+    res = migrate_v1_to_v2(store, ledger)
     console.print(json.dumps(res, indent=2))
+
+
+@app.command("mongo-init")
+def mongo_init(
+    update_validators: bool = typer.Option(
+        False, "--update-validators", help="Push validators onto existing collections (collMod)"
+    ),
+    atlas_indexes: bool = typer.Option(
+        False, "--atlas-indexes", help="Also create Atlas Search/Vector Search indexes (real Atlas only)"
+    ),
+) -> None:
+    """Create the MongoDB collections, validators and indexes for the configured backend."""
+    from .mongo.schema import ensure_schema
+    from .storage_backend import mongo_database, storage_backend
+
+    if storage_backend() != "mongo":
+        console.print(
+            "Storage backend is SQLite; nothing to initialize. "
+            "Set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first."
+        )
+        return
+    result = ensure_schema(
+        mongo_database(), update_validators=update_validators, with_validators=True
+    )
+    if atlas_indexes:
+        from .mongo.search_indexes import ensure_atlas_indexes
+
+        result["atlas_indexes"] = ensure_atlas_indexes(mongo_database())
+    console.print(json.dumps(result, indent=2))
 
 
 @app.command("verify-replay")
@@ -414,11 +445,11 @@ def verify_replay(
 ) -> None:
     """Deterministically verify a v2 reasoning step against the event hash chain and 256-bit StateSMT."""
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     verdict = gov.verify_reasoning_step(namespace, trajectory_id=trajectory, step_index=step, event_seq=seq)
     console.print(json.dumps(verdict, indent=2))
     if not verdict.get("verified"):
@@ -440,11 +471,11 @@ def legal_hold_place(
     """Place a namespace-wide or fact-scoped legal hold."""
     import time as _time
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.place_legal_hold(
         namespace,
         reason=reason,
@@ -463,11 +494,11 @@ def legal_hold_release(
     """Release an active legal hold."""
     import time as _time
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.release_legal_hold(hold_id, tx_time=tx_time or int(_time.time() * 1000))
     console.print(json.dumps(res, indent=2))
 
@@ -480,11 +511,11 @@ def legal_hold_list(
 ) -> None:
     """List legal holds."""
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     holds = gov.list_legal_holds(namespace, active_only=active_only)
     console.print(json.dumps(holds, indent=2))
 
