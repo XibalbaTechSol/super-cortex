@@ -259,8 +259,11 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="scope_tenant_id", unique=True),
         ),
     ),
-    "agents": CollectionSpec(
-        name="agents",
+    # Runtime agent registry (the ported SQLite ``agents`` table). The fleet
+    # identity registry below owns the ``agents`` collection, so this one is
+    # ``runtime_agents``.
+    "runtime_agents": CollectionSpec(
+        name="runtime_agents",
         validator=_envelope(
             required=("agent_id", "name", "default_scope_id", "client_type", "status", "last_active_at"),
             properties={
@@ -500,6 +503,10 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                 "name": {"bsonType": "string", "minLength": 1},
                 "plan": {"bsonType": "string"},
                 "status": {"enum": ["active", "suspended", "closed"]},
+                "rate_limit_rpm": _INT,
+                "daily_quota_requests": _INT,
+                "is_active": _BOOL,
+                "metadata": {"bsonType": "object"},
             },
         ),
         indexes=(
@@ -802,28 +809,6 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="provider_scope_active"),
         ),
     ),
-    "tenants": CollectionSpec(
-        name="tenants",
-        # The identity control plane, not tenant data: the operator console
-        # manages tenants across the deployment. Like auth_identities.
-        tenant_scoped=False,
-        validator=_envelope(
-            tenant_scoped=False,
-            required=("tenant_id", "name", "plan"),
-            properties={
-                "tenant_id": {"bsonType": "string", "minLength": 1},
-                "name": {"bsonType": "string", "minLength": 1},
-                "plan": _STRING,
-                "rate_limit_rpm": _INT,
-                "daily_quota_requests": _INT,
-                "is_active": _BOOL,
-                "metadata": {"bsonType": "object"},
-            },
-        ),
-        indexes=(
-            IndexSpec((("tenant_id", 1),), name="tenant_id_unique", unique=True),
-        ),
-    ),
     "tenant_keys": CollectionSpec(
         name="tenant_keys",
         # Looked up by key hash before a TenantContext exists (auth middleware),
@@ -850,6 +835,53 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         indexes=(
             IndexSpec((("key_hash", 1),), name="tenant_key_hash_unique", unique=True),
             IndexSpec((("tenant_id", 1),), name="tenant_key_tenant"),
+        ),
+    ),
+    "workflow_definitions": CollectionSpec(
+        name="workflow_definitions",
+        validator=_envelope(
+            required=("workflow_id", "name", "description", "definition", "bound_scopes",
+                      "enforcement_mode"),
+            properties={
+                "workflow_id": {"bsonType": "string", "minLength": 1},
+                "name": _STRING,
+                "description": _STRING,
+                "definition": {"bsonType": "object"},
+                "bound_scopes": {"bsonType": "array"},
+                "enforcement_mode": _STRING,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("workflow_id", 1)),
+                      name="wf_def_tenant_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("updated_at", -1)),
+                      name="wf_def_scope_updated"),
+        ),
+    ),
+    "workflow_runs": CollectionSpec(
+        name="workflow_runs",
+        validator=_envelope(
+            required=("run_id", "workflow_id", "scope", "verdict", "governance_decision",
+                      "result"),
+            properties={
+                "run_id": {"bsonType": "string", "minLength": 1},
+                "workflow_id": {"bsonType": "string", "minLength": 1},
+                "target_id": _STRING,
+                "scope": _STRING,
+                "verdict": _STRING,
+                "cie_score": {"bsonType": ["double", "int", "long"]},
+                "governance_decision": _STRING,
+                "result": {"bsonType": "object"},
+                "receipt_hash": _STRING,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("run_id", 1)),
+                      name="wf_run_tenant_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("scope", 1), ("created_at", -1)),
+                      name="wf_run_scope_created"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", -1)),
+                      name="wf_run_scope_all_created"),
         ),
     ),
 }
