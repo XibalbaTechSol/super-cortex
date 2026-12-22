@@ -1008,6 +1008,62 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="telemetry_rank"),
         ),
     ),
+    "vector_tail": CollectionSpec(
+        name="vector_tail",
+        validator=_envelope(
+            required=("fact_id", "vector_version", "vector", "dim", "inserted_at_ms"),
+            properties={
+                "fact_id": {"bsonType": "string", "minLength": 1},
+                "vector_version": _INT,
+                "vector": {"bsonType": "array"},
+                "dim": _INT,
+                "inserted_at_ms": _INT,
+            },
+        ),
+        indexes=(
+            IndexSpec(
+                (
+                    ("tenant_id", 1),
+                    ("namespace_id", 1),
+                    ("fact_id", 1),
+                    ("vector_version", 1),
+                ),
+                name="vector_tail_identity",
+                unique=True,
+            ),
+        ),
+    ),
+    "vector_segments": CollectionSpec(
+        name="vector_segments",
+        validator=_envelope(
+            required=("segment_id", "fact_id", "vector_version", "vector", "dim", "sealed_at_ms"),
+            properties={
+                "segment_id": {"bsonType": "string", "minLength": 1},
+                "fact_id": {"bsonType": "string", "minLength": 1},
+                "vector_version": _INT,
+                "vector": {"bsonType": "array"},
+                "dim": _INT,
+                "sealed_at_ms": _INT,
+            },
+        ),
+        indexes=(
+            IndexSpec(
+                (
+                    ("tenant_id", 1),
+                    ("namespace_id", 1),
+                    ("segment_id", 1),
+                    ("fact_id", 1),
+                    ("vector_version", 1),
+                ),
+                name="vector_segment_identity",
+                unique=True,
+            ),
+            IndexSpec(
+                (("tenant_id", 1), ("namespace_id", 1), ("segment_id", 1)),
+                name="vector_segment_namespace",
+            ),
+        ),
+    ),
     "ledger_vector_tombstones": CollectionSpec(
         name="ledger_vector_tombstones",
         validator=_envelope(
