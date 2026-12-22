@@ -221,3 +221,31 @@ def test_touch_telemetry_matches(tmp_path):
 
     mongo_ledger.touch_telemetry([], accessed_at=9000)  # no-op
     assert mongo_ledger.get_fact(mongo_fact)["num_recalled"] == 1
+
+
+def test_legal_holds_match(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    snapshots = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        placed = ledger.place_legal_hold(
+            NS, reason="litigation", tx_time=100, scope_fact_ids=["b", "a"],
+            expires_at_tx=500, hold_id="hold_x",
+        )
+        ledger.place_legal_hold(NS, reason="second", tx_time=200, hold_id="hold_y")
+        ledger.place_legal_hold(NS, reason="expiring", tx_time=250,
+                                expires_at_tx=550, hold_id="hold_z")
+        released = ledger.release_legal_hold("hold_x", tx_time=300)
+        snapshots.append({
+            "placed": placed,
+            "released": released,
+            "all": ledger.list_legal_holds(NS),
+            "active_at_400": ledger.list_legal_holds(NS, active_only=True, tx_time=400),
+            "active_at_600": ledger.list_legal_holds(NS, active_only=True, tx_time=600),
+        })
+    assert snapshots[0] == snapshots[1]
+    assert [h["hold_id"] for h in snapshots[0]["active_at_400"]] == ["hold_y", "hold_z"]
+    assert [h["hold_id"] for h in snapshots[0]["active_at_600"]] == ["hold_y"]
+
+    for ledger in (sqlite_ledger, mongo_ledger):
+        with pytest.raises(KeyError):
+            ledger.release_legal_hold("missing", tx_time=1)

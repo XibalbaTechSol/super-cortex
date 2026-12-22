@@ -1024,6 +1024,25 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="vector_tombstone_fact", unique=True),
         ),
     ),
+    "ledger_legal_holds": CollectionSpec(
+        name="ledger_legal_holds",
+        validator=_envelope(
+            required=("hold_id", "reason", "placed_at_tx"),
+            properties={
+                "hold_id": {"bsonType": "string", "minLength": 1},
+                "reason": {"bsonType": "string", "minLength": 1},
+                "placed_at_tx": _INT,
+                "expires_at_tx": {"bsonType": ["int", "long", "null"]},
+                "released_at_tx": {"bsonType": ["int", "long", "null"]},
+                "scope_fact_ids": {"bsonType": ["array", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("hold_id", 1)), name="legal_hold_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("placed_at_tx", 1)),
+                      name="legal_hold_namespace"),
+        ),
+    ),
 }
 
 
