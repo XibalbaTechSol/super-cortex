@@ -411,6 +411,116 @@ def create_app(
 
     _erc8004_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
     _erc8004_ttl = 60.0
+    _mongo_fleet_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+    _shield_fleet_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+    _fleet_cache_ttl = 30.0
+
+    def _fetch_mongo_fleet(tenant_id: str) -> list[dict[str, Any]]:
+        """Read tenant-scoped fleet agents from MongoDB Atlas (30s TTL cache, fail-soft)."""
+        import time as _t
+
+        uri = os.environ.get("MONGODB_URI", "").strip()
+        if not uri or not tenant_id:
+            return []
+        now = _t.monotonic()
+        cached = _mongo_fleet_cache.get(tenant_id)
+        if cached is not None and (now - cached[0]) < _fleet_cache_ttl:
+            return cached[1]
+        try:
+            from pymongo import MongoClient
+
+            client = MongoClient(uri, serverSelectionTimeoutMS=3000, appname="super-cortex-fleet")
+            try:
+                db = client[os.environ.get("MONGODB_DB_NAME") or "super_cortex"]
+                memberships = list(db["fleet_memberships"].find({"tenant_id": tenant_id}, {"_id": 0}))
+                agent_ids = [str(m["agent_id"]) for m in memberships if m.get("agent_id")]
+                if not agent_ids:
+                    _mongo_fleet_cache[tenant_id] = (now, [])
+                    return []
+                mem_by_id = {str(m["agent_id"]): m for m in memberships if m.get("agent_id")}
+                docs = list(db["agents"].find({"agent_id": {"$in": agent_ids}}, {"_id": 0}))
+                rows: list[dict[str, Any]] = []
+                for doc in docs:
+                    aid = str(doc.get("agent_id") or "")
+                    handle = doc.get("handle") or aid
+                    mem = mem_by_id.get(aid) or {}
+                    rows.append({
+                        "agent_id": aid,
+                        "name": doc.get("display_name") or doc.get("name") or handle,
+                        "handle": handle,
+                        "did": doc.get("did"),
+                        "tenant_id": tenant_id,
+                        "client_type": doc.get("harness") or doc.get("client_type") or "custom",
+                        "deployment_scope": mem.get("deployment_scope") or doc.get("deployment_scope"),
+                        "agent_role": doc.get("agent_role"),
+                        "status": mem.get("liveness_state") or "active",
+                        "default_scope_id": f"agent:{handle}",
+                        "last_active_at": mem.get("last_seen_at") or doc.get("updated_at"),
+                        "erc8004_identities": doc.get("erc8004_identities") or [],
+                        "source": "mongo",
+                    })
+                _mongo_fleet_cache[tenant_id] = (now, rows)
+                return rows
+            finally:
+                client.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Mongo fleet read skipped for %s: %s", tenant_id, exc)
+            return []
+
+    def _fetch_shield_fleet(tenant_id: str) -> list[dict[str, Any]]:
+        """Fetch tenant-scoped fleet agents from Shield (30s TTL cache, fail-soft)."""
+        import time as _t
+        import urllib.parse
+        import urllib.request
+
+        shield_url = (os.environ.get("SHIELD_URL") or "").strip().rstrip("/")
+        shield_token = (os.environ.get("SHIELD_TOKEN") or "").strip()
+        shield_tenant = (os.environ.get("SHIELD_TENANT_ID") or "").strip()
+        if not shield_url or not tenant_id or (shield_tenant and shield_tenant != tenant_id):
+            return []
+        now = _t.monotonic()
+        cached = _shield_fleet_cache.get(tenant_id)
+        if cached is not None and (now - cached[0]) < _fleet_cache_ttl:
+            return cached[1]
+        headers = {"Accept": "application/json"}
+        if shield_token:
+            headers["Authorization"] = f"Bearer {shield_token}"
+        try:
+            qs = urllib.parse.urlencode({"tenant_id": tenant_id})
+            req = urllib.request.Request(f"{shield_url}/api/shield/agents?{qs}", headers=headers)
+            with urllib.request.urlopen(req, timeout=3.5) as resp:  # noqa: S310
+                if getattr(resp, "status", 200) != 200:
+                    return []
+                payload = json.loads(resp.read().decode("utf-8"))
+                raw_list = payload.get("agents") if isinstance(payload, dict) else []
+                rows: list[dict[str, Any]] = []
+                for item in (raw_list if isinstance(raw_list, list) else []):
+                    if not isinstance(item, dict):
+                        continue
+                    aid = str(item.get("agent_id") or item.get("handle") or item.get("did") or "")
+                    handle = item.get("handle") or aid
+                    rows.append({
+                        "agent_id": aid,
+                        "name": item.get("display_name") or item.get("name") or handle,
+                        "handle": handle,
+                        "did": item.get("did") or item.get("agent_did"),
+                        "tenant_id": tenant_id,
+                        "client_type": item.get("harness") or item.get("client_type") or "shield",
+                        "deployment_scope": item.get("deployment_scope"),
+                        "agent_role": item.get("agent_role"),
+                        "status": item.get("liveness_state") or item.get("status") or "active",
+                        "default_scope_id": f"agent:{handle}",
+                        "last_active_at": item.get("last_seen_at") or item.get("last_active_at"),
+                        "erc8004_identities": item.get("erc8004_identities") or (
+                            [item["erc8004"]] if isinstance(item.get("erc8004"), dict) else []
+                        ),
+                        "source": "shield",
+                    })
+                _shield_fleet_cache[tenant_id] = (now, rows)
+                return rows
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Shield fleet read skipped for %s: %s", tenant_id, exc)
+            return []
 
     def _fetch_oracle_erc8004(dids: list[str]) -> dict[str, dict[str, Any] | None]:
         """Fetch ERC-8004 passport bindings by DID from the Integrity Oracle (TTL-cached)."""
@@ -484,19 +594,64 @@ def create_app(
                 if aid:
                     sess_counts[aid] = sess_counts.get(aid, 0) + 1
             visible_rows = []
-            dids_to_lookup: list[str] = []
             for a in raw_agents:
                 row_tenant = a.get("tenant_id")
                 if identity and row_tenant and row_tenant != workspace_id \
                         and not _legacy_visible(identity):
                     continue
                 visible_rows.append(a)
-                d = a.get("did")
-                if d and str(d).startswith("did:integrity:"):
-                    dids_to_lookup.append(str(d))
-            oracle_erc8004 = await asyncio.to_thread(_fetch_oracle_erc8004, list(dict.fromkeys(dids_to_lookup))) if dids_to_lookup else {}
+            mongo_rows, shield_rows = await asyncio.gather(
+                asyncio.to_thread(_fetch_mongo_fleet, workspace_id),
+                asyncio.to_thread(_fetch_shield_fleet, workspace_id),
+            )
+            merged_by_key: dict[str, dict[str, Any]] = {}
+            for row in (*mongo_rows, *shield_rows, *visible_rows):
+                if not isinstance(row, dict):
+                    continue
+                did_val = str(row.get("did") or "").strip()
+                aid_val = str(row.get("agent_id") or "").strip()
+                key = did_val.lower() if did_val.startswith("did:integrity:") else f"id:{aid_val}"
+                existing = merged_by_key.get(key)
+                if existing is None:
+                    merged_by_key[key] = dict(row)
+                    if not isinstance(merged_by_key[key].get("erc8004_identities"), list):
+                        merged_by_key[key]["erc8004_identities"] = []
+                else:
+                    merged_creds_list = list(existing.get("erc8004_identities") or [])
+                    if isinstance(row.get("erc8004_identities"), list):
+                        merged_creds_list.extend(row["erc8004_identities"])
+                    for field_name in (
+                        "handle",
+                        "deployment_scope",
+                        "agent_role",
+                        "last_active_at",
+                        "client_type",
+                        "name",
+                        "default_scope_id",
+                        "did",
+                        "tenant_id",
+                    ):
+                        if not existing.get(field_name) and row.get(field_name):
+                            existing[field_name] = row[field_name]
+                    existing["erc8004_identities"] = merged_creds_list
+            merged_rows = list(merged_by_key.values())
+            if any(str(r.get("did") or "").startswith("did:integrity:") for r in merged_rows):
+                merged_rows = [
+                    r for r in merged_rows
+                    if str(r.get("did") or "").startswith("did:integrity:") or r.get("tenant_id")
+                ]
+            dids_to_lookup = [
+                str(a["did"])
+                for a in merged_rows
+                if a.get("did") and str(a["did"]).startswith("did:integrity:")
+            ]
+            oracle_erc8004 = (
+                await asyncio.to_thread(_fetch_oracle_erc8004, list(dict.fromkeys(dids_to_lookup)))
+                if dids_to_lookup
+                else {}
+            )
             enriched = []
-            for a in visible_rows:
+            for a in merged_rows:
                 aid = str(a.get("agent_id") or "")
                 did_str = str(a.get("did") or "")
                 row_tenant = a.get("tenant_id")
