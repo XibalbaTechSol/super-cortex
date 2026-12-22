@@ -242,6 +242,47 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="exch_scope_created"),
         ),
     ),
+    "scopes": CollectionSpec(
+        name="scopes",
+        validator=_envelope(
+            required=("scope_id", "name", "scope_type"),
+            properties={
+                "scope_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "scope_type": {"enum": ["shared", "single_agent"]},
+                "agent_id": {"bsonType": ["string", "null"]},
+                "description": _STRING,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("scope_id", 1)),
+                      name="scope_tenant_id", unique=True),
+        ),
+    ),
+    "agents": CollectionSpec(
+        name="agents",
+        validator=_envelope(
+            required=("agent_id", "name", "default_scope_id", "client_type", "status", "last_active_at"),
+            properties={
+                "agent_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "default_scope_id": {"bsonType": "string", "minLength": 1},
+                "client_type": _STRING,
+                "status": _STRING,
+                "last_active_at": _STRING,
+                "did": {"bsonType": ["string", "null"]},
+                # The tenant an agent asserts for itself; the envelope keeps the
+                # caller's tenant. Null preserves legacy rows that predate it.
+                "asserted_tenant_id": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("agent_id", 1)),
+                      name="agent_tenant_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", 1)),
+                      name="agent_scope_created"),
+        ),
+    ),
     "namespaces": CollectionSpec(
         name="namespaces",
         validator=_envelope(

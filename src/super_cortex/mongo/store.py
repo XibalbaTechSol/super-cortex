@@ -35,12 +35,14 @@ from ..merkle import (
     verify_merkle_proof,
 )
 from ..models import (
+    AgentRecord,
     EntityRecord,
     EventRecord,
     ExchangeRecord,
     LifecycleStatus,
     MemoryRecord,
     RelationRecord,
+    ScopeRecord,
     utc_now_iso,
 )
 from ..session_views import chronological_actions, empty_rebuild
@@ -83,6 +85,8 @@ class MongoStore:
         self._entities = db["entities"]
         self._relations = db["relations"]
         self._exchanges = db["exchanges"]
+        self._scopes = db["scopes"]
+        self._agents = db["agents"]
         if namespace_id is not None:
             self._default_namespace = ctx.require_namespace(namespace_id)
         else:
@@ -811,5 +815,120 @@ class MongoStore:
             return empty_rebuild(session_id)
         return rebuild_session_view(
             session_id, turns, self.session_merkle_root(session_id)
+        )
+
+    # -- scopes and agents ---------------------------------------------------------------
+
+    def save_scope(self, scope: ScopeRecord) -> None:
+        """Store or update a scope; created_at stays at its first value."""
+        self._scopes.update_one(
+            self._ctx.query_filter({"scope_id": scope.scope_id}),
+            {
+                "$set": {
+                    "name": scope.name,
+                    "scope_type": scope.scope_type,
+                    "agent_id": scope.agent_id,
+                    "description": scope.description,
+                    "updated_at": utc_now_iso(),
+                },
+                "$setOnInsert": {
+                    "scope_id": scope.scope_id,
+                    "namespace_id": self._default_namespace,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": scope.created_at,
+                },
+            },
+            upsert=True,
+        )
+
+    @staticmethod
+    def _to_scope_record(document: dict[str, Any]) -> ScopeRecord:
+        return ScopeRecord(
+            scope_id=document["scope_id"],
+            name=document["name"],
+            scope_type=document.get("scope_type", "shared"),
+            agent_id=document.get("agent_id"),
+            description=document.get("description", ""),
+            created_at=document["created_at"],
+        )
+
+    def list_scopes(self) -> list[ScopeRecord]:
+        """List scopes in the caller's scope, oldest first."""
+        cursor = self._scopes.find(self._ctx.scope_filter(), {"_id": 0}).sort("created_at", 1)
+        return [self._to_scope_record(document) for document in cursor]
+
+    def get_scope(self, scope_id: str) -> ScopeRecord | None:
+        document = self._scopes.find_one(
+            self._ctx.query_filter({"scope_id": scope_id}), {"_id": 0}
+        )
+        return self._to_scope_record(document) if document else None
+
+    def save_agent(self, agent: AgentRecord) -> None:
+        """Store or update an agent; did and asserted tenant are sticky.
+
+        ``did`` and ``tenant_id`` follow the SQLite COALESCE: a None value
+        never clears what is already stored.
+        """
+        if agent.tenant_id is not None and agent.tenant_id != self._ctx.tenant_id:
+            raise PermissionError("agent tenant does not match the caller")
+        update: dict[str, dict[str, Any]] = {
+            "$set": {
+                "name": agent.name,
+                "default_scope_id": agent.default_scope_id,
+                "client_type": agent.client_type,
+                "status": agent.status,
+                "last_active_at": agent.last_active_at,
+                "updated_at": utc_now_iso(),
+            },
+            "$setOnInsert": {
+                "agent_id": agent.agent_id,
+                "namespace_id": self._default_namespace,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": agent.created_at,
+            },
+        }
+        if agent.did is not None:
+            update["$set"]["did"] = agent.did
+        else:
+            update["$setOnInsert"]["did"] = None
+        if agent.tenant_id is not None:
+            update["$set"]["asserted_tenant_id"] = agent.tenant_id
+        else:
+            update["$setOnInsert"]["asserted_tenant_id"] = None
+        self._agents.update_one(
+            self._ctx.query_filter({"agent_id": agent.agent_id}), update, upsert=True
+        )
+
+    @staticmethod
+    def _to_agent_record(document: dict[str, Any]) -> AgentRecord:
+        return AgentRecord(
+            agent_id=document["agent_id"],
+            name=document["name"],
+            default_scope_id=document.get("default_scope_id", "shared"),
+            client_type=document.get("client_type", "custom"),
+            status=document.get("status", "active"),
+            last_active_at=document["last_active_at"],
+            created_at=document["created_at"],
+            did=document.get("did"),
+            tenant_id=document.get("asserted_tenant_id"),
+        )
+
+    def list_agents(self) -> list[AgentRecord]:
+        """List agents in the caller's scope, oldest first."""
+        cursor = self._agents.find(self._ctx.scope_filter(), {"_id": 0}).sort("created_at", 1)
+        return [self._to_agent_record(document) for document in cursor]
+
+    def get_agent(self, agent_id: str) -> AgentRecord | None:
+        document = self._agents.find_one(
+            self._ctx.query_filter({"agent_id": agent_id}), {"_id": 0}
+        )
+        return self._to_agent_record(document) if document else None
+
+    def touch_agent_active(self, agent_id: str) -> None:
+        """Update the last-active timestamp of an agent in scope."""
+        now = utc_now_iso()
+        self._agents.update_one(
+            self._ctx.query_filter({"agent_id": agent_id}),
+            {"$set": {"last_active_at": now, "updated_at": now}},
         )
 
