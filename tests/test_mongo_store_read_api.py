@@ -230,3 +230,77 @@ def test_delete_exchanges_for_session_matches_sqlite(tmp_path):
         assert store.delete_exchanges_for_session("sess-1") == 2
         assert store.delete_exchanges_for_session("sess-1") == 0
         assert store.iter_exchange_rows() == []
+
+
+def test_relation_created_desc_matches_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        store.add_relation("A", "p", "B")
+        store.add_relation("C", "q", "D")
+
+    def rows(store):
+        return [
+            (r["subject"], r["predicate"], r["object"])
+            for r in store.iter_relation_rows(order="created_desc")
+        ]
+
+    assert rows(mongo_store) == rows(sqlite_store)
+
+
+def test_reasoning_only_exchanges_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _stores(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        store.save_exchange("s", "short", "tiny")  # prompt too short, no thought
+        store.save_exchange("s", "a long enough prompt", "a response")
+        store.save_exchange("s", "p", "r", thinking_text="thought")
+        store.save_exchange("s", "p2", "r2", tool_calls=[{"name": "t"}])
+
+    def rows(store):
+        return [
+            (r["prompt_text"], r["thinking_text"], r["tool_calls"])
+            for r in store.iter_exchange_rows(reasoning_only=True, order="insertion_desc")
+        ]
+
+    assert rows(mongo_store) == rows(sqlite_store)
+    assert len(rows(mongo_store)) == 3
+
+
+def test_recent_events_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        store.append_event("actor", "test", {"k": 1}, timestamp="2026-01-01T00:00:00+00:00")
+        store.append_event("actor2", "test2", {"k": 2}, timestamp="2026-01-02T00:00:00+00:00")
+    fields = ("prior_hash", "event_hash", "actor", "transition", "timestamp")
+    sqlite_events = sqlite_store.list_recent_events(limit=2)
+    mongo_events = mongo_store.list_recent_events(limit=2)
+    assert [{f: e[f] for f in fields} for e in mongo_events] == [
+        {f: e[f] for f in fields} for e in sqlite_events
+    ]
+    assert mongo_events[0]["transition"] == "test2"
+    assert len(sqlite_store.list_recent_events(limit=1)) == 1
+
+
+def test_find_memory_id_by_metadata_matches_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        record = _memory("m5", "file", created="2026-01-05T00:00:00+00:00")
+        record.metadata["file_id"] = "f1"
+        store.save_memory(record)
+    assert mongo_store.find_memory_id_by_metadata("file_id", ("zzz", "f1")) == "m5"
+    assert sqlite_store.find_memory_id_by_metadata("file_id", ("zzz", "f1")) == "m5"
+    assert mongo_store.find_memory_id_by_metadata("file_id", ("nope",)) is None
+    assert sqlite_store.find_memory_id_by_metadata("file_id", ()) is None
+    with pytest.raises(ValueError):
+        mongo_store.find_memory_id_by_metadata("bad field", ("f1",))
+    with pytest.raises(ValueError):
+        sqlite_store.find_memory_id_by_metadata("bad field", ("f1",))
+
+
+def test_node_deletion_matches_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        assert store.delete_relations_for_node("Hermes") == 1
+        assert store.delete_relations_for_node("Hermes") == 0
+        assert store.hard_delete_memory("m1")
+        assert not store.hard_delete_memory("m1")
+        assert store.get_memory("m1") is None

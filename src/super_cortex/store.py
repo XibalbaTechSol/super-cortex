@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import uuid
@@ -2576,6 +2577,7 @@ class ProvenanceStore:
             query += " WHERE " + " AND ".join(clauses)
         query += {
             "created_asc": " ORDER BY created_at ASC, relation_id ASC",
+            "created_desc": " ORDER BY created_at DESC, relation_id DESC",
             "insertion": " ORDER BY rowid ASC",
             "insertion_desc": " ORDER BY rowid DESC",
         }[order]
@@ -2628,11 +2630,16 @@ class ProvenanceStore:
         scope_id: str | None = None,
         has_thinking: bool = False,
         has_tool_calls: bool = False,
+        reasoning_only: bool = False,
         tenant_prefix: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Plain exchange rows with ``tool_calls``/``context_hashes`` parsed."""
+        """Plain exchange rows with ``tool_calls``/``context_hashes`` parsed.
+
+        ``reasoning_only`` keeps turns with a thought, a substantive response
+        or a tool call - the thought-timeline filter.
+        """
         query = (
             "SELECT exchange_id, session_id, prompt_text, prompt_hash, response_text, "
             "response_hash, thinking_text, tool_calls_json, context_hashes_json, "
@@ -2649,6 +2656,14 @@ class ProvenanceStore:
             clauses.append(
                 "tool_calls_json IS NOT NULL AND tool_calls_json != '[]' "
                 "AND trim(tool_calls_json) != ''"
+            )
+        if reasoning_only:
+            clauses.append(
+                "((thinking_text IS NOT NULL AND trim(thinking_text) != '')"
+                " OR (response_text IS NOT NULL AND trim(response_text) != ''"
+                "     AND length(prompt_text) > 8)"
+                " OR (tool_calls_json IS NOT NULL AND tool_calls_json != '[]'"
+                "     AND trim(tool_calls_json) != ''))"
             )
         if tenant_prefix:
             like = (
@@ -2782,6 +2797,52 @@ class ProvenanceStore:
             "with_tool_calls": int(row[2]),
             "by_agent": by_agent,
         }
+
+    def list_recent_events(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest provenance events first, in the shape the dashboard uses."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, event_id, prior_hash, event_hash, actor, transition, timestamp "
+                "FROM events ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def find_memory_id_by_metadata(
+        self, field: str, values: tuple[str, ...]
+    ) -> str | None:
+        """First memory id whose ``metadata[field]`` is one of ``values``."""
+        if not values:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_]+", field or ""):
+            raise ValueError(f"invalid metadata field: {field!r}")
+        placeholders = ",".join("?" for _ in values)
+        with self._get_conn() as conn:
+            row = conn.execute(
+                f"SELECT id FROM memories WHERE json_extract(metadata_json, ?) "
+                f"IN ({placeholders}) LIMIT 1",
+                (f"$.{field}", *values),
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def delete_relations_for_node(self, node_id: str) -> int:
+        """Delete every relation touching a node (either end)."""
+        with self._get_conn() as conn:
+            cursor = conn.execute(
+                "DELETE FROM relations WHERE subject = ? OR object = ?",
+                (node_id, node_id),
+            )
+            return int(cursor.rowcount)
+
+    def hard_delete_memory(self, memory_id: str) -> bool:
+        """Delete the memory row outright (admin node deletion).
+
+        Unlike :meth:`delete_memory`, which only forgets the record, this is a
+        hard delete and is meant for the explicit graph-node removal endpoint.
+        """
+        with self._get_conn() as conn:
+            cursor = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            return cursor.rowcount > 0
 
 
 # Convenient alias
