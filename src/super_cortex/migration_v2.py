@@ -1,13 +1,16 @@
 """Idempotent V1 -> V2 migration bridge for Super-Cortex Dual-Plane Bitemporal Ledger."""
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .bitemporal_store import BitemporalLedger
 from .crypto_v2 import compute_fact_id
 from .store import ProvenanceStore
+
+if TYPE_CHECKING:
+    from .mongo.bitemporal import MongoBitemporalLedger
+    from .mongo.store import MongoStore
 
 _EPISODIC_CLASSES = frozenset({"fact", "decision", "rule"})
 
@@ -24,13 +27,25 @@ def _iso_to_epoch_ms(ts: str | None) -> int:
         return 0
 
 
-def migrate_v1_to_v2(store: ProvenanceStore) -> dict[str, Any]:
+def migrate_v1_to_v2(
+    store: ProvenanceStore | MongoStore,
+    ledger: BitemporalLedger | MongoBitemporalLedger | None = None,
+) -> dict[str, Any]:
     """Deterministically backfill v1 `memories` and `relations` into v2 `cortex_facts` + `StateSMT`.
 
     Fully idempotent: facts whose deterministic `fact_id` already exists in `cortex_facts`
     are skipped without appending duplicate events or altering the hash chain.
+
+    ``store`` and ``ledger`` may be either backend: the v1 rows are read through the
+    store's plain-row API and the v2 facts are written through the ledger's public
+    methods, so the same migration runs SQLite -> SQLite, MongoDB -> MongoDB, or
+    across (for example SQLite v1 rows into an Atlas v2 ledger).
     """
-    ledger = BitemporalLedger(store.db_path)
+    if ledger is None:
+        db_path = getattr(store, "db_path", None)
+        if db_path is None:
+            raise ValueError("ledger is required when the store has no SQLite db_path")
+        ledger = BitemporalLedger(db_path)
 
     memories_migrated = 0
     memories_skipped = 0
@@ -38,15 +53,8 @@ def migrate_v1_to_v2(store: ProvenanceStore) -> dict[str, Any]:
     relations_skipped = 0
     touched_namespaces: set[str] = set()
 
-    with store._get_conn() as conn:
-        memory_rows = conn.execute(
-            "SELECT id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at "
-            "FROM memories ORDER BY created_at ASC, id ASC"
-        ).fetchall()
-        relation_rows = conn.execute(
-            "SELECT relation_id, subject, predicate, object, confidence, evidence_links_json, created_at "
-            "FROM relations ORDER BY created_at ASC, relation_id ASC"
-        ).fetchall()
+    memory_rows = store.iter_memory_rows(exclude_lifecycle=(), order="created_asc")
+    relation_rows = store.iter_relation_rows(order="created_asc")
 
     for row in memory_rows:
         namespace = str(row["namespace"] or "shared")
@@ -65,9 +73,8 @@ def migrate_v1_to_v2(store: ProvenanceStore) -> dict[str, Any]:
             memories_skipped += 1
             continue
 
-        try:
-            metadata = json.loads(row["metadata_json"] or "{}")
-        except (ValueError, TypeError):
+        metadata = row.get("metadata") or {}
+        if not isinstance(metadata, dict):
             metadata = {}
 
         ledger.insert_fact(
@@ -106,9 +113,8 @@ def migrate_v1_to_v2(store: ProvenanceStore) -> dict[str, Any]:
             relations_skipped += 1
             continue
 
-        try:
-            evidence = json.loads(row["evidence_links_json"] or "[]")
-        except (ValueError, TypeError):
+        evidence = row.get("evidence_links") or []
+        if not isinstance(evidence, list):
             evidence = []
 
         confidence = float(row["confidence"] if row["confidence"] is not None else 0.8)
