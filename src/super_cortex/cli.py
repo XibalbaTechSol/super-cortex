@@ -406,6 +406,30 @@ def migrate_v2(
     console.print(json.dumps(res, indent=2))
 
 
+@app.command("migrate-namespaces")
+def migrate_namespaces(
+    mapping: list[str] = typer.Option(..., "--map", help="OLD=NEW namespace mapping, repeatable"),
+    db: str = typer.Option("both", "--db", help="engine | provenance | both"),
+    apply: bool = typer.Option(False, "--apply", help="Write the change (default: dry run)"),
+    backup_dir: Optional[str] = typer.Option(None, "--backup-dir", help="Where the pre-change backups go"),
+) -> None:
+    """Rewrite namespace spellings to one canonical form across the engine and provenance stores."""
+    from .namespace_migration import DEFAULT_DB_PATHS, NamespaceMigrationError, migrate, parse_mapping
+
+    try:
+        parsed = parse_mapping(mapping)
+        if db not in ("engine", "provenance", "both"):
+            raise NamespaceMigrationError(f"--db must be engine, provenance or both, got {db!r}")
+        selected = DEFAULT_DB_PATHS.items() if db == "both" else [(db, DEFAULT_DB_PATHS[db])]
+        reports = [migrate(path, parsed, apply=apply, backup_dir=backup_dir) for _, path in selected]
+    except NamespaceMigrationError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    console.print(json.dumps(reports, indent=2))
+    if not apply:
+        console.print("dry run: nothing written; re-run with --apply")
+
+
 @app.command("mongo-init")
 def mongo_init(
     update_validators: bool = typer.Option(
