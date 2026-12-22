@@ -3992,67 +3992,52 @@ class SuperCortexConnectors:
             pass
 
         # 4. Ingest PRs as entities & relations
-        with self.cortex.store._get_conn() as conn:
-            for pr in prs:
-                pr_num = pr.get("number")
-                pr_title = pr.get("title", "")
-                author = pr.get("author", {}).get("name") or pr.get("author", {}).get("login") or "Xibalba"
-                state = pr.get("state", "OPEN")
-                base_ref = pr.get("baseRefName", "main")
+        for pr in prs:
+            pr_num = pr.get("number")
+            pr_title = pr.get("title", "")
+            author = pr.get("author", {}).get("name") or pr.get("author", {}).get("login") or "Xibalba"
+            state = pr.get("state", "OPEN")
+            base_ref = pr.get("baseRefName", "main")
 
-                pr_entity = f"PR #{pr_num}: {pr_title[:40]}"
-                branch_entity = f"branch:{base_ref}"
+            pr_entity = f"PR #{pr_num}: {pr_title[:40]}"
+            branch_entity = f"branch:{base_ref}"
 
-                conn.execute(
-                    """
-                    INSERT INTO relations (subject, predicate, object, confidence, evidence_links_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, datetime('now'))
-                    """,
-                    (pr_entity, "merges_into", branch_entity, 1.0, json.dumps({"pr": pr_num, "state": state}))
+            self.cortex.store.add_relation(
+                pr_entity, "merges_into", branch_entity, confidence=1.0,
+                evidence_links=[json.dumps({"pr": pr_num, "state": state})],
+            )
+            results["relations_created"] += 1
+
+            self.cortex.store.add_relation(
+                pr_entity, "authored_by", f"agent:{author}", confidence=1.0,
+                evidence_links=[json.dumps({"pr": pr_num})],
+            )
+            results["relations_created"] += 1
+            results["prs_ingested"] += 1
+
+        # 5. Ingest Commits & Lineage
+        prev_commit_entity = None
+        for c in commits[:30]:
+            c_entity = f"commit:{c['short_sha']}"
+            msg = c["message"]
+
+            if prev_commit_entity:
+                self.cortex.store.add_relation(
+                    prev_commit_entity, "parent_of", c_entity, confidence=1.0,
+                    evidence_links=[json.dumps({"sha": c["sha"]})],
                 )
                 results["relations_created"] += 1
+            prev_commit_entity = c_entity
 
-                conn.execute(
-                    """
-                    INSERT INTO relations (subject, predicate, object, confidence, evidence_links_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, datetime('now'))
-                    """,
-                    (pr_entity, "authored_by", f"agent:{author}", 1.0, json.dumps({"pr": pr_num}))
+            pr_match = re.search(r"#(\d+)", msg)
+            if pr_match:
+                p_num = pr_match.group(1)
+                self.cortex.store.add_relation(
+                    c_entity, "implements", f"PR #{p_num}", confidence=1.0,
+                    evidence_links=[json.dumps({"message": msg})],
                 )
                 results["relations_created"] += 1
-                results["prs_ingested"] += 1
-
-            # 5. Ingest Commits & Lineage
-            prev_commit_entity = None
-            for c in commits[:30]:
-                c_entity = f"commit:{c['short_sha']}"
-                msg = c["message"]
-
-                if prev_commit_entity:
-                    conn.execute(
-                        """
-                        INSERT INTO relations (subject, predicate, object, confidence, evidence_links_json, created_at)
-                        VALUES (?, ?, ?, ?, ?, datetime('now'))
-                        """,
-                        (prev_commit_entity, "parent_of", c_entity, 1.0, json.dumps({"sha": c["sha"]}))
-                    )
-                    results["relations_created"] += 1
-                prev_commit_entity = c_entity
-
-                pr_match = re.search(r"#(\d+)", msg)
-                if pr_match:
-                    p_num = pr_match.group(1)
-                    conn.execute(
-                        """
-                        INSERT INTO relations (subject, predicate, object, confidence, evidence_links_json, created_at)
-                        VALUES (?, ?, ?, ?, ?, datetime('now'))
-                        """,
-                        (c_entity, "implements", f"PR #{p_num}", 1.0, json.dumps({"message": msg}))
-                    )
-                    results["relations_created"] += 1
-                results["commits_ingested"] += 1
-
-            conn.commit()
+            results["commits_ingested"] += 1
 
         # Ingest a comprehensive memory summarizing the Git Tree
         pr_summary_lines = [f"- PR #{p['number']} ({p['state']}): {p['title']} [branch: {p.get('headRefName')}]" for p in prs[:15]]
