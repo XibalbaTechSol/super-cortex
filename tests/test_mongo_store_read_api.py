@@ -74,6 +74,7 @@ def _seed(store) -> None:
                         thinking_text="deep thought", scope_id="agent:hermes",
                         agent_id="hermes", created_at="2026-01-01T00:00:00+00:00")
     store.save_exchange("sess-1", "second prompt", "second response",
+                        tool_calls=[{"name": "search"}],
                         scope_id="agent:hermes", agent_id="hermes",
                         created_at="2026-01-02T00:00:00+00:00")
 
@@ -98,6 +99,9 @@ def _paired(tmp_path):
         {"source_id": "otlp:traces"},
         {"order": "created_asc"},
         {"order": "insertion"},
+        {"order": "insertion_desc"},
+        {"text_any_of": ("tenant",)},
+        {"text_any_of": ("NOTE",)},  # case-insensitive like SQL LIKE
         {"limit": 2},
     ],
 )
@@ -108,7 +112,7 @@ def test_memory_rows_match_sqlite(tmp_path, kwargs):
 
 def test_relation_rows_match_sqlite(tmp_path):
     sqlite_store, mongo_store = _paired(tmp_path)
-    for order in ("insertion", "created_asc"):
+    for order in ("insertion", "insertion_desc", "created_asc"):
         sqlite_rows = sqlite_store.iter_relation_rows(order=order)
         mongo_rows = mongo_store.iter_relation_rows(order=order)
         assert len(sqlite_rows) == len(mongo_rows) == 1
@@ -117,6 +121,7 @@ def test_relation_rows_match_sqlite(tmp_path):
             row.pop("created_at")
         assert mongo_rows == sqlite_rows
         assert sqlite_store.iter_relation_rows(order=order)[0]["evidence_links"] == ["m1"]
+    assert mongo_store.iter_relation_rows(limit=0) == sqlite_store.iter_relation_rows(limit=0)
 
 
 def test_entity_rows_match_sqlite(tmp_path):
@@ -136,6 +141,7 @@ def test_entity_rows_match_sqlite(tmp_path):
         {"order": "created_asc"},
         {"order": "insertion_desc"},
         {"has_thinking": True},
+        {"has_tool_calls": True},
         {"tenant_prefix": "tenant:t1:"},
         {"limit": 1},
     ],
@@ -170,3 +176,18 @@ def test_memory_rows_are_contained_by_the_context():
     other = MongoStore(db, TenantContext(tenant_id="t2", namespace_ids=frozenset({NS})))
     other.save_memory(_memory("m1", "other tenant"))
     assert mine.iter_memory_rows() == []
+
+
+def test_aggregate_reads_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        assert store.count_memories() == 4
+        assert store.count_memories(exclude_lifecycle=("forgotten",)) == 3
+        assert store.epistemic_class_counts() == {"fact": 3}
+        assert store.count_relations() == 1
+        assert store.count_entities() == 1
+        stats = store.exchange_statistics()
+        assert stats["total"] == 2
+        assert stats["with_thinking"] == 1
+        assert stats["with_tool_calls"] == 1
+        assert stats["by_agent"] == {"hermes": 2}

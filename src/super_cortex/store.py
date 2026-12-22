@@ -2438,10 +2438,15 @@ class ProvenanceStore:
         scope: str | None = None,
         tenant_id: str | None = None,
         include_legacy: bool = False,
+        text_any_of: tuple[str, ...] | None = None,
         order: str = "created_desc",
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Plain memory rows with ``metadata`` parsed from its JSON column."""
+        """Plain memory rows with ``metadata`` parsed from its JSON column.
+
+        ``text_any_of`` keeps rows whose text contains any of the substrings
+        (ASCII case-insensitive, matching SQL ``LIKE``).
+        """
         query = (
             "SELECT id, source_id, text, epistemic_class, memory_type, lifecycle_status, "
             "content_hash, namespace, metadata_json, created_at, updated_at FROM memories"
@@ -2467,12 +2472,16 @@ class ProvenanceStore:
             else:
                 clauses.append("json_extract(metadata_json, '$.tenant_id') = ?")
             params.append(tenant_id)
+        if text_any_of:
+            clauses.append("(" + " OR ".join("text LIKE ?" for _ in text_any_of) + ")")
+            params.extend(f"%{pattern}%" for pattern in text_any_of)
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += {
             "created_desc": " ORDER BY created_at DESC",
             "created_asc": " ORDER BY created_at ASC, id ASC",
             "insertion": " ORDER BY rowid ASC",
+            "insertion_desc": " ORDER BY rowid DESC",
         }[order]
         if limit is not None:
             query += " LIMIT ?"
@@ -2503,19 +2512,25 @@ class ProvenanceStore:
             })
         return out
 
-    def iter_relation_rows(self, *, order: str = "insertion") -> list[dict[str, Any]]:
+    def iter_relation_rows(
+        self, *, order: str = "insertion", limit: int | None = None
+    ) -> list[dict[str, Any]]:
         """Plain relation rows with ``evidence_links`` parsed."""
         query = (
             "SELECT relation_id, subject, predicate, object, confidence, "
             "evidence_links_json, created_at FROM relations"
         )
-        query += (
-            " ORDER BY created_at ASC, relation_id ASC"
-            if order == "created_asc"
-            else " ORDER BY rowid ASC"
-        )
+        query += {
+            "created_asc": " ORDER BY created_at ASC, relation_id ASC",
+            "insertion": " ORDER BY rowid ASC",
+            "insertion_desc": " ORDER BY rowid DESC",
+        }[order]
+        params: list[Any] = []
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(int(limit))
         with self._get_conn() as conn:
-            rows = conn.execute(query).fetchall()
+            rows = conn.execute(query, params).fetchall()
         out = []
         for r in rows:
             try:
@@ -2559,6 +2574,7 @@ class ProvenanceStore:
         *,
         scope_id: str | None = None,
         has_thinking: bool = False,
+        has_tool_calls: bool = False,
         tenant_prefix: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
@@ -2576,6 +2592,11 @@ class ProvenanceStore:
             params.append(scope_id)
         if has_thinking:
             clauses.append("thinking_text != ''")
+        if has_tool_calls:
+            clauses.append(
+                "tool_calls_json IS NOT NULL AND tool_calls_json != '[]' "
+                "AND trim(tool_calls_json) != ''"
+            )
         if tenant_prefix:
             like = (
                 tenant_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -2625,6 +2646,66 @@ class ProvenanceStore:
                 "agent_id": r["agent_id"],
             })
         return out
+
+    def count_memories(self, *, exclude_lifecycle: tuple[str, ...] = ()) -> int:
+        query = "SELECT count(*) FROM memories"
+        params: list[Any] = []
+        if exclude_lifecycle:
+            placeholders = ",".join("?" for _ in exclude_lifecycle)
+            query += f" WHERE lifecycle_status NOT IN ({placeholders})"
+            params.extend(exclude_lifecycle)
+        with self._get_conn() as conn:
+            return int(conn.execute(query, params).fetchone()[0])
+
+    def count_relations(self) -> int:
+        with self._get_conn() as conn:
+            return int(conn.execute("SELECT count(*) FROM relations").fetchone()[0])
+
+    def count_entities(self) -> int:
+        with self._get_conn() as conn:
+            return int(conn.execute("SELECT count(*) FROM entities").fetchone()[0])
+
+    def epistemic_class_counts(
+        self, *, exclude_lifecycle: tuple[str, ...] = ("forgotten",)
+    ) -> dict[str, int]:
+        """Memory count per epistemic class, optionally skipping lifecycles."""
+        query = "SELECT epistemic_class, count(*) FROM memories"
+        params: list[Any] = []
+        if exclude_lifecycle:
+            placeholders = ",".join("?" for _ in exclude_lifecycle)
+            query += f" WHERE lifecycle_status NOT IN ({placeholders})"
+            params.extend(exclude_lifecycle)
+        query += " GROUP BY epistemic_class"
+        with self._get_conn() as conn:
+            return {
+                str(row[0]): int(row[1]) for row in conn.execute(query, params).fetchall()
+            }
+
+    def exchange_statistics(self) -> dict[str, Any]:
+        """Exchange totals plus how many carry thoughts, tool calls and per agent."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT count(*),
+                       count(CASE WHEN thinking_text IS NOT NULL
+                                   AND trim(thinking_text) != '' THEN 1 END),
+                       count(CASE WHEN tool_calls_json IS NOT NULL
+                                   AND tool_calls_json != '[]'
+                                   AND trim(tool_calls_json) != '' THEN 1 END)
+                FROM exchanges
+                """
+            ).fetchone()
+            by_agent = dict(
+                conn.execute(
+                    "SELECT agent_id, count(*) FROM exchanges GROUP BY agent_id"
+                ).fetchall()
+            )
+        return {
+            "total": int(row[0]),
+            "with_thinking": int(row[1]),
+            "with_tool_calls": int(row[2]),
+            "by_agent": by_agent,
+        }
 
 
 # Convenient alias
