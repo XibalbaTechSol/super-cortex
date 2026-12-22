@@ -8,6 +8,7 @@ source of truth yet.
 
 from .config import MongoConfig
 from .control_plane import ControlPlaneRepository
+from .engine_store import MongoEngineStore
 from .fleet_repository import FleetRepository
 from .provenance import ProvenanceEvent, ProvenanceRepository
 from .repository import MemoryRepository
@@ -27,6 +28,7 @@ __all__ = [
     "IndexSpec",
     "MemoryRepository",
     "MongoConfig",
+    "MongoEngineStore",
     "MongoStore",
     "ProvenanceEvent",
     "ProvenanceRepository",

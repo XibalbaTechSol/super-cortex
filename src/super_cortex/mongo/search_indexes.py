@@ -226,3 +226,30 @@ def ensure_atlas_indexes(
             if name not in desired:
                 target.drop_search_index(name)
     return created
+
+
+# -- engine store text indexes ---------------------------------------------------------------
+# ``MongoEngineStore`` keeps the SQLite FTS5 token stream beside each row so it
+# can reproduce BM25 in Python; these are the server-side Atlas Search
+# equivalents for the same text. Indexes are per collection, so there is one
+# for chunks and one for memories.
+
+ENGINE_CHUNK_TEXT_INDEX = SearchIndex(
+    name="engine_chunk_text",
+    text_path="content",
+    filter_fields=("tenant_id", "namespace_id", "doc_id", "model_key"),
+)
+
+ENGINE_MEMORY_TEXT_INDEX = SearchIndex(
+    name="engine_memory_text",
+    text_path="content",
+    filter_fields=("tenant_id", "namespace_id", "status", "kind", "memory_type", "model_key"),
+)
+
+
+def engine_search_indexes() -> dict[str, SearchIndex]:
+    """Atlas Search definitions for the engine store, keyed by collection."""
+    return {
+        "engine_chunks": ENGINE_CHUNK_TEXT_INDEX,
+        "engine_memories": ENGINE_MEMORY_TEXT_INDEX,
+    }
