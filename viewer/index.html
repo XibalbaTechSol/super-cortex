@@ -3492,9 +3492,10 @@
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-secondary-container text-base">smart_toy</span>
             <span class="font-bold text-white text-xs uppercase tracking-wider">Connected AI Agent Fleet</span>
+            <span id="agents-ontology-badge" class="text-[9px] px-1.5 py-0.5 bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 uppercase">ONTOLOGY v0.7</span>
             <span id="agents-tenant-label" class="text-[9px] px-1.5 py-0.5 bg-secondary-container/10 border border-secondary-container/30 text-secondary-container uppercase">WORKSPACE</span>
           </div>
-          <span class="text-[10px] text-outline">AUTO-DISCOVERED VIA MCP</span>
+          <span class="text-[10px] text-outline">ERC-8004 CREDENTIALS · TENANT SCOPED</span>
         </div>
 
         <div class="overflow-x-auto">
@@ -3502,6 +3503,7 @@
             <thead>
               <tr class="border-b border-outline-variant/30 text-[10px] text-outline uppercase bg-surface-container-low">
                 <th class="p-2">Agent ID / DID</th>
+                <th class="p-2">ERC-8004 Passport</th>
                 <th class="p-2">Name</th>
                 <th class="p-2">Tenant</th>
                 <th class="p-2">Client Type</th>
@@ -13923,8 +13925,14 @@
           || headerAgentsById.get(String(scopeId).replace(/^agent:/, ''));
         const did = scopeDid(scopeId);
         const mems = agent && typeof agent.memories === 'number' ? agent.memories : null;
-        const subtitle = did
-          ? `${did.substring(0, 26)}${did.length > 26 ? '…' : ''}`
+        const passport = agent && (agent.erc8004 || (Array.isArray(agent.erc8004_identities) ? agent.erc8004_identities[0] : null));
+        const didClass = agent && agent.did_class ? agent.did_class : (did && did.startsWith('did:integrity:agent:') ? 'SubjectId' : (did ? 'LegacyKeyId' : ''));
+        const subtitleParts = [];
+        if (did) subtitleParts.push(`${did.substring(0, 22)}${did.length > 22 ? '…' : ''}`);
+        if (didClass) subtitleParts.push(didClass);
+        if (passport && passport.token_id) subtitleParts.push(`#${passport.token_id}`);
+        const subtitle = subtitleParts.length
+          ? subtitleParts.join(' · ')
           : (scope.description || (isShared ? 'Collective memory pool' : 'Single agent workspace'));
         rows.push({
           scopeId,
@@ -16943,6 +16951,7 @@
 
     async function loadAgents() {
       const label = document.getElementById('agents-tenant-label');
+      const ontBadge = document.getElementById('agents-ontology-badge');
       try {
         const resp = await fetch('/api/agents');
         if (resp.ok) {
@@ -16950,6 +16959,7 @@
           const agents = data.agents || [];
           const workspace = data.tenant_id || data.primary_profile_id || '';
           if (label && workspace) label.innerText = workspace;
+          if (ontBadge && data.ontology_version) ontBadge.innerText = `ONTOLOGY v${data.ontology_version}`;
           renderAgentsTable(agents);
           return;
         }
@@ -16970,7 +16980,7 @@
       tbody.innerHTML = '';
 
       if (!agents.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="p-4 text-center text-outline text-[11px]">
+        tbody.innerHTML = `<tr><td colspan="9" class="p-4 text-center text-outline text-[11px]">
           ${escapeHtml(emptyMessage || 'No agents are registered for this workspace yet.')}
         </td></tr>`;
         return;
@@ -16979,11 +16989,32 @@
       agents.forEach(a => {
         const tr = document.createElement('tr');
         tr.className = "hover:bg-surface-container-low/50 transition-colors";
+        const didClass = a.did_class || (a.did && String(a.did).startsWith('did:integrity:agent:') ? 'SubjectId' : (a.did ? 'LegacyKeyId' : ''));
+        const didClassBadge = didClass
+          ? `<span class="text-[8px] px-1 py-0.5 border ${didClass === 'SubjectId' ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10'}">${escapeHtml(didClass)}</span>`
+          : '';
+        const creds = Array.isArray(a.erc8004_identities) && a.erc8004_identities.length
+          ? a.erc8004_identities
+          : (a.erc8004 ? [a.erc8004] : []);
+        const ercHtml = creds.length === 0
+          ? `<span class="text-[10px] text-outline">None</span>`
+          : creds.map(c => {
+              const st = String(c.binding_state || 'BindingPending');
+              const cls = st === 'BindingVerified'
+                ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                : (st === 'BindingRevoked' ? 'text-rose-300 border-rose-500/40 bg-rose-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10');
+              const link = Number(c.chain_id) === 84532 && c.registry
+                ? `<a href="https://sepolia.basescan.org/token/${encodeURIComponent(c.registry)}?a=${encodeURIComponent(c.token_id)}" target="_blank" rel="noopener noreferrer" class="text-cyan-300 hover:underline">#${escapeHtml(c.token_id)}</a>`
+                : `<span>#${escapeHtml(c.token_id)}</span>`;
+              const title = `Registry: ${c.registry || ''} | Custody: ${c.nft_owner || 'not reported'} | Verified: ${c.verified_at || 'not reported'}`;
+              return `<div class="flex items-center gap-1 whitespace-nowrap" title="${escapeHtml(title)}">${link}<span class="text-[9px] text-outline">c${escapeHtml(c.chain_id)}</span><span class="text-[8px] px-1 border ${cls}">${escapeHtml(st.replace('Binding', ''))}</span></div>`;
+            }).join('');
         tr.innerHTML = `
           <td class="p-2 font-bold text-primary">
-            <div>${escapeHtml(a.agent_id || '')}</div>
+            <div class="flex items-center gap-1.5">${escapeHtml(a.agent_id || '')} ${didClassBadge}</div>
             ${a.did ? `<div class="text-[9px] text-outline font-mono truncate max-w-[220px]" title="${escapeHtml(a.did)}">${escapeHtml(a.did)}</div>` : ''}
           </td>
+          <td class="p-2 font-mono text-[10px]">${ercHtml}</td>
           <td class="p-2 text-white">${escapeHtml(a.name || '')}</td>
           <td class="p-2 font-mono text-[10px] text-amber-300">${escapeHtml(a.tenant_id || '')}</td>
           <td class="p-2 text-neutral-400 font-mono text-[11px]">${escapeHtml(a.client_type || '')}</td>
@@ -20752,49 +20783,29 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
     };
 
     window.generateAgent0PassportPreview = function() {
-      const name = (document.getElementById('passport-input-name') || {}).value || 'Super-Cortex Sovereign Memory Agent';
-      const chainId = (document.getElementById('passport-input-chain') || {}).value || '84532';
-      const did = (document.getElementById('passport-input-did') || {}).value || 'did:integrity:b1a72980e8e45e97c7b92982a89b1963e470b45fa955c9bd245f046e1e32e39a';
-      const actor = (document.getElementById('passport-input-actor') || {}).value || '0xb1a7000000000000000000000000000000000001';
+      const name = (document.getElementById('passport-input-name') || {}).value || '';
+      const chainId = Number((document.getElementById('passport-input-chain') || {}).value || '84532');
+      const did = (document.getElementById('passport-input-did') || {}).value || '';
+      const actor = (document.getElementById('passport-input-actor') || {}).value || '';
+      const registry = '0x8004A818BFB912233c491871b3d84c89A494BD9e';
 
       const passport = {
         "@context": [
           "https://www.w3.org/ns/did/v1",
-          "https://erc8004.org/schemas/agent-v1.jsonld"
+          "https://ontology.xibalba.solutions/context/integrity.jsonld"
         ],
-        "id": did,
-        "name": name,
-        "description": "Autonomous AI Agent with cryptographic DID and SovereignActor wallet containment.",
-        "registrations": [
-          {
-            "standard": "ERC-8004",
-            "caip10": `eip155:${chainId}:${actor}`,
-            "verified": true,
-            "blockNumber": 18452000
-          }
-        ],
-        "services": [
-          {
-            "id": `${did}#a2a`,
-            "type": "Agent0Messenger",
-            "serviceEndpoint": "https://a2a.integrity.xibalba.io/v1"
-          },
-          {
-            "id": `${did}#mcp`,
-            "type": "ModelContextProtocol",
-            "serviceEndpoint": "https://mcp.integrity.xibalba.io/v1"
-          },
-          {
-            "id": `${did}#did-backlink`,
-            "type": "DIDServiceVerification",
-            "serviceEndpoint": did
-          }
-        ],
-        "actor": {
-          "address": actor,
-          "confined": true,
-          "policy": "BCC-OPA-STRICT"
-        }
+        "ontologyVersion": "0.7.0",
+        "type": "xb:Erc8004Identity",
+        "hasSubject": did || "<did:integrity:agent:...>",
+        "didClass": did.startsWith('did:integrity:agent:') ? 'xb:SubjectId' : (did ? 'xb:LegacyKeyId' : '<unset>'),
+        "name": name || "<display name>",
+        "erc8004Registry": registry,
+        "chainId": chainId,
+        "erc8004TokenId": "<token id from registry>",
+        "bindingState": "xb:BindingPending",
+        "nftOwner": actor || "<token custody address>",
+        "agentWallet": actor || "<agent wallet address>",
+        "registrationSha256": "<64 lowercase hex digest>"
       };
 
       const pre = document.getElementById('passport-json-preview');

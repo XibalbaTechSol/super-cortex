@@ -409,7 +409,61 @@ def create_app(
             await broadcast_event("scope_created", res)
             return JSONResponse(res)
 
+    _erc8004_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+    _erc8004_ttl = 60.0
+
+    def _fetch_oracle_erc8004(dids: list[str]) -> dict[str, dict[str, Any] | None]:
+        """Fetch ERC-8004 passport bindings by DID from the Integrity Oracle (TTL-cached)."""
+        import time as _t
+        import urllib.parse
+        import urllib.request
+        from concurrent.futures import ThreadPoolExecutor
+
+        oracle_url = (
+            os.environ.get("INTEGRITY_ORACLE_URL")
+            or os.environ.get("ORACLE_URL")
+            or "https://integrity-oracle.onrender.com"
+        ).rstrip("/")
+        now = _t.monotonic()
+        result: dict[str, dict[str, Any] | None] = {}
+        missing: list[str] = []
+        for d in dids:
+            if not d or not str(d).startswith("did:integrity:"):
+                continue
+            cached = _erc8004_cache.get(d)
+            if cached is not None and (now - cached[0]) < _erc8004_ttl:
+                result[d] = cached[1]
+            else:
+                missing.append(d)
+        if missing:
+            def _one(d: str) -> tuple[str, dict[str, Any] | None]:
+                try:
+                    url = f"{oracle_url}/v1/agent/{urllib.parse.quote(d, safe='')}/erc8004"
+                    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+                    with urllib.request.urlopen(req, timeout=2.5) as resp:  # noqa: S310
+                        if getattr(resp, "status", 200) != 200:
+                            return d, None
+                        data = json.loads(resp.read().decode("utf-8"))
+                        if isinstance(data, dict) and data.get("agent_token_id") is not None:
+                            return d, data
+                        return d, None
+                except Exception:
+                    return d, None
+
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(missing)))) as pool:
+                for d, binding in pool.map(_one, missing):
+                    _erc8004_cache[d] = (now, binding)
+                    result[d] = binding
+        return result
+
     async def api_agents(request: Request) -> JSONResponse:
+        from .identity_ontology import (
+            IdentityOntologyError,
+            did_class_for,
+            normalize_erc8004_credential,
+            validate_erc8004_binding,
+        )
+
         identity = _identity(request)
         # In hosted mode the workspace comes from the authenticated identity,
         # never a constant: a hardcoded profile id made every agent appear to
@@ -429,17 +483,42 @@ def create_app(
                 aid = str(s.get("agent_id") or "")
                 if aid:
                     sess_counts[aid] = sess_counts.get(aid, 0) + 1
-            enriched = []
+            visible_rows = []
+            dids_to_lookup: list[str] = []
             for a in raw_agents:
-                aid = str(a.get("agent_id") or "")
-                # Rows registered before identity columns existed are not
-                # another tenant's: they are unclaimed and shown to the
-                # signed-in workspace. A row stamped with a different tenant
-                # stays out.
                 row_tenant = a.get("tenant_id")
                 if identity and row_tenant and row_tenant != workspace_id \
                         and not _legacy_visible(identity):
                     continue
+                visible_rows.append(a)
+                d = a.get("did")
+                if d and str(d).startswith("did:integrity:"):
+                    dids_to_lookup.append(str(d))
+            oracle_erc8004 = await asyncio.to_thread(_fetch_oracle_erc8004, list(dict.fromkeys(dids_to_lookup))) if dids_to_lookup else {}
+            enriched = []
+            for a in visible_rows:
+                aid = str(a.get("agent_id") or "")
+                did_str = str(a.get("did") or "")
+                row_tenant = a.get("tenant_id")
+                merged_creds: dict[tuple[str, int, str], dict[str, Any]] = {}
+                stored_creds = a.get("erc8004_identities")
+                if isinstance(stored_creds, list):
+                    for raw_c in stored_creds:
+                        norm = normalize_erc8004_credential(raw_c, source="stored")
+                        if norm is not None:
+                            merged_creds[(norm["registry"].lower(), norm["chain_id"], norm["token_id"])] = norm
+                if did_str and oracle_erc8004.get(did_str):
+                    norm = normalize_erc8004_credential(oracle_erc8004[did_str], source="oracle")
+                    if norm is not None:
+                        merged_creds[(norm["registry"].lower(), norm["chain_id"], norm["token_id"])] = norm
+                erc8004_list = sorted(
+                    merged_creds.values(),
+                    key=lambda c: (c["chain_id"], int(c["token_id"]) if c["token_id"].isdigit() else 0, c["token_id"]),
+                )
+                primary_erc8004 = next(
+                    (c for c in erc8004_list if c["binding_state"] == "BindingVerified"),
+                    erc8004_list[0] if erc8004_list else None,
+                )
                 enriched.append({
                     **a,
                     "tenant_id": row_tenant or workspace_id,
@@ -452,11 +531,16 @@ def create_app(
                     "store_access": "writable",
                     "agent_name": a.get("name"),
                     "device_name": a.get("client_type"),
+                    "did_class": did_class_for(did_str) if did_str else None,
+                    "ontology_version": "0.7.0",
+                    "erc8004_identities": erc8004_list,
+                    "erc8004": primary_erc8004,
                 })
             return JSONResponse({
                 "agents": enriched,
                 "tenant_id": workspace_id,
-                "oracle_reachable": True,
+                "ontology_version": "0.7.0",
+                "oracle_reachable": bool(oracle_erc8004) or not dids_to_lookup,
                 "primary_profile_id": workspace_id,
             })
         elif request.method == "POST":
@@ -467,6 +551,20 @@ def create_app(
                 return JSONResponse({"error": "agent_id and name are required"}, status_code=400)
             did = body.get("did") or body.get("agent_did")
             tenant_id = body.get("tenant_id") or (identity["tenant_id"] if identity else None)
+            raw_erc = body.get("erc8004_identities")
+            if raw_erc is None and isinstance(body.get("erc8004"), dict):
+                raw_erc = [body["erc8004"]]
+            validated_erc: list[dict[str, Any]] = []
+            if isinstance(raw_erc, list) and did:
+                try:
+                    for item in raw_erc:
+                        if isinstance(item, dict):
+                            validated_erc.append(validate_erc8004_binding(item, subject_did=str(did)))
+                except IdentityOntologyError as exc:
+                    return JSONResponse(
+                        {"error": str(exc), "conforms": False, "shape": "erc8004-binding"},
+                        status_code=422,
+                    )
             try:
                 res = cortex.register_agent(
                     agent_id=agent_id,
@@ -481,6 +579,11 @@ def create_app(
                     {"error": str(exc), "conforms": False, "shape": "agent-registration"},
                     status_code=422,
                 )
+            if validated_erc:
+                res["erc8004_identities"] = validated_erc
+                res["erc8004"] = validated_erc[0]
+            res["ontology_version"] = "0.7.0"
+            res["did_class"] = did_class_for(did) if did else None
             await broadcast_event("agent_registered", res)
             return JSONResponse(res)
 
