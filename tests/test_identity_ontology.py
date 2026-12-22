@@ -7,8 +7,10 @@ import pytest
 from super_cortex.identity_ontology import (
     IdentityOntologyError,
     canonical_did,
+    did_class_for,
     normalize_registration,
     validate_agent_registration,
+    validate_erc8004_binding,
     validate_membership_projection,
 )
 
@@ -95,4 +97,39 @@ def test_unknown_surface_is_rejected():
             [{"did": SUBJECT_DID, "display_name": "hermes"}],
             tenant=TENANT,
             surface="somewhere",
+        )
+
+
+def test_did_class_for_distinguishes_subject_and_legacy():
+    assert did_class_for(SUBJECT_DID) == "SubjectId"
+    assert did_class_for(KEY_DID) == "LegacyKeyId"
+
+
+def test_erc8004_binding_conforms_when_verified_with_timestamp():
+    norm = validate_erc8004_binding(
+        {
+            "chain_id": 84532,
+            "identity_registry_address": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+            "agent_token_id": "11428",
+            "binding_status": "verified",
+            "verified_at": "2026-12-19T21:24:26Z",
+            "nft_owner_address": "0x3a2eb29da70fac3222acd703bebdc6241854eeed",
+            "registration_sha256": "c" * 64,
+        },
+        subject_did=SUBJECT_DID,
+    )
+    assert norm["token_id"] == "11428"
+    assert norm["binding_state"] == "BindingVerified"
+
+
+def test_erc8004_binding_rejects_verified_without_timestamp():
+    with pytest.raises(IdentityOntologyError, match="erc8004-binding"):
+        validate_erc8004_binding(
+            {
+                "chain_id": 84532,
+                "registry": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+                "token_id": "11428",
+                "binding_state": "BindingVerified",
+            },
+            subject_did=SUBJECT_DID,
         )
