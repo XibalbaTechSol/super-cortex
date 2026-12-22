@@ -101,7 +101,9 @@ class MongoStore:
         self._relations = db["relations"]
         self._exchanges = db["exchanges"]
         self._scopes = db["scopes"]
-        self._agents = db["agents"]
+        self._agents = db["runtime_agents"]
+        self._workflow_definitions = db["workflow_definitions"]
+        self._workflow_runs = db["workflow_runs"]
         self._providers = db["providers"]
         self._tenants = db["tenants"]
         self._tenant_keys = db["tenant_keys"]
@@ -1322,3 +1324,157 @@ class MongoStore:
             "scopes": key.get("scopes") or [],
             "rate_limit_rpm": key.get("rate_limit_rpm", 60),
         }
+    # -- workflow definitions and runs -----------------------------------------------------
+
+    def save_workflow_definition(self, defn: dict[str, Any]) -> dict[str, Any]:
+        """Upsert a workflow definition; created_at is insert-only."""
+        now = utc_now_iso()
+        workflow_id = str(defn["workflow_id"])
+        self._workflow_definitions.update_one(
+            self._ctx.query_filter({"workflow_id": workflow_id}),
+            {
+                "$set": {
+                    "name": str(defn.get("name") or workflow_id),
+                    "description": str(defn.get("description") or ""),
+                    "definition": defn,
+                    "bound_scopes": list(defn.get("bound_scopes") or []),
+                    "enforcement_mode": str(defn.get("enforcement_mode") or "escalate"),
+                    "updated_at": now,
+                },
+                "$setOnInsert": {
+                    "namespace_id": self._default_namespace,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": now,
+                },
+            },
+            upsert=True,
+        )
+        return defn
+
+    def list_workflow_definitions(self) -> list[dict[str, Any]]:
+        """List definitions in the caller's scope, most recently updated first."""
+        cursor = self._workflow_definitions.find(self._ctx.scope_filter(), {"_id": 0}).sort(
+            "updated_at", -1
+        )
+        return [document["definition"] for document in cursor]
+
+    def get_workflow_definition(self, workflow_id: str) -> dict[str, Any] | None:
+        document = self._workflow_definitions.find_one(
+            self._ctx.query_filter({"workflow_id": workflow_id}), {"_id": 0}
+        )
+        return document["definition"] if document else None
+
+    def delete_workflow_definition(self, workflow_id: str) -> bool:
+        result = self._workflow_definitions.delete_one(
+            self._ctx.query_filter({"workflow_id": workflow_id})
+        )
+        return result.deleted_count > 0
+
+    def get_bound_workflows_for_scope(self, scope: str) -> list[dict[str, Any]]:
+        target = str(scope or "shared").strip()
+        matched: list[dict[str, Any]] = []
+        for definition in self.list_workflow_definitions():
+            for pattern in (str(s).strip() for s in (definition.get("bound_scopes") or [])):
+                if pattern == target or pattern in {"all", "*"}:
+                    matched.append(definition)
+                    break
+                if pattern.endswith("*") and target.startswith(pattern[:-1]):
+                    matched.append(definition)
+                    break
+        return matched
+
+    def record_workflow_run(
+        self, result: dict[str, Any], *, actor: str = "workflow_engine"
+    ) -> dict[str, Any]:
+        """Store a run (replacing any prior record) and anchor it in the chain."""
+        run_id = str(result["run_id"])
+        workflow_id = str(result["workflow_id"])
+        target_id = str(result.get("target_id") or "")
+        scope = str(result.get("scope") or "shared")
+        verdict = str(result.get("verdict") or "VERIFIED_INTENT")
+        cie_score = float(result.get("cie_score") or 0.0)
+        governance = str(result.get("governance_decision") or "ALLOW")
+        receipt_hash = str(result.get("receipt_hash") or "")
+        created_at = str(result.get("created_at") or utc_now_iso())
+
+        # INSERT OR REPLACE: the whole document is rewritten, so a rerun with
+        # the same id never leaves stale fields behind.
+        self._workflow_runs.replace_one(
+            self._ctx.query_filter({"run_id": run_id}),
+            {
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "target_id": target_id,
+                "scope": scope,
+                "verdict": verdict,
+                "cie_score": cie_score,
+                "governance_decision": governance,
+                "result": result,
+                "receipt_hash": receipt_hash,
+                "tenant_id": self._ctx.tenant_id,
+                "namespace_id": self._default_namespace,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": created_at,
+                "updated_at": created_at,
+            },
+            upsert=True,
+        )
+
+        self.append_event(
+            actor=actor,
+            transition="workflow_intent_audit",
+            payload={
+                "run_id": run_id,
+                "workflow_id": workflow_id,
+                "target_id": target_id,
+                "scope": scope,
+                "verdict": verdict,
+                "cie_score": cie_score,
+                "governance_decision": governance,
+                "receipt_hash": receipt_hash,
+            },
+            timestamp=created_at,
+        )
+        return result
+
+    def list_workflow_runs(
+        self, *, limit: int = 50, scope: str | None = None
+    ) -> list[dict[str, Any]]:
+        """List runs newest first, optionally narrowed to one scope."""
+        extra = {"scope": scope} if scope and scope != "all" else None
+        cursor = (
+            self._workflow_runs.find(self._ctx.query_filter(extra), {"_id": 0})
+            .sort("created_at", -1)
+            .limit(int(limit))
+        )
+        return [document["result"] for document in cursor]
+
+    def record_workflow_run_signoff(
+        self,
+        run_id: str,
+        *,
+        verdict: str,
+        reviewer: str = "auditor",
+        note: str = "",
+    ) -> dict[str, Any] | None:
+        """Attach a human-in-the-loop sign-off to an existing run."""
+        rid = str(run_id or "").strip()
+        if not rid:
+            return None
+        document = self._workflow_runs.find_one(
+            self._ctx.query_filter({"run_id": rid}), {"_id": 0, "result": 1}
+        )
+        if document is None or not isinstance(document.get("result"), dict):
+            return None
+        payload = document["result"]
+        signoff = {
+            "verdict": str(verdict).lower().strip(),
+            "reviewer": str(reviewer or "auditor").strip(),
+            "note": str(note or "").strip(),
+            "signed_at": utc_now_iso(),
+        }
+        payload["hitl_signoff"] = signoff
+        self._workflow_runs.update_one(
+            self._ctx.query_filter({"run_id": rid}), {"$set": {"result": payload}}
+        )
+        return signoff
