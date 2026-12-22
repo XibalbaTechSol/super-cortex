@@ -28,46 +28,24 @@ def extract_reasoning_trajectories(
     """
     results: list[dict[str, Any]] = []
 
-    with store._get_conn() as conn:
-        query = """
-            SELECT 
-                exchange_id, session_id, prompt_text, prompt_hash,
-                response_text, response_hash, thinking_text, tool_calls_json,
-                context_hashes_json, turn_hash, parent_hash, created_at,
-                scope_id, agent_id
-            FROM exchanges
-        """
-        params: list[Any] = []
-        if scope != "all":
-            query += " WHERE scope_id = ?"
-            params.append(scope)
+    rows = store.iter_exchange_rows(
+        scope_id=None if scope == "all" else scope, order="created_asc"
+    )
+    for d in rows:
+        d["tool_calls"] = d["tool_calls"] or []
+        d["context_hashes"] = d["context_hashes"] or []
 
-        query += " ORDER BY created_at ASC"
-        rows = conn.execute(query, params).fetchall()
+        # Compute quality/reward score r in [0.0, 1.0]
+        score = 0.2
+        if d.get("thinking_text") and len(d["thinking_text"].strip()) > 10:
+            score += 0.35
+        if len(d.get("response_text", "").strip()) > 20:
+            score += 0.25
+        if d["tool_calls"]:
+            score += 0.20
+        d["reward_score"] = round(min(1.0, score), 4)
 
-        for r in rows:
-            d = dict(r)
-            try:
-                d["tool_calls"] = json.loads(d["tool_calls_json"]) if d["tool_calls_json"] else []
-            except Exception:
-                d["tool_calls"] = []
-
-            try:
-                d["context_hashes"] = json.loads(d["context_hashes_json"]) if d["context_hashes_json"] else []
-            except Exception:
-                d["context_hashes"] = []
-
-            # Compute quality/reward score r in [0.0, 1.0]
-            score = 0.2
-            if d.get("thinking_text") and len(d["thinking_text"].strip()) > 10:
-                score += 0.35
-            if len(d.get("response_text", "").strip()) > 20:
-                score += 0.25
-            if d["tool_calls"]:
-                score += 0.20
-            d["reward_score"] = round(min(1.0, score), 4)
-
-            results.append(d)
+        results.append(d)
 
     return results
 

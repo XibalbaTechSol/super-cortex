@@ -1,0 +1,172 @@
+"""Parity of the analytics/export read API between the SQLite and Mongo stores.
+
+These are the plain row iterators the inference, graph, trajectory and OTLP
+modules used to build by hand from raw SQL connections.
+"""
+
+from __future__ import annotations
+
+import mongomock
+import pytest
+
+from super_cortex.models import MemoryRecord
+from super_cortex.mongo import MongoStore, TenantContext
+from super_cortex.mongo.schema import ensure_collections
+from super_cortex.store import ProvenanceStore
+
+NS = "ns1"
+
+
+def _db():
+    db = mongomock.MongoClient()["test"]
+    ensure_collections(db, with_validators=False)
+    return db
+
+
+def _ctx() -> TenantContext:
+    return TenantContext(tenant_id="t1", namespace_ids=frozenset({NS}))
+
+
+def _stores(tmp_path):
+    return ProvenanceStore(tmp_path / "provenance.db", hosted=False), MongoStore(
+        _db(), _ctx()
+    )
+
+
+def _memory(
+    mid: str,
+    text: str,
+    *,
+    scope: str = "shared",
+    tenant: str | None = None,
+    lifecycle: str = "active",
+    source_id: str = "src:test",
+    created: str = "2026-01-01T00:00:00+00:00",
+) -> MemoryRecord:
+    metadata: dict = {"scope": scope}
+    if tenant:
+        metadata["tenant_id"] = tenant
+    return MemoryRecord(
+        id=mid,
+        source_id=source_id,
+        text=text,
+        epistemic_class="fact",
+        lifecycle_status=lifecycle,
+        content_hash="a" * 64,
+        namespace=NS,
+        metadata=metadata,
+        created_at=created,
+        updated_at=created,
+    )
+
+
+def _seed(store) -> None:
+    store.save_memory(_memory("m1", "shared note", created="2026-01-01T00:00:00+00:00"))
+    store.save_memory(_memory("m2", "tenant note", scope="agent:hermes", tenant="t1",
+                              source_id="otlp:traces", created="2026-01-02T00:00:00+00:00"))
+    store.save_memory(_memory("m3", "archived note", lifecycle="archived",
+                              created="2026-01-03T00:00:00+00:00"))
+    store.save_memory(_memory("m4", "forgotten note", lifecycle="forgotten",
+                              created="2026-01-04T00:00:00+00:00"))
+    store.add_entity("Hermes", evidence_links=["m1"])
+    store.add_relation("Hermes", "uses", "backup", confidence=0.9, evidence_links=["m1"])
+    store.save_exchange("sess-1", "first prompt", "first response",
+                        thinking_text="deep thought", scope_id="agent:hermes",
+                        agent_id="hermes", created_at="2026-01-01T00:00:00+00:00")
+    store.save_exchange("sess-1", "second prompt", "second response",
+                        scope_id="agent:hermes", agent_id="hermes",
+                        created_at="2026-01-02T00:00:00+00:00")
+
+
+def _paired(tmp_path):
+    sqlite_store, mongo_store = _stores(tmp_path)
+    _seed(sqlite_store)
+    _seed(mongo_store)
+    return sqlite_store, mongo_store
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"exclude_lifecycle": ()},
+        {"exclude_lifecycle": ("forgotten",), "order": "created_desc"},
+        {"tenant_id": "t1"},
+        {"tenant_id": "t1", "include_legacy": True},
+        {"scope": "agent:hermes"},
+        {"scope": "shared"},
+        {"source_id": "otlp:traces"},
+        {"order": "created_asc"},
+        {"order": "insertion"},
+        {"limit": 2},
+    ],
+)
+def test_memory_rows_match_sqlite(tmp_path, kwargs):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    assert mongo_store.iter_memory_rows(**kwargs) == sqlite_store.iter_memory_rows(**kwargs)
+
+
+def test_relation_rows_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for order in ("insertion", "created_asc"):
+        sqlite_rows = sqlite_store.iter_relation_rows(order=order)
+        mongo_rows = mongo_store.iter_relation_rows(order=order)
+        assert len(sqlite_rows) == len(mongo_rows) == 1
+        for row in (sqlite_rows[0], mongo_rows[0]):
+            row.pop("relation_id")
+            row.pop("created_at")
+        assert mongo_rows == sqlite_rows
+        assert sqlite_store.iter_relation_rows(order=order)[0]["evidence_links"] == ["m1"]
+
+
+def test_entity_rows_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    sqlite_rows = sqlite_store.iter_entity_rows()
+    mongo_rows = mongo_store.iter_entity_rows()
+    assert len(sqlite_rows) == len(mongo_rows) == 1
+    assert mongo_rows[0]["label"] == sqlite_rows[0]["label"] == "Hermes"
+    assert mongo_rows[0]["evidence_links"] == sqlite_rows[0]["evidence_links"] == ["m1"]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"scope_id": "agent:hermes"},
+        {"order": "created_asc"},
+        {"order": "insertion_desc"},
+        {"has_thinking": True},
+        {"tenant_prefix": "tenant:t1:"},
+        {"limit": 1},
+    ],
+)
+def test_exchange_rows_match_sqlite(tmp_path, kwargs):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    fields = (
+        "session_id", "prompt_text", "prompt_hash", "response_text", "response_hash",
+        "thinking_text", "tool_calls", "context_hashes", "created_at", "scope_id", "agent_id",
+    )
+    sqlite_rows = sqlite_store.iter_exchange_rows(**kwargs)
+    mongo_rows = mongo_store.iter_exchange_rows(**kwargs)
+    assert len(mongo_rows) == len(sqlite_rows)
+    for mongo_row, sqlite_row in zip(mongo_rows, sqlite_rows):
+        assert {f: mongo_row[f] for f in fields} == {f: sqlite_row[f] for f in fields}
+
+
+def test_exchange_rows_parse_tool_calls(tmp_path):
+    sqlite_store, mongo_store = _stores(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        store.save_exchange("sess-2", "p", "r", tool_calls=[{"name": "search"}],
+                            context_hashes=["h1"])
+    for store in (sqlite_store, mongo_store):
+        row = store.iter_exchange_rows()[0]
+        assert row["tool_calls"] == [{"name": "search"}]
+        assert row["context_hashes"] == ["h1"]
+
+
+def test_memory_rows_are_contained_by_the_context():
+    db = _db()
+    mine = MongoStore(db, _ctx())
+    other = MongoStore(db, TenantContext(tenant_id="t2", namespace_ids=frozenset({NS})))
+    other.save_memory(_memory("m1", "other tenant"))
+    assert mine.iter_memory_rows() == []
