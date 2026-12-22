@@ -121,3 +121,82 @@ def test_hosted_registration_rejects_a_bad_did_with_a_reason(tmp_path, monkeypat
     body = resp.json()
     assert body["shape"] == "agent-registration"
     assert "did:integrity:agent:<26 base32>" in body["error"]
+
+
+def test_oauth_signin_derives_shield_matching_tenant_slug(tmp_path, monkeypatch):
+    client = _hosted_client(tmp_path, monkeypatch)
+    me = _signin(client, monkeypatch, "jacob.v.universe@gmail.com")
+    assert me["tenant_id"] == "jacob-v-universe-org"
+
+
+def test_api_agents_merges_shield_fleet_and_hides_undid_placeholders(tmp_path, monkeypatch):
+    import json
+    import urllib.request
+
+    monkeypatch.setenv("SHIELD_URL", "https://shield.example")
+    monkeypatch.setenv("SHIELD_TOKEN", "test-token")
+    monkeypatch.setenv("SHIELD_TENANT_ID", TENANT)
+    monkeypatch.setenv("INTEGRITY_ORACLE_URL", "https://oracle.example")
+
+    shield_payload = {
+        "tenant_id": TENANT,
+        "ontology_version": "0.7.0",
+        "agents": [
+            {
+                "agent_id": SUBJECT_DID,
+                "did": SUBJECT_DID,
+                "handle": "xibalba.hermes",
+                "display_name": "Hermes",
+                "deployment_scope": "DedicatedLocal",
+                "agent_role": "Orchestrator",
+                "erc8004_identities": [
+                    {
+                        "registry": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+                        "chain_id": 84532,
+                        "token_id": "11427",
+                        "binding_state": "BindingVerified",
+                        "verified_at": "2026-12-20T00:00:00Z",
+                    }
+                ],
+            }
+        ],
+    }
+
+    class _FakeResp:
+        status = 200
+
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=3.5):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "shield.example/api/shield/agents" in url:
+            assert f"tenant_id={TENANT}" in url
+            return _FakeResp(json.dumps(shield_payload).encode("utf-8"))
+        raise OSError("oracle not mocked")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    client = _hosted_client(tmp_path, monkeypatch)
+    me = _signin(client, monkeypatch, "jacob.v.universe@gmail.com")
+    assert me["tenant_id"] == TENANT
+
+    data = client.get("/api/agents").json()
+    assert data["tenant_id"] == TENANT
+    assert data["ontology_version"] == "0.7.0"
+    assert len(data["agents"]) == 1
+    agent = data["agents"][0]
+    assert agent["did"] == SUBJECT_DID
+    assert agent["handle"] == "xibalba.hermes"
+    assert agent["did_class"] == "SubjectId"
+    assert agent["erc8004"]["token_id"] == "11427"
+    assert agent["erc8004"]["binding_state"] == "BindingVerified"

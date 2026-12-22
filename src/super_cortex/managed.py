@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import smtplib
 import sqlite3
@@ -1188,8 +1189,36 @@ class ManagedControl:
 
         with self.db() as conn:
             row = conn.execute("SELECT * FROM accounts WHERE email=?", (norm_email,)).fetchone()
+            slug = re.sub(r"[^a-z0-9-]", "-", norm_email.split("@")[0].lower())[:28].strip("-") or "operator"
+            base_tenant = f"{slug}-org"
             if row:
                 account = dict(row)
+                shield_tenant = os.getenv("SHIELD_TENANT_ID", "").strip()
+                old_tid = str(account.get("profile_id") or "")
+                if (
+                    old_tid.startswith("t-")
+                    and shield_tenant
+                    and base_tenant == shield_tenant
+                    and not conn.execute("SELECT 1 FROM managed_tenants WHERE id=?", (base_tenant,)).fetchone()
+                    and not conn.execute("SELECT 1 FROM accounts WHERE profile_id=?", (base_tenant,)).fetchone()
+                ):
+                    conn.execute(
+                        "UPDATE accounts SET profile_id=? WHERE id=?",
+                        (base_tenant, account["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE managed_tenants SET id=? WHERE id=? AND owner_account_id=?",
+                        (base_tenant, old_tid, account["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE workspace_memberships SET tenant_id=? WHERE tenant_id=? AND account_id=?",
+                        (base_tenant, old_tid, account["id"]),
+                    )
+                    conn.execute(
+                        "UPDATE account_sessions SET tenant_id=? WHERE tenant_id=? AND account_id=?",
+                        (base_tenant, old_tid, account["id"]),
+                    )
+                    account["profile_id"] = base_tenant
                 conn.execute(
                     "UPDATE accounts SET email_verified=1, approval_status='approved', updated_at=? WHERE id=?",
                     (_now_iso(), account["id"]),
@@ -1203,7 +1232,14 @@ class ManagedControl:
                 )
             else:
                 account_id = "acc_" + uuid.uuid4().hex[:20]
-                tenant_id = "t-" + uuid.uuid4().hex
+                tenant_id = base_tenant
+                suffix = 1
+                while (
+                    conn.execute("SELECT 1 FROM managed_tenants WHERE id=?", (tenant_id,)).fetchone()
+                    or conn.execute("SELECT 1 FROM accounts WHERE profile_id=?", (tenant_id,)).fetchone()
+                ):
+                    tenant_id = f"{base_tenant}-{suffix}"
+                    suffix += 1
                 salt, digest = _password_hash(secrets.token_urlsafe(24))
                 now_iso = _now_iso()
                 conn.execute(
