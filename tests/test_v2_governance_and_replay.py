@@ -164,3 +164,27 @@ def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path) -> None:
     res_holds = runner.invoke(cli_app, ["legal-hold", "list", "--active-only", "--db", str(db_path)])
     assert res_holds.exit_code == 0, res_holds.output
     assert len(json.loads(res_holds.output)) == 1
+
+
+def test_compliance_bundle_counts_tombstoned_facts(tmp_path: Path) -> None:
+    db_path = tmp_path / "cli_v2.db"
+    store = ProvenanceStore(db_path)
+    ledger = BitemporalLedger(db_path)
+    gov = CortexGovernanceEngine(ledger)
+
+    rec = ledger.insert_fact(
+        namespace="shared",
+        subject_id="traj:demo",
+        predicate="decision",
+        object_id="approved",
+        claim_data={"text": "Erased after retention"},
+        valid_from=10,
+        tx_from=10,
+        tier="EPISODIC",
+    )
+    gov.tombstone_claim("shared", rec["fact_id"], tx_time=20, redaction_reason="retention")
+
+    bundle = export_compliance_bundle(store)
+    assert bundle["v2_governance"]["tombstoned_fact_count"] == 1
+    assert [ns["namespace"] for ns in bundle["v2_governance"]["namespaces"]] == ["shared"]
+    assert bundle["v2_governance"]["namespaces"][0]["chain_verified"] is True

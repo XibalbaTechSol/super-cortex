@@ -298,13 +298,11 @@ def export_compliance_bundle(
 
     v2_ledger = BitemporalLedger(store.db_path)
     v2_gov = CortexGovernanceEngine(v2_ledger)
-    with store._get_conn() as conn:
-        ns_rows = conn.execute(
-            "SELECT namespace, chain_head_hash, merkle_state_root, chain_seq FROM cortex_namespaces ORDER BY namespace ASC"
-        ).fetchall()
-        tombstone_count = int(
-            conn.execute("SELECT COUNT(*) AS c FROM cortex_facts WHERE status = 'TOMBSTONED'").fetchone()["c"]
-        )
+    strata = v2_ledger.strata_rows()
+    ns_rows = strata["namespaces"]
+    tombstone_count = sum(
+        int(row["cnt"]) for row in strata["tier_rows"] if str(row["status"]) == "TOMBSTONED"
+    )
     v2_namespaces = []
     for nr in ns_rows:
         ns_name = str(nr["namespace"])
