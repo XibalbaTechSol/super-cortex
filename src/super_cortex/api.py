@@ -5914,7 +5914,7 @@ em {{ color: #94a3b8; }}
         from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine
 
-        ledger = open_v2_ledger(cfg.db_path)
+        ledger = open_v2_ledger(cfg.db_path, tenant_id=tenant_id)
         gov = CortexGovernanceEngine(ledger)
         # Hosted: only namespaces owned by the caller's tenant are visible
         # (tenant:{id}:… or the bare tenant id). A caller-supplied namespace
@@ -5981,7 +5981,9 @@ em {{ color: #94a3b8; }}
         tx_time = int(body.get("tx_time") or now_ms)
         proposed_triples = body.get("proposed_triples")
 
-        ledger = open_v2_ledger(cfg.db_path)
+        ledger = open_v2_ledger(
+            cfg.db_path, tenant_id=(_identity(request) or {}).get("tenant_id")
+        )
         redactor = DeterministicPiiPhiRedactor(master_salt=str(cfg.db_path).encode("utf-8"))
         ring = BoundedStagingRing(ledger)
 
@@ -6035,7 +6037,11 @@ em {{ color: #94a3b8; }}
         valid_time = int(body.get("valid_time") if body.get("valid_time") is not None else now_ms)
         tx_time = int(body.get("tx_time") if body.get("tx_time") is not None else now_ms)
 
-        engine = SymbolicMemoryEngine(open_v2_ledger(cfg.db_path), open_vector_index(cfg.db_path))
+        request_tenant = (_identity(request) or {}).get("tenant_id")
+        engine = SymbolicMemoryEngine(
+            open_v2_ledger(cfg.db_path, tenant_id=request_tenant),
+            open_vector_index(cfg.db_path, tenant_id=request_tenant),
+        )
         res = engine.query_truth(
             namespace,
             valid_time=valid_time,
@@ -6060,7 +6066,9 @@ em {{ color: #94a3b8; }}
         tx_time = int(body.get("tx_time") or int(time.time() * 1000))
         human_signoff = bool(body.get("human_signoff", False))
 
-        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
+        gov = CortexGovernanceEngine(
+            open_v2_ledger(cfg.db_path, tenant_id=(_identity(request) or {}).get("tenant_id"))
+        )
         try:
             res = gov.promote_claim(
                 namespace,
@@ -6093,7 +6101,9 @@ em {{ color: #94a3b8; }}
         tx_time = int(body.get("tx_time") or int(time.time() * 1000))
         redaction_reason = str(body.get("redaction_reason") or "erasure_request")
 
-        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
+        gov = CortexGovernanceEngine(
+            open_v2_ledger(cfg.db_path, tenant_id=(_identity(request) or {}).get("tenant_id"))
+        )
         try:
             res = gov.tombstone_claim(
                 namespace,
@@ -6129,7 +6139,9 @@ em {{ color: #94a3b8; }}
         from .governance import CortexGovernanceEngine
 
         body = await request.json()
-        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
+        gov = CortexGovernanceEngine(
+            open_v2_ledger(cfg.db_path, tenant_id=(_identity(request) or {}).get("tenant_id"))
+        )
         verdict = gov.verify_reasoning_step(
             str(body.get("namespace") or "shared"),
             trajectory_id=str(body.get("trajectory_id") or ""),
@@ -6142,7 +6154,9 @@ em {{ color: #94a3b8; }}
         from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine
 
-        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
+        gov = CortexGovernanceEngine(
+            open_v2_ledger(cfg.db_path, tenant_id=(_identity(request) or {}).get("tenant_id"))
+        )
         if request.method == "GET":
             ns = request.query_params.get("namespace")
             active_only = request.query_params.get("active_only", "false").lower() in ("1", "true", "yes")
