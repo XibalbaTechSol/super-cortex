@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from typing import Any
+from typing import Any, Protocol
 
 DOMAIN_SMT_LEAF = b"\x00"
 DOMAIN_SMT_NODE = b"\x01"
@@ -90,49 +90,98 @@ def _bit_at(key_int: int, depth: int) -> int:
     return (key_int >> (255 - depth)) & 1
 
 
-class IncrementalStateSMT:
-    """256-bit Sparse Merkle Tree persisted in `cortex_smt_nodes`."""
+class SMTNodeStore(Protocol):
+    """Persistence for the non-empty nodes of one StateSMT.
 
-    @staticmethod
-    def _get_node(conn: sqlite3.Connection, namespace: str, depth: int, prefix_hex: str) -> bytes:
-        row = conn.execute(
+    ``set`` with ``None`` means "this node is empty again": the backends prune
+    it rather than store a default-hash document.
+    """
+
+    def get(self, namespace: str, depth: int, prefix_hex: str) -> bytes | None: ...
+
+    def set(self, namespace: str, depth: int, prefix_hex: str, digest: bytes | None) -> None: ...
+
+    def all_nodes(self, namespace: str) -> dict[tuple[int, str], bytes]: ...
+
+    def flush(self) -> None: ...
+
+
+class SqliteSMTNodeStore:
+    """``SMTNodeStore`` over the ``cortex_smt_nodes`` SQLite table."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def get(self, namespace: str, depth: int, prefix_hex: str) -> bytes | None:
+        row = self._conn.execute(
             "SELECT node_hash FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
             (namespace, depth, prefix_hex),
         ).fetchone()
         if row is None:
-            return EMPTY_HASHES[depth]
-        return bytes.fromhex(row[0] if isinstance(row, tuple) else row["node_hash"])
+            return None
+        value = row[0] if isinstance(row, tuple) else row["node_hash"]
+        return bytes.fromhex(value)
 
-    @staticmethod
-    def _set_node(
-        conn: sqlite3.Connection,
-        namespace: str,
-        depth: int,
-        prefix_hex: str,
-        node_digest: bytes,
-    ) -> None:
-        if node_digest == EMPTY_HASHES[depth]:
-            conn.execute(
+    def set(self, namespace: str, depth: int, prefix_hex: str, digest: bytes | None) -> None:
+        if digest is None:
+            self._conn.execute(
                 "DELETE FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
                 (namespace, depth, prefix_hex),
             )
         else:
-            conn.execute(
+            self._conn.execute(
                 """INSERT INTO cortex_smt_nodes (namespace, depth, prefix_hex, node_hash)
                    VALUES (?, ?, ?, ?)
                    ON CONFLICT(namespace, depth, prefix_hex)
                    DO UPDATE SET node_hash = excluded.node_hash""",
-                (namespace, depth, prefix_hex, node_digest.hex()),
+                (namespace, depth, prefix_hex, digest.hex()),
             )
+
+    def all_nodes(self, namespace: str) -> dict[tuple[int, str], bytes]:
+        rows = self._conn.execute(
+            "SELECT depth, prefix_hex, node_hash FROM cortex_smt_nodes WHERE namespace = ?",
+            (namespace,),
+        ).fetchall()
+        out: dict[tuple[int, str], bytes] = {}
+        for r in rows:
+            depth = r[0] if isinstance(r, tuple) else r["depth"]
+            prefix = r[1] if isinstance(r, tuple) else r["prefix_hex"]
+            value = r[2] if isinstance(r, tuple) else r["node_hash"]
+            out[(int(depth), str(prefix))] = bytes.fromhex(str(value))
+        return out
+
+    def flush(self) -> None:  # SQLite writes are immediate
+        return None
+
+
+class IncrementalStateSMT:
+    """256-bit Sparse Merkle Tree persisted in `cortex_smt_nodes`.
+
+    The algorithm is backend-neutral: the ``*_from`` methods take an
+    :class:`SMTNodeStore`, and the original connection-based methods delegate
+    to them through :class:`SqliteSMTNodeStore` so existing callers are
+    unchanged.
+    """
+
+    @staticmethod
+    def _store_node(
+        nodes: SMTNodeStore, namespace: str, depth: int, prefix_hex: str, digest: bytes
+    ) -> None:
+        nodes.set(namespace, depth, prefix_hex, None if digest == EMPTY_HASHES[depth] else digest)
+
+    @classmethod
+    def get_root_from(cls, nodes: SMTNodeStore, namespace: str) -> str:
+        root = nodes.get(namespace, 0, "")
+        return (root or EMPTY_HASHES[0]).hex()
 
     @classmethod
     def get_root(cls, conn: sqlite3.Connection, namespace: str) -> str:
-        return cls._get_node(conn, namespace, 0, "").hex()
+        return cls.get_root_from(SqliteSMTNodeStore(conn), namespace)
 
     @classmethod
-    def update_leaf(
+    def update_leaf_from(
         cls,
-        conn: sqlite3.Connection,
+        nodes: SMTNodeStore,
         namespace: str,
         fact_id: str,
         leaf_data: dict[str, Any] | None,
@@ -144,7 +193,7 @@ class IncrementalStateSMT:
         key_int = int.from_bytes(key_bytes, "big")
 
         curr_digest = hash_smt_leaf(leaf_data) if leaf_data is not None else EMPTY_LEAF_DIGEST
-        cls._set_node(conn, namespace, 256, _prefix_hex(key_int, 256), curr_digest)
+        cls._store_node(nodes, namespace, 256, _prefix_hex(key_int, 256), curr_digest)
 
         for depth in range(255, -1, -1):
             bit = _bit_at(key_int, depth)
@@ -152,21 +201,32 @@ class IncrementalStateSMT:
             sibling_shifted = (parent_shifted << 1) | (1 - bit)
             sib_width = (depth + 1 + 3) // 4
             sib_prefix = f"{sibling_shifted:0{sib_width}x}"
-            sibling_digest = cls._get_node(conn, namespace, depth + 1, sib_prefix)
+            sibling_digest = nodes.get(namespace, depth + 1, sib_prefix) or EMPTY_HASHES[depth + 1]
 
             if bit == 0:
                 curr_digest = hash_smt_interior(curr_digest, sibling_digest)
             else:
                 curr_digest = hash_smt_interior(sibling_digest, curr_digest)
 
-            cls._set_node(conn, namespace, depth, _prefix_hex(key_int, depth), curr_digest)
+            cls._store_node(nodes, namespace, depth, _prefix_hex(key_int, depth), curr_digest)
 
+        nodes.flush()
         return curr_digest.hex()
 
     @classmethod
-    def get_inclusion_proof(
+    def update_leaf(
         cls,
         conn: sqlite3.Connection,
+        namespace: str,
+        fact_id: str,
+        leaf_data: dict[str, Any] | None,
+    ) -> str:
+        return cls.update_leaf_from(SqliteSMTNodeStore(conn), namespace, fact_id, leaf_data)
+
+    @classmethod
+    def get_inclusion_proof_from(
+        cls,
+        nodes: SMTNodeStore,
         namespace: str,
         fact_id: str,
     ) -> dict[str, Any]:
@@ -176,17 +236,7 @@ class IncrementalStateSMT:
             raise ValueError(f"fact_id must be 64 hex chars (32 bytes), got {len(fact_id)}")
         key_int = int.from_bytes(key_bytes, "big")
 
-        # Bulk fetch all non-empty nodes for namespace in one query for O(1) lookup
-        rows = conn.execute(
-            "SELECT depth, prefix_hex, node_hash FROM cortex_smt_nodes WHERE namespace = ?",
-            (namespace,),
-        ).fetchall()
-        node_map: dict[tuple[int, str], bytes] = {}
-        for r in rows:
-            d = r[0] if isinstance(r, tuple) else r["depth"]
-            p = r[1] if isinstance(r, tuple) else r["prefix_hex"]
-            h = r[2] if isinstance(r, tuple) else r["node_hash"]
-            node_map[(int(d), str(p))] = bytes.fromhex(str(h))
+        node_map = nodes.all_nodes(namespace)
 
         non_empty_siblings: dict[str, str] = {}
         for depth in range(255, -1, -1):
@@ -208,6 +258,15 @@ class IncrementalStateSMT:
             "merkle_state_root": root_hex,
             "non_empty_siblings": non_empty_siblings,
         }
+
+    @classmethod
+    def get_inclusion_proof(
+        cls,
+        conn: sqlite3.Connection,
+        namespace: str,
+        fact_id: str,
+    ) -> dict[str, Any]:
+        return cls.get_inclusion_proof_from(SqliteSMTNodeStore(conn), namespace, fact_id)
 
     @classmethod
     def verify_inclusion_proof(

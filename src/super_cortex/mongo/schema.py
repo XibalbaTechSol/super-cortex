@@ -884,6 +884,23 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="wf_run_scope_all_created"),
         ),
     ),
+    "smt_nodes": CollectionSpec(
+        name="smt_nodes",
+        # Non-empty nodes of the v2 StateSMT. `namespace_id` is the ledger
+        # namespace (the tree's own label), scoped by the caller's tenant.
+        validator=_envelope(
+            required=("depth", "prefix_hex", "node_hash"),
+            properties={
+                "depth": {"bsonType": ["int", "long"], "minimum": 0, "maximum": 256},
+                "prefix_hex": _STRING,
+                "node_hash": {"bsonType": "binData"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("depth", 1), ("prefix_hex", 1)),
+                      name="smt_node_key", unique=True),
+        ),
+    ),
 }
 
 
