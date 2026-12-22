@@ -293,6 +293,59 @@ def test_promotion_denials_match(tmp_path):
             ledger.promote_fact(NS, fact_id, target_tier="EPISODIC", tx_time=3000)
 
 
+def test_working_memory_helpers_match(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    snapshots = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        first = _insert(ledger, subject_id="s", predicate="p", object_id="o1", tx_from=1000)
+        second = _insert(ledger, subject_id="s", predicate="p", object_id="o2", tx_from=1001)
+        _insert(
+            ledger, subject_id="s", predicate="p", object_id="o3", tx_from=1002, tier="EPISODIC"
+        )
+
+        edge = ledger.find_active_edge(NS, subject_id="s", predicate="p", exclude_object_id="o3")
+        ledger.increment_corroboration(first["fact_id"])
+        staging = sorted(ledger.list_staging_facts(NS), key=lambda row: row["fact_id"])
+        ledger.evict_staging_facts([first["fact_id"]])
+        after = sorted(ledger.list_staging_facts(NS), key=lambda row: row["fact_id"])
+
+        snapshots.append(
+            {
+                "edge": edge,
+                "staging": staging,
+                "after": after,
+                "corroboration": ledger.get_fact(first["fact_id"])["corroboration_count"],
+            }
+        )
+
+    assert snapshots[0] == snapshots[1]
+    assert snapshots[0]["edge"]["fact_id"] == second["fact_id"]
+    assert snapshots[0]["corroboration"] == 1
+    assert len(snapshots[0]["staging"]) == 2
+    assert [row["fact_id"] for row in snapshots[0]["after"]] == [second["fact_id"]]
+
+
+def test_staging_ring_matches_across_backends(tmp_path):
+    from super_cortex.staging_ring import BoundedStagingRing
+
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    reports = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        for i in range(5):
+            _insert(ledger, object_id=f"o{i}", tx_from=1000 + i)
+        ring = BoundedStagingRing(ledger, max_items=2, eviction_policy="FIFO")
+        report = ring.enforce_capacity(NS)
+        reports.append(
+            {
+                "report": report,
+                "remaining": sorted(row["fact_id"] for row in ring.list_staging(NS)),
+            }
+        )
+
+    assert reports[0] == reports[1]
+    assert reports[0]["report"].evicted_count == 3
+    assert reports[0]["report"].active_staging_count == 2
+    assert len(reports[0]["remaining"]) == 2
 def test_tombstone_matches(tmp_path):
     sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
     snapshots = []

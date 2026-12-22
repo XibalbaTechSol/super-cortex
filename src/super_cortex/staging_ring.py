@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, Protocol
 
-from .bitemporal_store import BitemporalLedger
 from .crypto_v2 import canonical_json_bytes
 
 EvictionPolicy = Literal["LRU", "LFU", "FIFO"]
+
+
+class StagingLedger(Protocol):
+    """The ledger surface the ring needs (both bitemporal backends provide it)."""
+
+    def list_staging_facts(self, namespace: str) -> list[dict[str, Any]]: ...
+
+    def evict_staging_facts(self, fact_ids: list[str]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -32,7 +39,7 @@ class BoundedStagingRing:
 
     def __init__(
         self,
-        ledger: BitemporalLedger,
+        ledger: StagingLedger,
         *,
         max_items: int = 256,
         eviction_policy: EvictionPolicy = "LRU",
@@ -45,53 +52,26 @@ class BoundedStagingRing:
         self.max_items = max_items
         self.eviction_policy: EvictionPolicy = eviction_policy
 
-    def _order_clause(self) -> str:
+    def _sort_key(self, row: dict[str, Any]) -> tuple[Any, ...]:
         if self.eviction_policy == "LRU":
-            return "COALESCE(t.last_accessed, t.time_added) ASC, f.fact_id ASC"
+            last_accessed = row["last_accessed"]
+            return (row["time_added"] if last_accessed is None else last_accessed, row["fact_id"])
         if self.eviction_policy == "LFU":
-            return "t.num_recalled ASC, f.fact_id ASC"
-        return "t.time_added ASC, f.fact_id ASC"
+            return (row["num_recalled"], row["fact_id"])
+        return (row["time_added"], row["fact_id"])
 
     def list_staging(self, namespace: str) -> list[dict]:
-        sql = f"""
-            SELECT f.fact_id, f.namespace, f.subject_id, f.predicate, f.object_id,
-                   t.tier, t.time_added, t.last_accessed, t.num_recalled, t.salience_score, t.segment_id
-            FROM cortex_facts f
-            JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-            WHERE f.namespace = ? AND f.status = 'ACTIVE' AND t.tier = 'STAGING'
-              AND COALESCE(t.segment_id, '') != 'staging:evicted'
-            ORDER BY {self._order_clause()}
-        """
-        with self.ledger._get_conn() as conn:
-            return [dict(r) for r in conn.execute(sql, (namespace,)).fetchall()]
+        rows = self.ledger.list_staging_facts(namespace)
+        return sorted(rows, key=self._sort_key)
 
     def enforce_capacity(self, namespace: str) -> EvictionReport:
         """Evict oldest/least-used `STAGING` facts until count <= `max_items`."""
-        with self.ledger._get_conn() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                rows = conn.execute(
-                    f"""SELECT f.fact_id
-                        FROM cortex_facts f
-                        JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-                        WHERE f.namespace = ? AND f.status = 'ACTIVE' AND t.tier = 'STAGING'
-                          AND COALESCE(t.segment_id, '') != 'staging:evicted'
-                        ORDER BY {self._order_clause()}""",
-                    (namespace,),
-                ).fetchall()
-                total = len(rows)
-                excess = max(0, total - self.max_items)
-                evicted_ids = [str(rows[i]["fact_id"]) for i in range(excess)]
-                if evicted_ids:
-                    placeholders = ",".join("?" for _ in evicted_ids)
-                    conn.execute(
-                        f"UPDATE cortex_fact_telemetry SET segment_id = 'staging:evicted' WHERE fact_id IN ({placeholders})",
-                        evicted_ids,
-                    )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        rows = self.list_staging(namespace)
+        total = len(rows)
+        excess = max(0, total - self.max_items)
+        evicted_ids = [str(rows[i]["fact_id"]) for i in range(excess)]
+        if evicted_ids:
+            self.ledger.evict_staging_facts(evicted_ids)
 
         trace_payload = {
             "namespace": namespace,
