@@ -414,11 +414,11 @@ def verify_replay(
 ) -> None:
     """Deterministically verify a v2 reasoning step against the event hash chain and 256-bit StateSMT."""
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     verdict = gov.verify_reasoning_step(namespace, trajectory_id=trajectory, step_index=step, event_seq=seq)
     console.print(json.dumps(verdict, indent=2))
     if not verdict.get("verified"):
@@ -440,11 +440,11 @@ def legal_hold_place(
     """Place a namespace-wide or fact-scoped legal hold."""
     import time as _time
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.place_legal_hold(
         namespace,
         reason=reason,
@@ -463,11 +463,11 @@ def legal_hold_release(
     """Release an active legal hold."""
     import time as _time
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.release_legal_hold(hold_id, tx_time=tx_time or int(_time.time() * 1000))
     console.print(json.dumps(res, indent=2))
 
@@ -480,11 +480,11 @@ def legal_hold_list(
 ) -> None:
     """List legal holds."""
     from pathlib import Path
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
     db_path = Path(db) if db else SuperCortex().store.db_path
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     holds = gov.list_legal_holds(namespace, active_only=active_only)
     console.print(json.dumps(holds, indent=2))
 

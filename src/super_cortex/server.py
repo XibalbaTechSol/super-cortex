@@ -600,12 +600,12 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         """Scrub PII/PHI/secrets and stage a reasoning thought into the v2 STAGING working-memory ring."""
         namespace = _scope(namespace).namespace  # subject scope checkpoint
         import hashlib
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .classifier import extract_triples
         from .pii_redactor import DeterministicPiiPhiRedactor
         from .staging_ring import BoundedStagingRing
 
-        ledger = BitemporalLedger(cfg.db_path)
+        ledger = open_v2_ledger(cfg.db_path)
         redactor = DeterministicPiiPhiRedactor(master_salt=str(cfg.db_path).encode("utf-8"))
         ring = BoundedStagingRing(ledger)
 
@@ -656,11 +656,11 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     ) -> str:
         """Execute Truth-Before-Popularity bitemporal query with MRA/MRU/MFU hybrid scoring."""
         namespace = _scope(namespace).namespace
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .symbolic_retrieval import SymbolicMemoryEngine
         from .tiered_vector import TieredVectorIndex
 
-        ledger = BitemporalLedger(cfg.db_path)
+        ledger = open_v2_ledger(cfg.db_path)
         vec_idx = TieredVectorIndex(cfg.db_path)
         engine = SymbolicMemoryEngine(ledger, vec_idx)
         res = engine.query_truth(
@@ -689,10 +689,10 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         """Promote a claim from STAGING->EPISODIC or EPISODIC->SEMANTIC under deterministic governance gates."""
         namespace = _scope(namespace).namespace  # subject scope checkpoint
         import time as _time
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine, PromotionPolicyError
 
-        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
         try:
             res = gov.promote_claim(
                 namespace,
@@ -717,10 +717,10 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     ) -> str:
         """Irreversibly erase a fact's content while preserving cryptographic audit commitments (gated by legal holds)."""
         namespace = _scope(namespace).namespace  # subject scope checkpoint
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine, LegalHoldViolationError
 
-        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
         try:
             res = gov.tombstone_claim(
                 namespace,
@@ -750,10 +750,10 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     ) -> str:
         """Deterministically verify a reasoning step against the event hash chain, 256-bit StateSMT, and payload commitment."""
         namespace = _scope(namespace).namespace  # subject scope checkpoint
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine
 
-        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
         res = gov.verify_reasoning_step(
             namespace,
             trajectory_id=trajectory_id,
@@ -775,10 +775,10 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
         """Place, release, or list legal holds gating TOMBSTONE erasure (`action`: place | release | list)."""
         namespace = _scope(namespace).namespace  # subject scope checkpoint
         import time as _time
-        from .bitemporal_store import BitemporalLedger
+        from .storage_backend import open_v2_ledger
         from .governance import CortexGovernanceEngine
 
-        gov = CortexGovernanceEngine(BitemporalLedger(cfg.db_path))
+        gov = CortexGovernanceEngine(open_v2_ledger(cfg.db_path))
         t = tx_time if tx_time is not None else int(_time.time() * 1000)
         act = action.strip().lower()
         if act == "place":

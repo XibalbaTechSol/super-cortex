@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .bitemporal_store import BitemporalLedger
+from .storage_backend import open_v2_ledger
 from .path_governance import PathGovernanceEngine, PathStep
 from .zep_memory import ZepTemporalMemory
 
@@ -75,7 +75,7 @@ def project_graph_lens(
         lens_id = "zep_sop"
     meta = LENS_CATALOG[lens_id]
 
-    ledger = BitemporalLedger(db_path)
+    ledger = open_v2_ledger(db_path)
     now_ms = int(time.time() * 1000) + 10_000
     active = ledger.query_truth_gate(namespace, valid_time=now_ms, tx_time=now_ms, include_superseded_as_of_tx=False)
 

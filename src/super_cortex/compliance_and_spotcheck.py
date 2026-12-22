@@ -293,10 +293,10 @@ def export_compliance_bundle(
     ]
 
     # 6. Super-Cortex v2 Dual-Plane Governance Summary (StateSMT, Legal Holds, Tombstones)
-    from .bitemporal_store import BitemporalLedger
+    from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    v2_ledger = BitemporalLedger(store.db_path)
+    v2_ledger = open_v2_ledger(getattr(store, "db_path", None))
     v2_gov = CortexGovernanceEngine(v2_ledger)
     strata = v2_ledger.strata_rows()
     ns_rows = strata["namespaces"]
