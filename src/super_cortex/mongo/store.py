@@ -586,6 +586,11 @@ class MongoStore:
             {"_id": 0, **(projection or {})},
         ).sort("seq", 1)
 
+    def delete_exchanges_for_session(self, session_id: str) -> int:
+        """Delete every exchange of a session (re-imports replace a session)."""
+        result = self._exchanges.delete_many(self._ctx.query_filter({"session_id": session_id}))
+        return int(result.deleted_count)
+
     def save_exchange(
         self,
         session_id: str,
@@ -1686,13 +1691,30 @@ class MongoStore:
             for document in cursor
         ]
 
-    def count_memories(self, *, exclude_lifecycle: tuple[str, ...] = ()) -> int:
-        extra = (
-            {"lifecycle_status": {"$nin": list(exclude_lifecycle)}}
-            if exclude_lifecycle
-            else None
-        )
-        return int(self._memories.count_documents(self._ctx.query_filter(extra)))
+    def count_memories(
+        self,
+        *,
+        exclude_lifecycle: tuple[str, ...] = (),
+        lifecycle_status: str | None = None,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
+    ) -> int:
+        """Count memories with the same lifecycle/tenant filters as the listings."""
+        extra: dict[str, Any] = {}
+        if exclude_lifecycle:
+            extra["lifecycle_status"] = {"$nin": list(exclude_lifecycle)}
+        if lifecycle_status:
+            extra["lifecycle_status"] = lifecycle_status
+        if tenant_id:
+            if include_legacy:
+                extra["$or"] = [
+                    {"metadata.tenant_id": tenant_id},
+                    {"metadata.tenant_id": {"$exists": False}},
+                    {"metadata.tenant_id": None},
+                ]
+            else:
+                extra["metadata.tenant_id"] = tenant_id
+        return int(self._memories.count_documents(self._ctx.query_filter(extra or None)))
 
     def count_relations(self) -> int:
         return int(self._relations.count_documents(self._ctx.scope_filter()))

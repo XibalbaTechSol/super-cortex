@@ -493,17 +493,14 @@ class AgentProtocolHandlers:
     async def _tool_cortex_status(self, identity, args):
         chain = self.cortex.verify_chain()
         tenant_id = (identity or {}).get("tenant_id")
-        with self.cortex.store._get_conn() as conn:
-            if identity:
-                legacy = " OR json_extract(metadata_json, '$.tenant_id') IS NULL" \
-                    if self.legacy_visible(identity) else ""
-                count = conn.execute(
-                    "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active' "
-                    f"AND (json_extract(metadata_json, '$.tenant_id') = ?{legacy})",
-                    (tenant_id,)).fetchone()[0]
-            else:
-                count = conn.execute(
-                    "SELECT COUNT(*) FROM memories WHERE lifecycle_status = 'active'").fetchone()[0]
+        if identity:
+            count = self.cortex.store.count_memories(
+                lifecycle_status="active",
+                tenant_id=tenant_id,
+                include_legacy=self.legacy_visible(identity),
+            )
+        else:
+            count = self.cortex.store.count_memories(lifecycle_status="active")
         return {"status": "online", "tenant_id": tenant_id, "memories": int(count),
                 "chain_valid": chain.get("valid", False), "event_count": chain.get("event_count", 0),
                 "head_hash": chain.get("head_hash"), "actor_did": self.cfg.actor_did,

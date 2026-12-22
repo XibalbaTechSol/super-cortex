@@ -20,6 +20,7 @@ from typing import Any
 
 from super_cortex.memory import SuperCortex
 from super_cortex.legacy_migration import migrate_legacy_cortex_databases
+from super_cortex.models import AgentRecord, ScopeRecord
 
 logger = logging.getLogger("super_cortex.importers")
 
@@ -98,25 +99,28 @@ def scan_and_import_local_sessions(
         ("agent:cursor", "Cursor IDE Scope", "cursor"),
         ("shared", "Xibalba Shared Fabric", None),
     ]
-    with cortex.store._get_conn() as conn:
-        for sid, sname, aid in required_scopes:
-            stype = "single_agent" if aid else "shared"
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO scopes (scope_id, name, scope_type, agent_id, description, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (sid, sname, stype, aid, f"Operational memory enclave for {sname}", datetime.now(timezone.utc).isoformat()),
-            )
-            if aid:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO agents (agent_id, name, default_scope_id, client_type, status, last_active_at, created_at)
-                    VALUES (?, ?, ?, ?, 'active', ?, ?)
-                    """,
-                    (aid, sname, sid, aid, datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()),
-                )
-        conn.commit()
+    for sid, sname, aid in required_scopes:
+        stype = "single_agent" if aid else "shared"
+        if cortex.store.get_scope(sid) is None:
+            cortex.store.save_scope(ScopeRecord(
+                scope_id=sid,
+                name=sname,
+                scope_type=stype,
+                agent_id=aid,
+                description=f"Operational memory enclave for {sname}",
+                created_at=datetime.now(timezone.utc).isoformat(),
+            ))
+        if aid and cortex.store.get_agent(aid) is None:
+            now = datetime.now(timezone.utc).isoformat()
+            cortex.store.save_agent(AgentRecord(
+                agent_id=aid,
+                name=sname,
+                default_scope_id=sid,
+                client_type=aid,
+                status="active",
+                last_active_at=now,
+                created_at=now,
+            ))
 
     # -------------------------------------------------------------------------
     # 1. Antigravity Brain Conversations (~/.gemini/antigravity-cli/brain/)
@@ -202,9 +206,7 @@ def scan_and_import_local_sessions(
 
                     if turns:
                         actor = "did:integrity:b1a72980e8e45e97c7b92982a89b1963e470b45fa955c9bd245f046e1e32e39a"
-                        with cortex.store._get_conn() as conn:
-                            conn.execute("DELETE FROM exchanges WHERE session_id = ?", (session_id,))
-                            conn.commit()
+                        cortex.store.delete_exchanges_for_session(session_id)
                         for p, r, th_text, tools, ttime in turns:
                             clean_prompt = p.replace("<USER_REQUEST>", "").replace("</USER_REQUEST>", "").strip()
                             clean_prompt = clean_prompt[:250] if clean_prompt else "Execute Antigravity action"
@@ -318,9 +320,7 @@ def scan_and_import_local_sessions(
 
                     if turns:
                         actor = "did:integrity:f07438ae1fb67f6ab1a21df87fb4771bead162c502c6e98cfa0bbdd7020a7e75"
-                        with cortex.store._get_conn() as conn:
-                            conn.execute("DELETE FROM exchanges WHERE session_id = ?", (session_id,))
-                            conn.commit()
+                        cortex.store.delete_exchanges_for_session(session_id)
                         for p, r, th_text, tools, ttime in turns:
                             clean_prompt = p.strip()[:250] if p else "Execute Claude Code task"
                             clean_response = r.strip()[:400] if r else "Completed task."
@@ -545,9 +545,7 @@ def scan_and_import_local_sessions(
                         turns.append((cur_prompt, cur_resp, cur_think, cur_tools, cur_time))
 
                     if turns:
-                        with cortex.store._get_conn() as conn:
-                            conn.execute("DELETE FROM exchanges WHERE session_id = ?", (session_id,))
-                            conn.commit()
+                        cortex.store.delete_exchanges_for_session(session_id)
                         for p, r, th_text, tools, ttime in turns:
                             cortex.record_exchange(
                                 session_id=session_id,

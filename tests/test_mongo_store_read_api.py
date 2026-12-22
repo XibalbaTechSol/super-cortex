@@ -210,3 +210,23 @@ def test_aggregate_reads_match_sqlite(tmp_path):
         assert stats["with_thinking"] == 1
         assert stats["with_tool_calls"] == 1
         assert stats["by_agent"] == {"hermes": 2}
+
+
+def test_count_memories_filters_match_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for kwargs in (
+        {"lifecycle_status": "active"},
+        {"lifecycle_status": "forgotten"},
+        {"tenant_id": "t1"},
+        {"tenant_id": "t1", "include_legacy": True},
+        {"lifecycle_status": "active", "tenant_id": "t1", "include_legacy": True},
+    ):
+        assert mongo_store.count_memories(**kwargs) == sqlite_store.count_memories(**kwargs)
+
+
+def test_delete_exchanges_for_session_matches_sqlite(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    for store in (sqlite_store, mongo_store):
+        assert store.delete_exchanges_for_session("sess-1") == 2
+        assert store.delete_exchanges_for_session("sess-1") == 0
+        assert store.iter_exchange_rows() == []

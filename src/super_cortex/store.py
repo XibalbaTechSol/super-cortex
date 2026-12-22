@@ -862,6 +862,12 @@ class ProvenanceStore:
         updated = self.get_memory(memory_id)
         return updated.model_dump() if updated else None
 
+    def delete_exchanges_for_session(self, session_id: str) -> int:
+        """Delete every exchange of a session (re-imports replace a session)."""
+        with self._get_conn() as conn:
+            cursor = conn.execute("DELETE FROM exchanges WHERE session_id = ?", (session_id,))
+            return int(cursor.rowcount)
+
     def save_exchange(
         self,
         session_id: str,
@@ -2694,13 +2700,36 @@ class ProvenanceStore:
             })
         return out
 
-    def count_memories(self, *, exclude_lifecycle: tuple[str, ...] = ()) -> int:
-        query = "SELECT count(*) FROM memories"
+    def count_memories(
+        self,
+        *,
+        exclude_lifecycle: tuple[str, ...] = (),
+        lifecycle_status: str | None = None,
+        tenant_id: str | None = None,
+        include_legacy: bool = False,
+    ) -> int:
+        """Count memories with the same lifecycle/tenant filters as the listings."""
+        clauses: list[str] = []
         params: list[Any] = []
         if exclude_lifecycle:
             placeholders = ",".join("?" for _ in exclude_lifecycle)
-            query += f" WHERE lifecycle_status NOT IN ({placeholders})"
+            clauses.append(f"lifecycle_status NOT IN ({placeholders})")
             params.extend(exclude_lifecycle)
+        if lifecycle_status:
+            clauses.append("lifecycle_status = ?")
+            params.append(lifecycle_status)
+        if tenant_id:
+            if include_legacy:
+                clauses.append(
+                    "(json_extract(metadata_json, '$.tenant_id') = ?"
+                    " OR json_extract(metadata_json, '$.tenant_id') IS NULL)"
+                )
+            else:
+                clauses.append("json_extract(metadata_json, '$.tenant_id') = ?")
+            params.append(tenant_id)
+        query = "SELECT count(*) FROM memories"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         with self._get_conn() as conn:
             return int(conn.execute(query, params).fetchone()[0])
 
