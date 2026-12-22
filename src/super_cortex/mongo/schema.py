@@ -785,6 +785,153 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("account_id", 1), ("created_at", -1)), name="session_account_created"),
         ),
     ),
+    # -- managed control plane (managed.py port) ---------------------------------------------
+    # Grouped together on purpose: this block is the MongoDB side of the
+    # managed_control.sqlite3 tables, kept contiguous so a later cutover merge
+    # has one place to reconcile.
+    "auth_events": CollectionSpec(
+        name="auth_events",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("event_type",),
+            properties={
+                "profile_id": {"bsonType": ["string", "null"]},
+                "email": {"bsonType": ["string", "null"]},
+                "event_type": {"bsonType": "string", "minLength": 1},
+                "detail": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("profile_id", 1), ("created_at", -1)), name="auth_event_profile_created"),
+        ),
+    ),
+    "device_pairing_requests": CollectionSpec(
+        name="device_pairing_requests",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("id", "user_code", "device_id", "device_name", "agent_did",
+                      "agent_name", "expires_at", "status"),
+            properties={
+                "id": {"bsonType": "string", "minLength": 1},
+                "user_code": {"bsonType": "string", "minLength": 1},
+                "device_id": {"bsonType": "string", "minLength": 1},
+                "device_name": {"bsonType": "string", "minLength": 1},
+                "agent_did": {"bsonType": "string", "pattern": "^did:integrity:"},
+                "agent_name": {"bsonType": "string", "minLength": 1},
+                "callback_url": {"bsonType": ["string", "null"]},
+                "expires_at": {"bsonType": "string", "minLength": 20},
+                "status": {"enum": ["pending", "approved", "expired"]},
+                "approved_account_id": {"bsonType": ["string", "null"]},
+                "approved_tenant_id": {"bsonType": ["string", "null"]},
+                "issued_token": {"bsonType": ["string", "null"]},
+                "redeemed_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("id", 1),), name="pairing_id_unique", unique=True),
+            IndexSpec((("user_code", 1),), name="pairing_user_code_unique", unique=True),
+        ),
+    ),
+    "workspace_memberships": CollectionSpec(
+        name="workspace_memberships",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("membership_id", "tenant_id", "account_id", "role"),
+            properties={
+                "membership_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "account_id": {"bsonType": "string", "minLength": 1},
+                "role": {"enum": ["owner", "admin", "member", "auditor", "agent"]},
+                "invited_by": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("account_id", 1)), name="workspace_member_unique", unique=True),
+            IndexSpec((("tenant_id", 1),), name="workspace_member_tenant"),
+            IndexSpec((("account_id", 1),), name="workspace_member_account"),
+        ),
+    ),
+    "workspace_invitations": CollectionSpec(
+        name="workspace_invitations",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("invitation_id", "tenant_id", "email", "role", "token_hash",
+                      "invited_by", "expires_at"),
+            properties={
+                "invitation_id": {"bsonType": "string", "minLength": 1},
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "email": {"bsonType": "string", "minLength": 3},
+                "role": {"enum": ["admin", "member", "auditor", "agent"]},
+                "token_hash": {"bsonType": "string", "pattern": "^[0-9a-f]{64}$"},
+                "invited_by": {"bsonType": "string", "minLength": 1},
+                "expires_at": {"bsonType": "string", "minLength": 20},
+                "accepted_at": {"bsonType": ["string", "null"]},
+            },
+        ),
+        indexes=(
+            IndexSpec((("token_hash", 1),), name="invitation_token_unique", unique=True),
+            IndexSpec((("tenant_id", 1),), name="invitation_tenant"),
+            IndexSpec((("email", 1),), name="invitation_email"),
+        ),
+    ),
+    "managed_usage": CollectionSpec(
+        name="managed_usage",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("tenant_id", "month", "meter", "amount"),
+            properties={
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "month": {"bsonType": "string", "minLength": 7},
+                "meter": {"enum": ["writes", "retrievals"]},
+                "amount": _INT,
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("month", 1), ("meter", 1)),
+                      name="usage_tenant_month_meter", unique=True),
+        ),
+    ),
+    "managed_operations": CollectionSpec(
+        name="managed_operations",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("tenant_id", "request_key", "fingerprint"),
+            properties={
+                "tenant_id": {"bsonType": "string", "minLength": 1},
+                "request_key": {"bsonType": "string", "minLength": 1},
+                "fingerprint": {"bsonType": "string"},
+            },
+        ),
+        indexes=(
+            IndexSpec((("tenant_id", 1), ("request_key", 1)),
+                      name="operation_request_key", unique=True),
+        ),
+    ),
+    "contact_inquiries": CollectionSpec(
+        name="contact_inquiries",
+        tenant_scoped=False,
+        validator=_envelope(
+            tenant_scoped=False,
+            required=("inquiry_id", "name", "email", "message"),
+            properties={
+                "inquiry_id": {"bsonType": "string", "minLength": 1},
+                "name": {"bsonType": "string", "minLength": 1},
+                "email": {"bsonType": "string", "minLength": 3},
+                "organization": {"bsonType": "string"},
+                "message": {"bsonType": "string", "minLength": 1},
+            },
+        ),
+        indexes=(
+            IndexSpec((("inquiry_id", 1),), name="inquiry_id_unique", unique=True),
+            IndexSpec((("created_at", -1),), name="inquiry_created"),
+        ),
+    ),
     "providers": CollectionSpec(
         name="providers",
         validator=_envelope(
