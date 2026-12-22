@@ -130,41 +130,27 @@ def hard_purge_memories(
     preserved_commitments: list[str] = []
     now = utc_now_iso()
 
-    with store._get_conn() as conn:
-        if memory_id:
-            rows = conn.execute(
-                "SELECT id, content_hash, metadata_json FROM memories WHERE id = ?",
-                (memory_id,),
-            ).fetchall()
-        else:
-            all_rows = conn.execute("SELECT id, content_hash, namespace, metadata_json FROM memories").fetchall()
-            rows = []
-            for r in all_rows:
-                meta = json.loads(r["metadata_json"] or "{}")
-                row_scope = meta.get("scope") or ("shared" if r["namespace"] == "xibalba" else r["namespace"])
-                if row_scope == scope or r["namespace"] == scope:
-                    rows.append(r)
+    all_rows = store.iter_memory_rows(exclude_lifecycle=())
+    if memory_id:
+        rows = [r for r in all_rows if r["id"] == memory_id]
+    else:
+        rows = []
+        for r in all_rows:
+            meta = r["metadata"] if isinstance(r["metadata"], dict) else {}
+            row_scope = meta.get("scope") or ("shared" if r["namespace"] == "xibalba" else r["namespace"])
+            if row_scope == scope or r["namespace"] == scope:
+                rows.append(r)
 
-        for r in rows:
-            mid = str(r["id"])
-            chash = str(r["content_hash"])
-            meta = json.loads(r["metadata_json"] or "{}")
-            meta["purged_at"] = now
-            meta["purged_by"] = actor
-            conn.execute(
-                """UPDATE memories
-                   SET text = ?, lifecycle_status = ?, metadata_json = ?, updated_at = ?
-                   WHERE id = ?""",
-                (
-                    PURGED_SENTINEL,
-                    LifecycleStatus.FORGOTTEN.value,
-                    json.dumps(meta),
-                    now,
-                    mid,
-                ),
-            )
-            purged_ids.append(mid)
-            preserved_commitments.append(chash)
+    for r in rows:
+        mid = str(r["id"])
+        preserved_commitments.append(str(r["content_hash"]))
+        store.update_memory_content(
+            mid,
+            text=PURGED_SENTINEL,
+            status=LifecycleStatus.FORGOTTEN.value,
+            metadata_patch={"purged_at": now, "purged_by": actor},
+        )
+        purged_ids.append(mid)
 
     event_rec = store.append_event(
         actor=actor,
