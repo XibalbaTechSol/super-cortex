@@ -139,3 +139,23 @@ def test_mongo_store_round_trip(tmp_path, monkeypatch):
     stored = store.get_memory("m1")
     assert stored is not None
     assert stored.text == "hello atlas"
+
+
+def test_cli_mongo_init_without_mongo():
+    from typer.testing import CliRunner
+
+    from super_cortex.cli import app
+
+    result = CliRunner().invoke(app, ["mongo-init"])
+    assert result.exit_code == 0
+    assert "Storage backend is SQLite" in result.output
+
+
+def test_cli_migrate_v2_on_sqlite(tmp_path):
+    from typer.testing import CliRunner
+
+    from super_cortex.cli import app
+
+    result = CliRunner().invoke(app, ["migrate-v2", "--db", str(tmp_path / "provenance.db")])
+    assert result.exit_code == 0
+    assert '"memories_migrated": 0' in result.output
