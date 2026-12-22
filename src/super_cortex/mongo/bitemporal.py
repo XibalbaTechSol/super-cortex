@@ -13,6 +13,7 @@ same code without a session. A transaction can still abort with a
 from __future__ import annotations
 
 import functools
+import hashlib
 import secrets
 import time
 from contextlib import contextmanager
@@ -29,6 +30,7 @@ from ..crypto_v2 import (
     hash_event_header,
 )
 from ..models import utc_now_iso
+from ..ledger_policy import PROMOTION_POLICY_VERSION, LedgerPolicyError
 from .schema import SCHEMA_VERSION
 from .smt import MongoSMTNodeStore
 
@@ -829,3 +831,135 @@ class MongoBitemporalLedger:
             [("placed_at_tx", 1), ("hold_id", 1)]
         )
         return [self._legal_hold_row(document) for document in cursor]
+
+    # -- promotion gate ------------------------------------------------------------------
+
+    def promote_fact(
+        self,
+        namespace: str,
+        fact_id: str,
+        *,
+        target_tier: str,
+        tx_time: int,
+        human_signoff: bool = False,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Promote STAGING->EPISODIC or EPISODIC->SEMANTIC under the policy gates."""
+        if target_tier not in ("EPISODIC", "SEMANTIC"):
+            raise LedgerPolicyError(f"unsupported target_tier: {target_tier!r}")
+
+        now_ms = int(time.time() * 1000)
+
+        with self._transaction() as session:
+            facts = self._scoped(self._facts, session)
+            telemetry = self._scoped(self._telemetry, session)
+            namespaces = self._scoped(self._namespaces, session)
+
+            fact = facts.find_one(
+                {**self._fact_filter(fact_id), "namespace_id": namespace}, {"_id": 0}
+            )
+            telemetry_row = (
+                telemetry.find_one(self._fact_filter(fact_id), {"_id": 0}) or {}
+            )
+            if fact is None:
+                raise KeyError(f"fact not found: {fact_id}")
+            if fact["status"] != "ACTIVE":
+                raise LedgerPolicyError(
+                    f"cannot promote non-ACTIVE fact (status={fact['status']})"
+                )
+
+            current_tier = str(telemetry_row.get("tier"))
+            salience = float(telemetry_row.get("salience_score") or 0.0)
+            corroboration = int(telemetry_row.get("corroboration_count") or 0)
+
+            if current_tier == "STAGING" and target_tier == "EPISODIC":
+                if not (salience >= 0.35 or corroboration >= 1 or human_signoff):
+                    raise LedgerPolicyError(
+                        f"STAGING->EPISODIC denied: salience={salience:.2f} (<0.35), "
+                        f"corroboration={corroboration} (<1), human_signoff=False"
+                    )
+            elif current_tier == "EPISODIC" and target_tier == "SEMANTIC":
+                if not (salience >= 0.70 and (corroboration >= 2 or human_signoff)):
+                    raise LedgerPolicyError(
+                        f"EPISODIC->SEMANTIC denied: requires salience>=0.70 "
+                        f"(got {salience:.2f}) and (corroboration>=2 or human_signoff=True)"
+                    )
+            else:
+                raise LedgerPolicyError(
+                    f"invalid tier transition: {current_tier} -> {target_tier}"
+                )
+
+            policy_trace_hash = hashlib.sha256(
+                canonical_json_bytes({
+                    "policy_version": PROMOTION_POLICY_VERSION,
+                    "namespace": namespace,
+                    "fact_id": fact_id,
+                    "from_tier": current_tier,
+                    "to_tier": target_tier,
+                    "salience_score": round(salience, 6),
+                    "corroboration_count": corroboration,
+                    "human_signoff": bool(human_signoff),
+                })
+            ).hexdigest()
+
+            seq, event_hash = self._append_event_tx(
+                session,
+                namespace=namespace,
+                op="PROMOTE",
+                fact_id=fact_id,
+                target_fact_id=fact_id,
+                valid_from=int(fact["valid_from"]),
+                valid_to=fact.get("valid_to"),
+                tx_from=int(fact["tx_from"]),
+                tx_to=fact.get("tx_to"),
+                payload_commitment=str(fact["payload_commitment"]),
+                policy_trace_hash=policy_trace_hash,
+                actor_id=actor_id or ("human:signoff" if human_signoff else "governance:auto"),
+                purpose_tag=f"promote:{current_tier}->{target_tier}",
+            )
+
+            telemetry.update_one(
+                self._fact_filter(fact_id),
+                {"$set": {"tier": target_tier, "updated_at_ms": now_ms}},
+            )
+            facts.update_one(self._fact_filter(fact_id), {"$set": {"updated_event_seq": seq}})
+
+            new_root = IncrementalStateSMT.update_leaf_from(
+                MongoSMTNodeStore(
+                    self._scoped(self._smt, session), tenant_id=self._tenant_id
+                ),
+                namespace,
+                fact_id,
+                _smt_leaf_payload(
+                    fact_id=fact_id,
+                    status="ACTIVE",
+                    payload_commitment=str(fact["payload_commitment"]),
+                    valid_from=int(fact["valid_from"]),
+                    valid_to=fact.get("valid_to"),
+                    tx_from=int(fact["tx_from"]),
+                    tx_to=fact.get("tx_to"),
+                    event_seq=seq,
+                ),
+            )
+            namespaces.update_one(
+                self._namespace_filter(namespace),
+                {
+                    "$set": {
+                        "chain_head_hash": event_hash,
+                        "merkle_state_root": new_root,
+                        "chain_seq": seq,
+                        "updated_at_tx": tx_time,
+                    }
+                },
+            )
+
+        return {
+            "fact_id": fact_id,
+            "namespace": namespace,
+            "from_tier": current_tier,
+            "to_tier": target_tier,
+            "event_seq": seq,
+            "event_hash": event_hash,
+            "merkle_state_root": new_root,
+            "policy_trace_hash": policy_trace_hash,
+        }

@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from .bitemporal_store import BitemporalLedger, _smt_leaf_payload
+from .ledger_policy import PROMOTION_POLICY_VERSION as _PROMOTION_POLICY_VERSION, LedgerPolicyError
 from .crypto_v2 import (
     IncrementalStateSMT,
     canonical_json_bytes,
@@ -32,7 +33,7 @@ class PromotionPolicyError(ValueError):
 class CortexGovernanceEngine:
     """Enforces STAGING->EPISODIC->SEMANTIC promotion, legal-hold-gated erasure, and deterministic replay."""
 
-    PROMOTION_POLICY_VERSION = "cortex-governance-v2.0"
+    PROMOTION_POLICY_VERSION = _PROMOTION_POLICY_VERSION
 
     def __init__(self, ledger: BitemporalLedger) -> None:
         self.ledger = ledger
@@ -86,115 +87,17 @@ class CortexGovernanceEngine:
         actor_id: str | None = None,
     ) -> dict[str, Any]:
         """Promote a fact from STAGING->EPISODIC or EPISODIC->SEMANTIC under deterministic policy gates."""
-        if target_tier not in ("EPISODIC", "SEMANTIC"):
-            raise PromotionPolicyError(f"unsupported target_tier: {target_tier!r}")
-
-        now_ms = int(time.time() * 1000)
-
-        with self.ledger._get_conn() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute(
-                    """SELECT f.*, t.tier, t.salience_score, t.corroboration_count
-                       FROM cortex_facts f
-                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-                       WHERE f.fact_id = ? AND f.namespace = ?""",
-                    (fact_id, namespace),
-                ).fetchone()
-                if row is None:
-                    raise KeyError(f"fact not found: {fact_id}")
-                if row["status"] != "ACTIVE":
-                    raise PromotionPolicyError(f"cannot promote non-ACTIVE fact (status={row['status']})")
-
-                current_tier = str(row["tier"])
-                salience = float(row["salience_score"])
-                corroboration = int(row["corroboration_count"])
-
-                if current_tier == "STAGING" and target_tier == "EPISODIC":
-                    if not (salience >= 0.35 or corroboration >= 1 or human_signoff):
-                        raise PromotionPolicyError(
-                            f"STAGING->EPISODIC denied: salience={salience:.2f} (<0.35), "
-                            f"corroboration={corroboration} (<1), human_signoff=False"
-                        )
-                elif current_tier == "EPISODIC" and target_tier == "SEMANTIC":
-                    if not (salience >= 0.70 and (corroboration >= 2 or human_signoff)):
-                        raise PromotionPolicyError(
-                            f"EPISODIC->SEMANTIC denied: requires salience>=0.70 (got {salience:.2f}) "
-                            f"and (corroboration>=2 or human_signoff=True)"
-                        )
-                else:
-                    raise PromotionPolicyError(f"invalid tier transition: {current_tier} -> {target_tier}")
-
-                policy_trace_hash = hashlib.sha256(
-                    canonical_json_bytes({
-                        "policy_version": self.PROMOTION_POLICY_VERSION,
-                        "namespace": namespace,
-                        "fact_id": fact_id,
-                        "from_tier": current_tier,
-                        "to_tier": target_tier,
-                        "salience_score": round(salience, 6),
-                        "corroboration_count": corroboration,
-                        "human_signoff": bool(human_signoff),
-                    })
-                ).hexdigest()
-
-                seq, event_hash = self.ledger._append_event_tx(
-                    conn,
-                    namespace=namespace,
-                    op="PROMOTE",
-                    fact_id=fact_id,
-                    target_fact_id=fact_id,
-                    valid_from=int(row["valid_from"]),
-                    valid_to=row["valid_to"],
-                    tx_from=int(row["tx_from"]),
-                    tx_to=row["tx_to"],
-                    payload_commitment=str(row["payload_commitment"]),
-                    policy_trace_hash=policy_trace_hash,
-                    actor_id=actor_id or ("human:signoff" if human_signoff else "governance:auto"),
-                    purpose_tag=f"promote:{current_tier}->{target_tier}",
-                )
-
-                conn.execute(
-                    "UPDATE cortex_fact_telemetry SET tier = ?, updated_at_ms = ? WHERE fact_id = ?",
-                    (target_tier, now_ms, fact_id),
-                )
-                conn.execute(
-                    "UPDATE cortex_facts SET updated_event_seq = ? WHERE fact_id = ?",
-                    (seq, fact_id),
-                )
-
-                leaf = _smt_leaf_payload(
-                    fact_id=fact_id,
-                    status="ACTIVE",
-                    payload_commitment=str(row["payload_commitment"]),
-                    valid_from=int(row["valid_from"]),
-                    valid_to=row["valid_to"],
-                    tx_from=int(row["tx_from"]),
-                    tx_to=row["tx_to"],
-                    event_seq=seq,
-                )
-                new_root = IncrementalStateSMT.update_leaf(conn, namespace, fact_id, leaf)
-                conn.execute(
-                    """UPDATE cortex_namespaces
-                       SET chain_head_hash = ?, merkle_state_root = ?, chain_seq = ?, updated_at_tx = ?
-                       WHERE namespace = ?""",
-                    (event_hash, new_root, seq, tx_time, namespace),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-
-        return {
-            "fact_id": fact_id,
-            "namespace": namespace,
-            "from_tier": current_tier,
-            "to_tier": target_tier,
-            "event_seq": seq,
-            "event_hash": event_hash,
-            "merkle_state_root": new_root,
-            "policy_trace_hash": policy_trace_hash,
-        }
+        try:
+            return self.ledger.promote_fact(
+                namespace,
+                fact_id,
+                target_tier=target_tier,
+                tx_time=tx_time,
+                human_signoff=human_signoff,
+                actor_id=actor_id,
+            )
+        except LedgerPolicyError as exc:
+            raise PromotionPolicyError(str(exc)) from exc
 
     # -- Legal-Hold-Gated TOMBSTONE Erasure --------------------------------------------------
 

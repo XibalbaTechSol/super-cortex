@@ -1,6 +1,7 @@
 """Dual-Plane Bitemporal Ledger (Committed Epistemic Plane vs. Mutable Operational Telemetry Plane)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -9,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .ledger_policy import PROMOTION_POLICY_VERSION, LedgerPolicyError
 from .crypto_v2 import (
     EMPTY_SMT_ROOT_HEX,
     IncrementalStateSMT,
@@ -658,6 +660,133 @@ class BitemporalLedger:
             )
             out.append(item)
         return out
+
+    # -- Promotion gate ----------------------------------------------------------------------
+
+    def promote_fact(
+        self,
+        namespace: str,
+        fact_id: str,
+        *,
+        target_tier: str,
+        tx_time: int,
+        human_signoff: bool = False,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Promote STAGING->EPISODIC or EPISODIC->SEMANTIC under the policy gates."""
+        if target_tier not in ("EPISODIC", "SEMANTIC"):
+            raise LedgerPolicyError(f"unsupported target_tier: {target_tier!r}")
+
+        now_ms = int(time.time() * 1000)
+
+        with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    """SELECT f.*, t.tier, t.salience_score, t.corroboration_count
+                       FROM cortex_facts f
+                       JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                       WHERE f.fact_id = ? AND f.namespace = ?""",
+                    (fact_id, namespace),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"fact not found: {fact_id}")
+                if row["status"] != "ACTIVE":
+                    raise LedgerPolicyError(
+                        f"cannot promote non-ACTIVE fact (status={row['status']})"
+                    )
+
+                current_tier = str(row["tier"])
+                salience = float(row["salience_score"])
+                corroboration = int(row["corroboration_count"])
+
+                if current_tier == "STAGING" and target_tier == "EPISODIC":
+                    if not (salience >= 0.35 or corroboration >= 1 or human_signoff):
+                        raise LedgerPolicyError(
+                            f"STAGING->EPISODIC denied: salience={salience:.2f} (<0.35), "
+                            f"corroboration={corroboration} (<1), human_signoff=False"
+                        )
+                elif current_tier == "EPISODIC" and target_tier == "SEMANTIC":
+                    if not (salience >= 0.70 and (corroboration >= 2 or human_signoff)):
+                        raise LedgerPolicyError(
+                            f"EPISODIC->SEMANTIC denied: requires salience>=0.70 "
+                            f"(got {salience:.2f}) and (corroboration>=2 or human_signoff=True)"
+                        )
+                else:
+                    raise LedgerPolicyError(
+                        f"invalid tier transition: {current_tier} -> {target_tier}"
+                    )
+
+                policy_trace_hash = hashlib.sha256(
+                    canonical_json_bytes({
+                        "policy_version": PROMOTION_POLICY_VERSION,
+                        "namespace": namespace,
+                        "fact_id": fact_id,
+                        "from_tier": current_tier,
+                        "to_tier": target_tier,
+                        "salience_score": round(salience, 6),
+                        "corroboration_count": corroboration,
+                        "human_signoff": bool(human_signoff),
+                    })
+                ).hexdigest()
+
+                seq, event_hash = self._append_event_tx(
+                    conn,
+                    namespace=namespace,
+                    op="PROMOTE",
+                    fact_id=fact_id,
+                    target_fact_id=fact_id,
+                    valid_from=int(row["valid_from"]),
+                    valid_to=row["valid_to"],
+                    tx_from=int(row["tx_from"]),
+                    tx_to=row["tx_to"],
+                    payload_commitment=str(row["payload_commitment"]),
+                    policy_trace_hash=policy_trace_hash,
+                    actor_id=actor_id or ("human:signoff" if human_signoff else "governance:auto"),
+                    purpose_tag=f"promote:{current_tier}->{target_tier}",
+                )
+
+                conn.execute(
+                    "UPDATE cortex_fact_telemetry SET tier = ?, updated_at_ms = ? WHERE fact_id = ?",
+                    (target_tier, now_ms, fact_id),
+                )
+                conn.execute(
+                    "UPDATE cortex_facts SET updated_event_seq = ? WHERE fact_id = ?",
+                    (seq, fact_id),
+                )
+
+                leaf = _smt_leaf_payload(
+                    fact_id=fact_id,
+                    status="ACTIVE",
+                    payload_commitment=str(row["payload_commitment"]),
+                    valid_from=int(row["valid_from"]),
+                    valid_to=row["valid_to"],
+                    tx_from=int(row["tx_from"]),
+                    tx_to=row["tx_to"],
+                    event_seq=seq,
+                )
+                new_root = IncrementalStateSMT.update_leaf(conn, namespace, fact_id, leaf)
+                conn.execute(
+                    """UPDATE cortex_namespaces
+                       SET chain_head_hash = ?, merkle_state_root = ?, chain_seq = ?, updated_at_tx = ?
+                       WHERE namespace = ?""",
+                    (event_hash, new_root, seq, tx_time, namespace),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+        return {
+            "fact_id": fact_id,
+            "namespace": namespace,
+            "from_tier": current_tier,
+            "to_tier": target_tier,
+            "event_seq": seq,
+            "event_hash": event_hash,
+            "merkle_state_root": new_root,
+            "policy_trace_hash": policy_trace_hash,
+        }
 
     def query_truth_gate(
         self,

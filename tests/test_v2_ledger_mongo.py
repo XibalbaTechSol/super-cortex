@@ -17,6 +17,7 @@ from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 from support_mongo import BulkCompatCollection
+from super_cortex.ledger_policy import LedgerPolicyError
 
 NS = "shared"
 SALT = b"\x07" * 32
@@ -249,3 +250,44 @@ def test_legal_holds_match(tmp_path):
     for ledger in (sqlite_ledger, mongo_ledger):
         with pytest.raises(KeyError):
             ledger.release_legal_hold("missing", tx_time=1)
+
+
+def test_promotion_matches(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    snapshots = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        fact_id = _insert(ledger, tier="STAGING", salience_score=0.9)["fact_id"]
+        first = ledger.promote_fact(NS, fact_id, target_tier="EPISODIC", tx_time=2000)
+        second = ledger.promote_fact(
+            NS, fact_id, target_tier="SEMANTIC", tx_time=3000, human_signoff=True
+        )
+        snapshots.append({
+            "first": first,
+            "second": second,
+            "fact": ledger.get_fact(fact_id),
+            "chain": ledger.verify_namespace_chain(NS),
+        })
+    assert snapshots[0] == snapshots[1]
+    assert snapshots[0]["first"]["to_tier"] == "EPISODIC"
+    assert snapshots[0]["second"]["to_tier"] == "SEMANTIC"
+    assert snapshots[0]["fact"]["tier"] == "SEMANTIC"
+    assert snapshots[0]["chain"]["valid"] is True
+
+
+def test_promotion_denials_match(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    for ledger in (sqlite_ledger, mongo_ledger):
+        fact_id = _insert(ledger, tier="STAGING", salience_score=0.1)["fact_id"]
+        with pytest.raises(LedgerPolicyError, match="STAGING->EPISODIC denied"):
+            ledger.promote_fact(NS, fact_id, target_tier="EPISODIC", tx_time=2000)
+        with pytest.raises(LedgerPolicyError, match="unsupported target_tier"):
+            ledger.promote_fact(NS, fact_id, target_tier="SEMANTIC_OLD", tx_time=2000)
+        with pytest.raises(KeyError):
+            ledger.promote_fact(NS, "0" * 64, target_tier="EPISODIC", tx_time=2000)
+
+    # A non-ACTIVE fact cannot be promoted.
+    for ledger in (sqlite_ledger, mongo_ledger):
+        fact_id = _insert(ledger, object_id="d" * 64)["fact_id"]
+        ledger.supersede_fact(NS, fact_id, {"v": 2}, valid_from=2000, tx_time=2500)
+        with pytest.raises(LedgerPolicyError, match="cannot promote non-ACTIVE"):
+            ledger.promote_fact(NS, fact_id, target_tier="EPISODIC", tx_time=3000)
