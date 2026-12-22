@@ -5,6 +5,7 @@ import json
 import secrets
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -560,6 +561,103 @@ class BitemporalLedger:
             "tier": eff_tier,
             "status": "ACTIVE",
         }
+
+    # -- Legal holds -------------------------------------------------------------------------
+
+    def place_legal_hold(
+        self,
+        namespace: str,
+        *,
+        reason: str,
+        tx_time: int,
+        scope_fact_ids: list[str] | None = None,
+        expires_at_tx: int | None = None,
+        hold_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Place a legal hold; an active hold blocks TOMBSTONE erasure."""
+        hid = hold_id or f"hold_{uuid.uuid4().hex[:12]}"
+        scope_json = (
+            json.dumps(sorted(set(scope_fact_ids))) if scope_fact_ids is not None else None
+        )
+        with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._ensure_namespace_tx(conn, namespace, tx_time)
+                conn.execute(
+                    """INSERT INTO cortex_legal_holds
+                       (hold_id, namespace, reason, placed_at_tx, expires_at_tx, released_at_tx, scope_fact_ids)
+                       VALUES (?, ?, ?, ?, ?, NULL, ?)""",
+                    (hid, namespace, reason, tx_time, expires_at_tx, scope_json),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {
+            "hold_id": hid,
+            "namespace": namespace,
+            "reason": reason,
+            "placed_at_tx": tx_time,
+            "expires_at_tx": expires_at_tx,
+            "released_at_tx": None,
+            "scope_fact_ids": scope_fact_ids,
+        }
+
+    def release_legal_hold(self, hold_id: str, *, tx_time: int) -> dict[str, Any]:
+        with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT * FROM cortex_legal_holds WHERE hold_id = ?", (hold_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"legal hold not found: {hold_id}")
+                conn.execute(
+                    "UPDATE cortex_legal_holds SET released_at_tx = ? WHERE hold_id = ?",
+                    (tx_time, hold_id),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return {
+            "hold_id": hold_id,
+            "namespace": str(row["namespace"]),
+            "released_at_tx": tx_time,
+            "status": "RELEASED",
+        }
+
+    def list_legal_holds(
+        self,
+        namespace: str | None = None,
+        *,
+        active_only: bool = False,
+        tx_time: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if namespace is not None:
+            clauses.append("namespace = ?")
+            params.append(namespace)
+        if active_only:
+            clauses.append("released_at_tx IS NULL")
+            if tx_time is not None:
+                clauses.append("(expires_at_tx IS NULL OR expires_at_tx > ?)")
+                params.append(tx_time)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM cortex_legal_holds {where} ORDER BY placed_at_tx ASC, hold_id ASC",
+                params,
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["scope_fact_ids"] = (
+                json.loads(item["scope_fact_ids"]) if item["scope_fact_ids"] else None
+            )
+            out.append(item)
+        return out
 
     def query_truth_gate(
         self,

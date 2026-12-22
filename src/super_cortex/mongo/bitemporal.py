@@ -97,6 +97,7 @@ class MongoBitemporalLedger:
         self._facts = db["ledger_facts"]
         self._telemetry = db["ledger_fact_telemetry"]
         self._vector_tombstones = db["ledger_vector_tombstones"]
+        self._legal_holds = db["ledger_legal_holds"]
         self._smt = db["smt_nodes"]
         client = getattr(db, "client", None)
         if transactional is None:
@@ -731,3 +732,100 @@ class MongoBitemporalLedger:
                 "$inc": {"num_recalled": 1},
             },
         )
+
+    # -- legal holds ---------------------------------------------------------------------
+
+    @staticmethod
+    def _legal_hold_row(document: dict[str, Any]) -> dict[str, Any]:
+        """The SQLite ``SELECT * FROM cortex_legal_holds`` row shape."""
+        return {
+            "hold_id": document["hold_id"],
+            "namespace": document["namespace_id"],
+            "reason": document["reason"],
+            "placed_at_tx": document["placed_at_tx"],
+            "expires_at_tx": document.get("expires_at_tx"),
+            "released_at_tx": document.get("released_at_tx"),
+            "scope_fact_ids": document.get("scope_fact_ids"),
+        }
+
+    def place_legal_hold(
+        self,
+        namespace: str,
+        *,
+        reason: str,
+        tx_time: int,
+        scope_fact_ids: list[str] | None = None,
+        expires_at_tx: int | None = None,
+        hold_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Place a legal hold; an active hold blocks TOMBSTONE erasure."""
+        import uuid
+
+        hid = hold_id or f"hold_{uuid.uuid4().hex[:12]}"
+        scope = sorted(set(scope_fact_ids)) if scope_fact_ids is not None else None
+        with self._transaction() as session:
+            namespaces = self._scoped(self._namespaces, session)
+            holds = self._scoped(self._legal_holds, session)
+            self._ensure_namespace_tx(namespaces, namespace, tx_time)
+            holds.insert_one({
+                "tenant_id": self._tenant_id,
+                "namespace_id": namespace,
+                "hold_id": hid,
+                "reason": reason,
+                "placed_at_tx": tx_time,
+                "expires_at_tx": expires_at_tx,
+                "released_at_tx": None,
+                "scope_fact_ids": scope,
+                "schema_version": SCHEMA_VERSION,
+                "created_at": utc_now_iso(),
+            })
+        return {
+            "hold_id": hid,
+            "namespace": namespace,
+            "reason": reason,
+            "placed_at_tx": tx_time,
+            "expires_at_tx": expires_at_tx,
+            "released_at_tx": None,
+            "scope_fact_ids": scope_fact_ids,
+        }
+
+    def release_legal_hold(self, hold_id: str, *, tx_time: int) -> dict[str, Any]:
+        with self._transaction() as session:
+            holds = self._scoped(self._legal_holds, session)
+            document = holds.find_one(
+                {"tenant_id": self._tenant_id, "hold_id": hold_id}, {"_id": 0}
+            )
+            if document is None:
+                raise KeyError(f"legal hold not found: {hold_id}")
+            holds.update_one(
+                {"tenant_id": self._tenant_id, "hold_id": hold_id},
+                {"$set": {"released_at_tx": tx_time, "updated_at": utc_now_iso()}},
+            )
+        return {
+            "hold_id": hold_id,
+            "namespace": str(document["namespace_id"]),
+            "released_at_tx": tx_time,
+            "status": "RELEASED",
+        }
+
+    def list_legal_holds(
+        self,
+        namespace: str | None = None,
+        *,
+        active_only: bool = False,
+        tx_time: int | None = None,
+    ) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {"tenant_id": self._tenant_id}
+        if namespace is not None:
+            query["namespace_id"] = namespace
+        if active_only:
+            query["released_at_tx"] = None
+            if tx_time is not None:
+                query["$or"] = [
+                    {"expires_at_tx": None},
+                    {"expires_at_tx": {"$gt": tx_time}},
+                ]
+        cursor = self._legal_holds.find(query, {"_id": 0}).sort(
+            [("placed_at_tx", 1), ("hold_id", 1)]
+        )
+        return [self._legal_hold_row(document) for document in cursor]
