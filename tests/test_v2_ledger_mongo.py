@@ -401,3 +401,36 @@ def test_verify_reasoning_step_reports_missing_event(tmp_path):
         )
         assert result["verified"] is False
         assert "not found" in result["reason"]
+
+
+def test_strata_rows_match(tmp_path):
+    sqlite_ledger, mongo_ledger = _ledgers(tmp_path)
+    snapshots = []
+    for ledger in (sqlite_ledger, mongo_ledger):
+        _insert(ledger, namespace="shared", object_id="a" * 64, tx_from=1000)
+        _insert(
+            ledger, namespace="shared", object_id="b" * 64, tx_from=2000, tier="EPISODIC"
+        )
+        _insert(ledger, namespace="tenant:t1:x", object_id="c" * 64, tx_from=3000)
+        _insert(ledger, namespace="other", object_id="d" * 64, tx_from=4000)
+
+        rows = ledger.strata_rows(tenant_id="t1")
+        snapshots.append(
+            {
+                "namespaces": sorted(rows["namespaces"], key=lambda row: row["namespace"]),
+                "tier_rows": sorted(
+                    (row["tier"], row["status"], row["cnt"]) for row in rows["tier_rows"]
+                ),
+                "bounds": rows["bounds"],
+            }
+        )
+
+    assert snapshots[0] == snapshots[1]
+    assert [row["namespace"] for row in snapshots[0]["namespaces"]] == ["tenant:t1:x"]
+    assert snapshots[0]["tier_rows"] == [("STAGING", "ACTIVE", 1)]
+    assert snapshots[0]["bounds"] == {
+        "min_v": 1000,
+        "max_v": 1000,
+        "min_tx": 3000,
+        "max_tx": 3000,
+    }

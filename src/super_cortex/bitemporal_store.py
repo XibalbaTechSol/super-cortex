@@ -1054,6 +1054,58 @@ class BitemporalLedger:
 
     # -- Working-memory helpers (Zep temporal edges + STAGING ring) -----------------------
 
+    def strata_rows(
+        self,
+        *,
+        namespace: str | None = None,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Raw rows for the v2 strata snapshot: namespaces, tier/status counts, bounds."""
+
+        def predicate(column: str) -> tuple[str, tuple[str, ...]]:
+            clauses: list[str] = []
+            params: list[str] = []
+            if namespace:
+                clauses.append(f"{column} = ?")
+                params.append(namespace)
+            if tenant_id:
+                clauses.append(f"({column} = ? OR {column} LIKE ? ESCAPE '\\')")
+                params.append(tenant_id)
+                escaped = tenant_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                params.append(f"tenant:{escaped}:%")
+            return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
+
+        with self._get_conn() as conn:
+            ns_where, ns_params = predicate("namespace")
+            fact_where, fact_params = predicate("f.namespace")
+            bounds_where, bounds_params = predicate("namespace")
+            ns_rows = conn.execute(
+                f"SELECT * FROM cortex_namespaces{ns_where} ORDER BY namespace ASC", ns_params
+            ).fetchall()
+            tier_rows = conn.execute(
+                f"""SELECT t.tier, f.status, COUNT(*) AS cnt
+                    FROM cortex_facts f
+                    JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
+                    {fact_where}
+                    GROUP BY t.tier, f.status""",
+                fact_params,
+            ).fetchall()
+            bounds_row = conn.execute(
+                "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, "
+                "MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
+                f"FROM cortex_facts{bounds_where}",
+                bounds_params,
+            ).fetchone()
+        return {
+            "namespaces": [dict(row) for row in ns_rows],
+            "tier_rows": [dict(row) for row in tier_rows],
+            "bounds": (
+                dict(bounds_row)
+                if bounds_row is not None
+                else {"min_v": None, "max_v": None, "min_tx": None, "max_tx": None}
+            ),
+        }
+
     def find_active_edge(
         self,
         namespace: str,

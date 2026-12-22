@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import re
 import secrets
 import time
 from contextlib import contextmanager
@@ -825,6 +826,91 @@ class MongoBitemporalLedger:
             {"tenant_id": self._tenant_id, "fact_id": {"$in": list(fact_ids)}},
             {"$set": {"segment_id": "staging:evicted"}},
         )
+
+    # -- strata snapshot -----------------------------------------------------------------
+
+    def strata_rows(
+        self,
+        *,
+        namespace: str | None = None,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Raw rows for the v2 strata snapshot: namespaces, tier/status counts, bounds."""
+
+        def namespace_filter() -> dict[str, Any]:
+            query: dict[str, Any] = {"tenant_id": self._tenant_id}
+            if namespace:
+                query["namespace_id"] = namespace
+            if tenant_id:
+                query["$or"] = [
+                    {"namespace_id": tenant_id},
+                    {"namespace_id": {"$regex": f"^tenant:{re.escape(tenant_id)}:"}},
+                ]
+            return query
+
+        namespaces = [
+            self._namespace_dict(document)
+            for document in self._namespaces.find(namespace_filter(), {"_id": 0}).sort(
+                "namespace_id", 1
+            )
+        ]
+        tier_rows = [
+            {"tier": row["_id"]["tier"], "status": row["_id"]["status"], "cnt": int(row["cnt"])}
+            for row in self._facts.aggregate(
+                [
+                    {"$match": namespace_filter()},
+                    {
+                        "$lookup": {
+                            "from": "ledger_fact_telemetry",
+                            "localField": "fact_id",
+                            "foreignField": "fact_id",
+                            "as": "telemetry",
+                        }
+                    },
+                    {"$unwind": "$telemetry"},
+                    {"$match": {"telemetry.tenant_id": self._tenant_id}},
+                    {
+                        "$group": {
+                            "_id": {"tier": "$telemetry.tier", "status": "$status"},
+                            "cnt": {"$sum": 1},
+                        }
+                    },
+                ]
+            )
+        ]
+        bounds = next(
+            iter(
+                self._facts.aggregate(
+                    [
+                        {"$match": namespace_filter()},
+                        {
+                            "$group": {
+                                "_id": None,
+                                "min_v": {"$min": "$valid_from"},
+                                "max_v": {"$max": "$valid_from"},
+                                "min_tx": {"$min": "$tx_from"},
+                                "max_tx": {"$max": "$tx_from"},
+                            }
+                        },
+                    ]
+                )
+            ),
+            None,
+        )
+        return {
+            "namespaces": namespaces,
+            "tier_rows": tier_rows,
+            "bounds": (
+                {
+                    "min_v": bounds["min_v"],
+                    "max_v": bounds["max_v"],
+                    "min_tx": bounds["min_tx"],
+                    "max_tx": bounds["max_tx"],
+                }
+                if bounds is not None
+                else {"min_v": None, "max_v": None, "min_tx": None, "max_tx": None}
+            ),
+        }
 
     # -- legal holds ---------------------------------------------------------------------
 

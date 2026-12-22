@@ -5919,40 +5919,10 @@ em {{ color: #94a3b8; }}
         # Hosted: only namespaces owned by the caller's tenant are visible
         # (tenant:{id}:… or the bare tenant id). A caller-supplied namespace
         # outside the tenant yields an empty snapshot, never global data.
-        def _ns_predicate(column: str) -> tuple[str, tuple[str, ...]]:
-            clauses: list[str] = []
-            params: list[str] = []
-            if namespace:
-                clauses.append(f"{column} = ?")
-                params.append(namespace)
-            if tenant_id:
-                clauses.append(f"({column} = ? OR {column} LIKE ? ESCAPE '\\')")
-                params.append(tenant_id)
-                escaped = tenant_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                params.append(f"tenant:{escaped}:%")
-            return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
-
-        with ledger._get_conn() as conn:
-            ns_where, ns_params = _ns_predicate("namespace")
-            fact_where, fact_params = _ns_predicate("f.namespace")
-            bounds_where, bounds_params = _ns_predicate("namespace")
-            ns_rows = conn.execute(
-                f"SELECT * FROM cortex_namespaces{ns_where} ORDER BY namespace ASC", ns_params
-            ).fetchall()
-            tier_rows = conn.execute(
-                f"""SELECT t.tier, f.status, COUNT(*) AS cnt
-                   FROM cortex_facts f
-                   JOIN cortex_fact_telemetry t ON t.fact_id = f.fact_id
-                   {fact_where}
-                   GROUP BY t.tier, f.status""",
-                fact_params,
-            ).fetchall()
-            bounds_row = conn.execute(
-                "SELECT MIN(valid_from) AS min_v, MAX(valid_from) AS max_v, "
-                "MIN(tx_from) AS min_tx, MAX(tx_from) AS max_tx "
-                f"FROM cortex_facts{bounds_where}",
-                bounds_params,
-            ).fetchone()
+        strata = ledger.strata_rows(namespace=namespace, tenant_id=tenant_id)
+        ns_rows = strata["namespaces"]
+        tier_rows = strata["tier_rows"]
+        bounds_row = strata["bounds"]
 
         counts = {"STAGING": 0, "EPISODIC": 0, "SEMANTIC": 0, "SUPERSEDED": 0, "TOMBSTONED": 0}
         for r in tier_rows:
