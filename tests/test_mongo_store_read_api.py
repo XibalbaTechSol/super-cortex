@@ -110,18 +110,37 @@ def test_memory_rows_match_sqlite(tmp_path, kwargs):
     assert mongo_store.iter_memory_rows(**kwargs) == sqlite_store.iter_memory_rows(**kwargs)
 
 
-def test_relation_rows_match_sqlite(tmp_path):
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"order": "insertion_desc"},
+        {"order": "created_asc"},
+        {"subject": "Hermes"},
+        {"object": "backup"},
+        {"predicates": ("uses",)},
+        {"predicate_contains": ("USE",)},  # case-insensitive like SQL LIKE
+        {"predicates": ("nope",), "predicate_contains": ("backup",)},  # OR-ed
+        {"predicates": ("nope",)},
+        {"limit": 1},
+        {"limit": 0},
+    ],
+)
+def test_relation_rows_match_sqlite(tmp_path, kwargs):
     sqlite_store, mongo_store = _paired(tmp_path)
-    for order in ("insertion", "insertion_desc", "created_asc"):
-        sqlite_rows = sqlite_store.iter_relation_rows(order=order)
-        mongo_rows = mongo_store.iter_relation_rows(order=order)
-        assert len(sqlite_rows) == len(mongo_rows) == 1
-        for row in (sqlite_rows[0], mongo_rows[0]):
-            row.pop("relation_id")
-            row.pop("created_at")
-        assert mongo_rows == sqlite_rows
-        assert sqlite_store.iter_relation_rows(order=order)[0]["evidence_links"] == ["m1"]
-    assert mongo_store.iter_relation_rows(limit=0) == sqlite_store.iter_relation_rows(limit=0)
+    sqlite_rows = sqlite_store.iter_relation_rows(**kwargs)
+    mongo_rows = mongo_store.iter_relation_rows(**kwargs)
+    assert len(mongo_rows) == len(sqlite_rows)
+    for row in (*sqlite_rows, *mongo_rows):
+        row.pop("relation_id")
+        row.pop("created_at")
+    assert mongo_rows == sqlite_rows
+
+
+def test_relation_rows_keep_evidence_links(tmp_path):
+    sqlite_store, mongo_store = _paired(tmp_path)
+    assert sqlite_store.iter_relation_rows()[0]["evidence_links"] == ["m1"]
+    assert mongo_store.iter_relation_rows()[0]["evidence_links"] == ["m1"]
 
 
 def test_entity_rows_match_sqlite(tmp_path):

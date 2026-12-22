@@ -328,80 +328,78 @@ def discover_graph_causal_chains(
 
     # 2. Discover Relational & Contradiction Causal Chains from Provenance Store
     try:
-        with cortex.store._get_conn() as conn:
-            cur = conn.execute(
-                """
-                SELECT relation_id, subject, predicate, object, confidence, created_at
-                FROM relations
-                WHERE predicate IN ('caused_by', 'leads_to', 'evidence_for', 'contradicts', 'supersedes', 'inferred_from', 'executes', 'resolves', 'depends_on')
-                   OR predicate LIKE '%cause%' OR predicate LIKE '%lead%'
-                ORDER BY rowid DESC LIMIT 100
-                """
-            )
-            rel_rows = [dict(r) for r in cur.fetchall()]
+        rel_rows = cortex.store.iter_relation_rows(
+            order="insertion_desc",
+            predicates=(
+                "caused_by", "leads_to", "evidence_for", "contradicts", "supersedes",
+                "inferred_from", "executes", "resolves", "depends_on",
+            ),
+            predicate_contains=("cause", "lead"),
+            limit=100,
+        )
 
-            adj: dict[str, list[dict[str, Any]]] = {}
-            in_degree: dict[str, int] = {}
-            for r in rel_rows:
-                s, p, o = r["subject"], r["predicate"], r["object"]
-                if s not in adj:
-                    adj[s] = []
-                adj[s].append({"target": o, "pred": p, "conf": r.get("confidence", 0.9), "rel_id": r.get("relation_id")})
-                in_degree[o] = in_degree.get(o, 0) + 1
-                if s not in in_degree:
-                    in_degree[s] = 0
+        adj: dict[str, list[dict[str, Any]]] = {}
+        in_degree: dict[str, int] = {}
+        for r in rel_rows:
+            s, p, o = r["subject"], r["predicate"], r["object"]
+            if s not in adj:
+                adj[s] = []
+            adj[s].append({"target": o, "pred": p, "conf": r.get("confidence", 0.9), "rel_id": r.get("relation_id")})
+            in_degree[o] = in_degree.get(o, 0) + 1
+            if s not in in_degree:
+                in_degree[s] = 0
 
-            visited_chains: set[tuple[str, ...]] = set()
-            for start_node in adj:
-                if in_degree.get(start_node, 0) == 0:
-                    queue: deque[list[str]] = deque([[start_node]])
-                    while queue and len(chains) < max_chains + 5:
-                        path = queue.popleft()
-                        curr = path[-1]
-                        if len(path) >= min_depth:
-                            path_key = tuple(path)
-                            if path_key not in visited_chains:
-                                visited_chains.add(path_key)
-                                c_nodes = []
-                                c_edges = []
-                                path_p = 1.0
-                                for p_idx, nid in enumerate(path):
-                                    c_nodes.append({
-                                        "id": nid,
-                                        "label": nid.replace("_", " ").title(),
-                                        "type": "relational_entity",
-                                        "epistemic_class": "fact",
-                                        "step_index": p_idx,
-                                        "probability": 0.95,
-                                    })
-                                    if p_idx > 0:
-                                        prev_id = path[p_idx - 1]
-                                        c_edges.append({
-                                            "source": prev_id,
-                                            "target": nid,
-                                            "relation": "leads_to",
-                                            "probability": 0.90,
-                                        })
-                                        path_p *= 0.90
-                                chains.append({
-                                    "chain_id": f"chain_rel_{len(chains)+1}",
-                                    "title": f"Causal Pathway: {path[0]} ➔ {path[-1]}",
-                                    "type": "relational_pathway",
-                                    "node_count": len(c_nodes),
-                                    "edge_count": len(c_edges),
-                                    "nodes": c_nodes,
-                                    "edges": c_edges,
-                                    "metrics": {
-                                        "causal_determinism": round(path_p, 3),
-                                        "average_entropy_bits": 0.15,
-                                        "markov_chain_length": len(c_edges),
-                                    },
-                                    "narrative": f"Knowledge dependency chain starting at {path[0]}, flowing through {' ➔ '.join(path[1:-1])} to {path[-1]}.",
+        visited_chains: set[tuple[str, ...]] = set()
+        for start_node in adj:
+            if in_degree.get(start_node, 0) == 0:
+                queue: deque[list[str]] = deque([[start_node]])
+                while queue and len(chains) < max_chains + 5:
+                    path = queue.popleft()
+                    curr = path[-1]
+                    if len(path) >= min_depth:
+                        path_key = tuple(path)
+                        if path_key not in visited_chains:
+                            visited_chains.add(path_key)
+                            c_nodes = []
+                            c_edges = []
+                            path_p = 1.0
+                            for p_idx, nid in enumerate(path):
+                                c_nodes.append({
+                                    "id": nid,
+                                    "label": nid.replace("_", " ").title(),
+                                    "type": "relational_entity",
+                                    "epistemic_class": "fact",
+                                    "step_index": p_idx,
+                                    "probability": 0.95,
                                 })
-                        if len(path) < 6:
-                            for neighbor in adj.get(curr, []):
-                                if neighbor["target"] not in path:
-                                    queue.append(path + [neighbor["target"]])
+                                if p_idx > 0:
+                                    prev_id = path[p_idx - 1]
+                                    c_edges.append({
+                                        "source": prev_id,
+                                        "target": nid,
+                                        "relation": "leads_to",
+                                        "probability": 0.90,
+                                    })
+                                    path_p *= 0.90
+                            chains.append({
+                                "chain_id": f"chain_rel_{len(chains)+1}",
+                                "title": f"Causal Pathway: {path[0]} ➔ {path[-1]}",
+                                "type": "relational_pathway",
+                                "node_count": len(c_nodes),
+                                "edge_count": len(c_edges),
+                                "nodes": c_nodes,
+                                "edges": c_edges,
+                                "metrics": {
+                                    "causal_determinism": round(path_p, 3),
+                                    "average_entropy_bits": 0.15,
+                                    "markov_chain_length": len(c_edges),
+                                },
+                                "narrative": f"Knowledge dependency chain starting at {path[0]}, flowing through {' ➔ '.join(path[1:-1])} to {path[-1]}.",
+                            })
+                    if len(path) < 6:
+                        for neighbor in adj.get(curr, []):
+                            if neighbor["target"] not in path:
+                                queue.append(path + [neighbor["target"]])
     except Exception:
         pass
 
@@ -433,38 +431,38 @@ def trace_causal_chain(
 
         # Collect backward relations from store
         try:
-            with cortex.store._get_conn() as conn:
-                while current and depth < max_depth and current not in visited:
-                    visited.add(current)
-                    chain_nodes.append({
-                        "id": current,
-                        "label": current.replace("_", " ").title(),
-                        "step_index": depth,
-                        "attribution_weight": round(math.exp(-0.25 * depth), 3),
-                    })
+            while current and depth < max_depth and current not in visited:
+                visited.add(current)
+                chain_nodes.append({
+                    "id": current,
+                    "label": current.replace("_", " ").title(),
+                    "step_index": depth,
+                    "attribution_weight": round(math.exp(-0.25 * depth), 3),
+                })
 
-                    # Look for upstream causes
-                    cur = conn.execute(
-                        """
-                        SELECT subject, predicate, confidence FROM relations
-                        WHERE object = ? AND (predicate IN ('caused_by', 'leads_to', 'evidence_for', 'inferred_from', 'executes', 'resolves') OR predicate LIKE '%cause%')
-                        LIMIT 1
-                        """,
-                        (current,),
-                    )
-                    row = cur.fetchone()
-                    if row:
-                        parent = row[0]
-                        chain_edges.append({
-                            "source": parent,
-                            "target": current,
-                            "relation": row[1],
-                            "probability": row[2] or 0.90,
-                        })
-                        current = parent
-                        depth += 1
-                    else:
-                        break
+                # Look for upstream causes
+                rows = cortex.store.iter_relation_rows(
+                    object=current,
+                    predicates=(
+                        "caused_by", "leads_to", "evidence_for", "inferred_from",
+                        "executes", "resolves",
+                    ),
+                    predicate_contains=("cause",),
+                    limit=1,
+                )
+                row = rows[0] if rows else None
+                if row:
+                    parent = row["subject"]
+                    chain_edges.append({
+                        "source": parent,
+                        "target": current,
+                        "relation": row["predicate"],
+                        "probability": row["confidence"] or 0.90,
+                    })
+                    current = parent
+                    depth += 1
+                else:
+                    break
         except Exception:
             pass
 
@@ -499,37 +497,36 @@ def trace_causal_chain(
         depth = 0
 
         try:
-            with cortex.store._get_conn() as conn:
-                while current and depth < max_depth and current not in visited:
-                    visited.add(current)
-                    chain_nodes.append({
-                        "id": current,
-                        "label": current.replace("_", " ").title(),
-                        "step_index": depth,
-                        "impact_weight": round(math.exp(-0.20 * depth), 3),
-                    })
+            while current and depth < max_depth and current not in visited:
+                visited.add(current)
+                chain_nodes.append({
+                    "id": current,
+                    "label": current.replace("_", " ").title(),
+                    "step_index": depth,
+                    "impact_weight": round(math.exp(-0.20 * depth), 3),
+                })
 
-                    cur = conn.execute(
-                        """
-                        SELECT object, predicate, confidence FROM relations
-                        WHERE subject = ? AND (predicate IN ('leads_to', 'causes', 'inferred_from', 'resolves', 'executes') OR predicate LIKE '%lead%')
-                        LIMIT 1
-                        """,
-                        (current,),
-                    )
-                    row = cur.fetchone()
-                    if row:
-                        child = row[0]
-                        chain_edges.append({
-                            "source": current,
-                            "target": child,
-                            "relation": row[1],
-                            "probability": row[2] or 0.90,
-                        })
-                        current = child
-                        depth += 1
-                    else:
-                        break
+                rows = cortex.store.iter_relation_rows(
+                    subject=current,
+                    predicates=(
+                        "leads_to", "causes", "inferred_from", "resolves", "executes",
+                    ),
+                    predicate_contains=("lead",),
+                    limit=1,
+                )
+                row = rows[0] if rows else None
+                if row:
+                    child = row["object"]
+                    chain_edges.append({
+                        "source": current,
+                        "target": child,
+                        "relation": row["predicate"],
+                        "probability": row["confidence"] or 0.90,
+                    })
+                    current = child
+                    depth += 1
+                else:
+                    break
         except Exception:
             pass
 
@@ -554,13 +551,11 @@ def trace_causal_chain(
 
         # Directed BFS / Dijkstra
         try:
-            with cortex.store._get_conn() as conn:
-                cur = conn.execute("SELECT subject, object, predicate, confidence FROM relations LIMIT 500")
-                rel_rows = cur.fetchall()
+            rel_rows = cortex.store.iter_relation_rows(limit=500)
 
             adj: dict[str, list[tuple[str, str, float]]] = {}
             for r in rel_rows:
-                s, o, p, conf = r[0], r[1], r[2], r[3] or 0.9
+                s, o, p, conf = r["subject"], r["object"], r["predicate"], r["confidence"] or 0.9
                 if s not in adj:
                     adj[s] = []
                 adj[s].append((o, p, conf))

@@ -1571,15 +1571,36 @@ class MongoStore:
         return rows
 
     def iter_relation_rows(
-        self, *, order: str = "insertion", limit: int | None = None
+        self,
+        *,
+        order: str = "insertion",
+        limit: int | None = None,
+        subject: str | None = None,
+        object: str | None = None,
+        predicates: tuple[str, ...] | None = None,
+        predicate_contains: tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         """Plain relation rows with ``evidence_links`` as a list, like SQLite."""
+        extra: dict[str, Any] = {}
+        if subject:
+            extra["subject"] = subject
+        if object:
+            extra["object"] = object
+        predicate_parts: list[dict[str, Any]] = []
+        if predicates:
+            predicate_parts.append({"predicate": {"$in": list(predicates)}})
+        for fragment in predicate_contains or ():
+            predicate_parts.append(
+                {"predicate": {"$regex": re.escape(fragment), "$options": "i"}}
+            )
+        if predicate_parts:
+            extra["$or"] = predicate_parts
         sort = {
             "created_asc": [("created_at", 1), ("relation_id", 1)],
             "insertion": [("_id", 1)],
             "insertion_desc": [("_id", -1)],
         }[order]
-        cursor = self._relations.find(self._ctx.scope_filter(), {"_id": 0}).sort(sort)
+        cursor = self._relations.find(self._ctx.query_filter(extra), {"_id": 0}).sort(sort)
         if limit is not None:
             if int(limit) <= 0:  # Mongo treats limit(0) as "no limit", SQL as "no rows"
                 return []
