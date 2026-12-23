@@ -57,6 +57,19 @@ It is idempotent: facts whose deterministic `fact_id` already exists are
 skipped, so it is safe to re-run after an interruption. Without `--db` it uses
 the configured `SuperCortex` store (MongoDB when the backend is Mongo).
 
+The v1 data plane (memories, relations, entities, scopes, agents) is copied
+separately with the same backend:
+
+```bash
+super-cortex migrate-mongo --db ~/.super-cortex/provenance.db
+```
+
+It derives the tenant namespace scope from the source memories, preserves ids,
+hashes and timestamps, and is also idempotent. The v1 event chain is not copied:
+it is a single global chain (no namespace or seq column) that cannot be replayed
+into the per-namespace MongoDB chain without changing historical hashes; keep the
+SQLite file as its archive.
+
 ## 4. Verify before switching traffic
 
 - `super-cortex migrate-v2 ...` reports `memories_skipped` equal to the number

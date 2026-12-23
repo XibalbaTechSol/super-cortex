@@ -459,6 +459,50 @@ def mongo_init(
     console.print(json.dumps(result, indent=2))
 
 
+@app.command("migrate-mongo")
+def migrate_mongo(
+    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+    batch_size: int = typer.Option(1000, "--batch-size", help="Writes per bulk round trip"),
+) -> None:
+    """Copy the v1 data plane (memories, relations, entities, scopes, agents) into MongoDB."""
+    import sqlite3
+    from pathlib import Path
+
+    from .config import SuperCortexConfig
+    from .mongo import MongoStore, TenantContext
+    from .sqlite_to_mongo import migrate_sqlite_to_mongo
+    from .storage_backend import current_tenant_id, mongo_database, storage_backend
+
+    if storage_backend() != "mongo":
+        console.print("Storage backend is SQLite; set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first.")
+        raise typer.Exit(code=1)
+
+    config = SuperCortexConfig()
+    source = Path(db) if db else config.db_path
+    if not source.exists():
+        console.print(f"No SQLite database at {source}")
+        raise typer.Exit(code=1)
+
+    conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    try:
+        found = {
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT namespace FROM memories WHERE namespace IS NOT NULL AND namespace != ''"
+            )
+        }
+    finally:
+        conn.close()
+    scope = frozenset(found) | {config.default_namespace, config.shared_namespace}
+    target = MongoStore(
+        mongo_database(),
+        TenantContext(tenant_id=current_tenant_id(), namespace_ids=scope),
+        namespace_id=config.default_namespace,
+    )
+    summary = migrate_sqlite_to_mongo(source, target, batch_size=batch_size)
+    console.print(json.dumps(summary, indent=2))
+
+
 @app.command("verify-replay")
 def verify_replay(
     namespace: str = typer.Option(..., "--namespace", "-n", help="Namespace to verify"),
