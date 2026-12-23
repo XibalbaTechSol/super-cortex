@@ -503,6 +503,30 @@ def migrate_mongo(
     console.print(json.dumps(summary, indent=2))
 
 
+@app.command("migrate-ledger")
+def migrate_ledger(
+    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+    batch_size: int = typer.Option(1000, "--batch-size", help="Writes per bulk round trip"),
+    verify: bool = typer.Option(True, "--verify/--no-verify", help="Verify every copied chain"),
+) -> None:
+    """Copy the existing v2 bitemporal ledger from SQLite into MongoDB verbatim."""
+    from pathlib import Path
+
+    from .bitemporal_to_mongo import migrate_v2_ledger_to_mongo, verify_migrated_ledger
+    from .config import SuperCortexConfig
+    from .storage_backend import open_v2_ledger, storage_backend
+
+    if storage_backend() != "mongo":
+        console.print("Storage backend is SQLite; set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first.")
+        raise typer.Exit(code=1)
+    source = Path(db) if db else SuperCortexConfig().db_path
+    ledger = open_v2_ledger(source)
+    summary = migrate_v2_ledger_to_mongo(source, ledger, batch_size=batch_size)
+    if verify:
+        summary["verification"] = verify_migrated_ledger(ledger)
+    console.print(json.dumps(summary, indent=2, default=str))
+
+
 @app.command("verify-replay")
 def verify_replay(
     namespace: str = typer.Option(..., "--namespace", "-n", help="Namespace to verify"),
