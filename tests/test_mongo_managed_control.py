@@ -458,6 +458,99 @@ def test_usage_increment_idempotency_and_limits_match(sqlite_control, mongo_cont
         repo.consume_usage(TENANT_ID, "writes")
 
 
+def test_account_anchor_round_trip(mongo_control):
+    repo, _ = mongo_control
+    anchored = repo.ensure_account(
+        account_id="acc_anchor",
+        email="Anchor@Example.com",
+        display_name="Anchor",
+        principal_id="tenant_anchor",
+        agent_ids=["did:integrity:one"],
+    )
+    assert anchored["account_id"] == "acc_anchor"
+    assert anchored["principal_id"] == "tenant_anchor"
+    assert anchored["agent_ids"] == ["did:integrity:one"]
+    # Idempotent by account id, and agent ids accumulate rather than duplicate.
+    repo.ensure_account(account_id="acc_anchor", display_name="Renamed", agent_ids=["did:integrity:one"])
+    stored = repo.account("acc_anchor")
+    assert stored["display_name"] == "Renamed"
+    assert stored["agent_ids"] == ["did:integrity:one"]
+    with pytest.raises(ValueError):
+        repo.ensure_account(account_id="  ")
+    with pytest.raises(ValueError):
+        repo.ensure_account(account_id="acc_anchor", status="unknown")
+
+
+def test_tenant_lookup_by_owner_and_customer(mongo_control):
+    repo, _ = mongo_control
+    repo.upsert_tenant(tenant_id="t1", name="One", owner_account_id="acc1")
+    repo.set_billing_links("t1", customer_id="cus_1")
+    assert repo.tenant_for_account(account_id="acc1")["tenant_id"] == "t1"
+    assert repo.tenant_for_account(account_id="nobody", tenant_id="t1")["tenant_id"] == "t1"
+    assert repo.tenant_for_account(account_id="nobody", tenant_id="t2") is None
+    assert repo.tenant_by_customer_id("cus_1")["tenant_id"] == "t1"
+    assert repo.tenant_by_customer_id("") is None
+
+
+def test_remove_workspace_member_matches_sqlite(sqlite_control, mongo_control):
+    repo, _ = mongo_control
+    account, tenant, _ = sqlite_control.default_operator_context()
+    with sqlite_control.db() as conn:
+        conn.execute(
+            "INSERT INTO workspace_memberships (id, tenant_id, account_id, role, created_at, updated_at)"
+            " VALUES ('mem_target', ?, 'acc_target', 'member', '2026-01-01', '2026-01-01')",
+            (tenant["id"],),
+        )
+    repo.ensure_account(account_id=account["id"], email=account["email"])
+    repo.upsert_workspace_membership(
+        tenant_id=tenant["id"], account_id=account["id"], role="owner"
+    )
+    repo.upsert_workspace_membership(
+        tenant_id=tenant["id"], account_id="acc_target", role="member"
+    )
+
+    sqlite_control.remove_workspace_member(
+        tenant_id=tenant["id"], target_account_id="acc_target", actor_account_id=account["id"]
+    )
+    repo.remove_workspace_member(
+        tenant_id=tenant["id"], target_account_id="acc_target", actor_account_id=account["id"]
+    )
+    assert [m["account_id"] for m in sqlite_control.list_workspace_members(tenant["id"])] == [
+        m["account_id"] for m in repo.list_workspace_members(tenant["id"])
+    ]
+    assert [e["event_type"] for e in sqlite_control.list_auth_events(tenant["id"])] == [
+        e["event_type"] for e in repo.list_auth_events(tenant["id"])
+    ] == ["workspace.member_removed"]
+
+    # Authorization failures match on both sides.
+    for call in (
+        lambda: sqlite_control.remove_workspace_member(
+            tenant_id=tenant["id"], target_account_id="acc_target", actor_account_id="acc_nobody"
+        ),
+        lambda: repo.remove_workspace_member(
+            tenant_id=tenant["id"], target_account_id="acc_target", actor_account_id="acc_nobody"
+        ),
+    ):
+        with pytest.raises(PermissionError):
+            call()
+
+
+def test_pairing_approval_uses_the_caller_token(mongo_control):
+    repo, _ = mongo_control
+    account = repo.ensure_account(account_id="acc_pair")
+    request = repo.create_pairing_request(
+        device_id="d", device_name="n", agent_did=AGENT_DID
+    )
+    approved = repo.approve_pairing_request(
+        request["user_code"],
+        account_id=account["account_id"],
+        tenant_id="tenant_x",
+        issued_token="sc_live_caller_chosen",
+    )
+    assert approved["token"] == "sc_live_caller_chosen"
+    assert repo.get_pairing_request(request["id"], allow_user_code=False)["issued_token"] == "sc_live_caller_chosen"
+
+
 def test_billing_links_round_trip(mongo_control):
     repo, _ = mongo_control
     repo.upsert_tenant(tenant_id=TENANT_ID, name="Parity Tenant")
