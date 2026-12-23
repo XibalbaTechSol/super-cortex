@@ -12,6 +12,7 @@ from typing import Any
 
 from pymongo import DeleteOne, UpdateOne
 
+from ..crypto_v2 import smt_sibling_path
 from ..models import utc_now_iso
 from .schema import SCHEMA_VERSION
 
@@ -26,6 +27,7 @@ class MongoSMTNodeStore:
         self._collection = collection
         self._tenant_id = tenant
         self._pending: dict[tuple[str, int, str], bytes | None] = {}
+        self._cache: dict[tuple[str, int, str], bytes | None] = {}
 
     def _key_filter(self, namespace: str, depth: int, prefix_hex: str) -> dict[str, Any]:
         return {
@@ -39,6 +41,8 @@ class MongoSMTNodeStore:
         key = (namespace, int(depth), prefix_hex)
         if key in self._pending:
             return self._pending[key]
+        if key in self._cache:
+            return self._cache[key]
         document = self._collection.find_one(
             self._key_filter(namespace, depth, prefix_hex), {"_id": 0, "node_hash": 1}
         )
@@ -46,6 +50,30 @@ class MongoSMTNodeStore:
 
     def set(self, namespace: str, depth: int, prefix_hex: str, digest: bytes | None) -> None:
         self._pending[(namespace, int(depth), prefix_hex)] = digest
+
+    def prefetch(self, namespace: str, fact_id: str) -> None:
+        """Load every sibling on the leaf's path with one query, misses included."""
+        key_bytes = bytes.fromhex(fact_id)
+        if len(key_bytes) != 32:
+            raise ValueError(f"fact_id must be 64 hex chars (32 bytes), got {len(fact_id)}")
+        wanted = [
+            (depth + 1, prefix)
+            for depth, prefix in smt_sibling_path(int.from_bytes(key_bytes, "big"))
+        ]
+        found: dict[tuple[int, str], bytes] = {}
+        if wanted:
+            cursor = self._collection.find(
+                {"$or": [self._key_filter(namespace, depth, prefix) for depth, prefix in wanted]},
+                {"_id": 0, "depth": 1, "prefix_hex": 1, "node_hash": 1},
+            )
+            for document in cursor:
+                found[(int(document["depth"]), document["prefix_hex"])] = bytes(
+                    document["node_hash"]
+                )
+        self._cache = {
+            (namespace, depth, prefix): found.get((depth, prefix))
+            for depth, prefix in wanted
+        }
 
     def all_nodes(self, namespace: str) -> dict[tuple[int, str], bytes]:
         self.flush()
@@ -84,3 +112,4 @@ class MongoSMTNodeStore:
                 )
         self._collection.bulk_write(operations, ordered=False)
         self._pending.clear()
+        self._cache.clear()
