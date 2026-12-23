@@ -128,6 +128,48 @@ class ControlPlaneRepository:
         identity = self._identities.find_one({"auth0_sub": (auth0_sub or "").strip()})
         return self.account(identity["account_id"]) if identity else None
 
+    def ensure_account(
+        self,
+        *,
+        account_id: str,
+        email: str = "",
+        display_name: str = "",
+        principal_id: str | None = None,
+        status: str = "active",
+        agent_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Anchor an externally-managed account by its own id.
+
+        ``upsert_account`` creates an account from an Auth0 subject; the legacy
+        managed control plane already has an account id and only needs the
+        MongoDB side to exist for session, pairing and membership operations.
+        No credential material is written here.
+        """
+        if not (account_id or "").strip():
+            raise ValueError("account_id is required")
+        if status not in {"active", "disabled"}:
+            raise ValueError(f"invalid account status {status!r}")
+        now = _now()
+        update: dict[str, Any] = {
+            "$set": {
+                "account_id": account_id,
+                "email": email,
+                "display_name": display_name,
+                "principal_id": principal_id,
+                "status": status,
+                "updated_at": now,
+            },
+            "$setOnInsert": {
+                "operator_id": account_id,
+                "schema_version": 1,
+                "created_at": now,
+            },
+        }
+        if agent_ids:
+            update["$addToSet"] = {"agent_ids": {"$each": list(agent_ids)}}
+        self._accounts.update_one({"account_id": account_id}, update, upsert=True)
+        return self.account(account_id)  # type: ignore[return-value]
+
     # -- sessions ---------------------------------------------------------------------------
 
     def create_session(
@@ -209,15 +251,24 @@ class ControlPlaneRepository:
         name: str,
         plan: str = "starter",
         status: str = "active",
+        owner_account_id: str | None = None,
     ) -> dict[str, Any]:
         if not (tenant_id or "").strip():
             raise ValueError("tenant_id is required")
         now = _now()
+        fields: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "name": name,
+            "plan": plan,
+            "status": status,
+            "updated_at": now,
+        }
+        if owner_account_id is not None:
+            fields["owner_account_id"] = owner_account_id
         self._tenants.update_one(
             {"tenant_id": tenant_id},
             {
-                "$set": {"tenant_id": tenant_id, "name": name, "plan": plan, "status": status,
-                         "updated_at": now},
+                "$set": fields,
                 "$setOnInsert": {"schema_version": 1, "created_at": now},
             },
             upsert=True,
@@ -395,6 +446,7 @@ class ControlPlaneRepository:
         account_id: str,
         tenant_id: str,
         now: str | datetime | None = None,
+        issued_token: str | None = None,
     ) -> dict[str, Any]:
         request = self.get_pairing_request(code, now=now)
         if not request:
@@ -412,7 +464,7 @@ class ControlPlaneRepository:
                 "callback_url": request.get("callback_url"),
             }
         moment = _parse(now) if now is not None else datetime.now(timezone.utc)
-        raw_token = "sc_live_" + secrets.token_urlsafe(28)
+        raw_token = issued_token or ("sc_live_" + secrets.token_urlsafe(28))
         self._pairing.update_one(
             {"id": request["id"]},
             {
@@ -653,10 +705,56 @@ class ControlPlaneRepository:
             "account_id": account_id,
         }
 
+    def remove_workspace_member(
+        self,
+        *,
+        tenant_id: str,
+        target_account_id: str,
+        actor_account_id: str,
+        now: str | datetime | None = None,
+    ) -> None:
+        """Remove a member, with the same authorization rules as the SQLite path."""
+        actor = self._workspace_memberships.find_one(
+            {"tenant_id": tenant_id, "account_id": actor_account_id}
+        )
+        if not actor or actor.get("role") not in {"owner", "admin"}:
+            raise PermissionError("Only owner or admin can remove members")
+        target = self._workspace_memberships.find_one(
+            {"tenant_id": tenant_id, "account_id": target_account_id}
+        )
+        if not target:
+            raise KeyError("Member not found in workspace")
+        if target.get("role") == "owner":
+            raise PermissionError("Cannot remove the workspace owner")
+        self._workspace_memberships.delete_one(
+            {"tenant_id": tenant_id, "account_id": target_account_id}
+        )
+        self.record_auth_event(
+            profile_id=tenant_id,
+            email="",
+            event_type="workspace.member_removed",
+            detail=f"Account {target_account_id} removed by {actor_account_id}",
+            now=now,
+        )
+
     # -- entitlements, usage and billing ----------------------------------------------------
 
     def get_tenant(self, tenant_id: str) -> dict[str, Any] | None:
         return self._tenants.find_one({"tenant_id": tenant_id}, {"_id": 0})
+
+    def tenant_for_account(
+        self, *, account_id: str, tenant_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The tenant owned by an account, or the one matching ``tenant_id``."""
+        clauses: list[dict[str, Any]] = [{"owner_account_id": account_id}]
+        if tenant_id:
+            clauses.append({"tenant_id": tenant_id})
+        return self._tenants.find_one({"$or": clauses}, {"_id": 0})
+
+    def tenant_by_customer_id(self, customer_id: str) -> dict[str, Any] | None:
+        if not customer_id:
+            return None
+        return self._tenants.find_one({"customer_id": customer_id}, {"_id": 0})
 
     def _update_tenant_fields(self, tenant_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         if self.get_tenant(tenant_id) is None:

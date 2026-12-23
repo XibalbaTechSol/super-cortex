@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import storage_backend as _storage_backend
 from .plans import PLANS, WRITE_STATUSES
 from .stripe_gateway import BillingUnavailable, StripeGateway
 
@@ -277,6 +278,17 @@ class ManagedControl:
         self.db_path = self.config.home / "managed_control.sqlite3"
         self.stripe = stripe or StripeGateway(config)
         self.provenance_store = store
+        # When MongoDB is configured, the control plane's persistence (sessions,
+        # auth events, pairing, invitations, usage, billing links, inquiries)
+        # lives in the ControlPlaneRepository instead of SQLite. The repository
+        # is intentionally unscoped: there is no request context here. SQLite
+        # remains the working store for account credentials and the tenant
+        # registry, mirrored into MongoDB as those rows are used.
+        self.repo: Any = None
+        if _storage_backend.storage_backend() == "mongo":
+            from .mongo.control_plane import ControlPlaneRepository
+
+            self.repo = ControlPlaneRepository(_storage_backend.mongo_database())
         self._init_db()
 
     @contextmanager
@@ -338,13 +350,106 @@ class ManagedControl:
                     ("mem_default_owner", default_tenant_id, default_acc_id, now, now),
                 )
 
+    # -- MongoDB cutover helpers --------------------------------------------------------------
+    # The repository is only present when storage_backend() == "mongo". Each
+    # helper is a no-op on the SQLite path so the default behavior is byte-for-
+    # byte the legacy code.
+    def _sqlite_account(self, account_id: str) -> dict[str, Any] | None:
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+            return dict(row) if row else None
+
+    def _mirror_account(self, account: dict[str, Any] | None) -> None:
+        """Keep the MongoDB account anchor in step with the SQLite account row."""
+        if self.repo is None or not account:
+            return
+        try:
+            agent_ids = json.loads(account.get("agent_ids_json") or "[]")
+        except Exception:
+            agent_ids = []
+        self.repo.ensure_account(
+            account_id=str(account["id"]),
+            email=account.get("email") or "",
+            display_name=account.get("display_name") or "",
+            principal_id=account.get("profile_id"),
+            status="active" if (account.get("status") or "active") == "active" else "disabled",
+            agent_ids=agent_ids,
+        )
+
+    @staticmethod
+    def _managed_tenant_view(document: dict[str, Any]) -> dict[str, Any]:
+        """Shape a MongoDB tenant document like a ``managed_tenants`` row."""
+        return {
+            "id": document.get("tenant_id"),
+            "owner_account_id": document.get("owner_account_id"),
+            "plan": document.get("plan") or "free",
+            "status": document.get("billing_status") or document.get("status") or "free",
+            "customer_id": document.get("customer_id"),
+            "subscription_id": document.get("subscription_id"),
+            "period_end": document.get("period_end"),
+            "cancel_at_period_end": int(bool(document.get("cancel_at_period_end"))),
+            "created_at": document.get("created_at_epoch", 0),
+        }
+
+    def _mirror_tenant(self, tenant: dict[str, Any]) -> None:
+        """Create the MongoDB tenant for a SQLite tenant if it is missing."""
+        if self.repo is None or not tenant:
+            return
+        tenant_id = str(tenant["id"])
+        if self.repo.get_tenant(tenant_id) is not None:
+            return
+        plan = tenant.get("plan") if tenant.get("plan") in PLANS else "free"
+        self.repo.upsert_tenant(
+            tenant_id=tenant_id,
+            name=f"Workspace {tenant_id}",
+            plan=plan,
+            status="active",
+            owner_account_id=tenant.get("owner_account_id"),
+        )
+        self.repo.update_tenant_plan(
+            tenant_id,
+            billing_status=str(tenant.get("status") or "free"),
+            period_end=tenant.get("period_end"),
+            cancel_at_period_end=bool(tenant.get("cancel_at_period_end")),
+        )
+        self.repo.set_billing_links(
+            tenant_id,
+            customer_id=tenant.get("customer_id"),
+            subscription_id=tenant.get("subscription_id"),
+        )
+
+    def _mirror_workspace_memberships(self, tenant_id: str) -> None:
+        """Copy a tenant's SQLite memberships into MongoDB before Mongo-side checks."""
+        if self.repo is None:
+            return
+        with self.db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM workspace_memberships WHERE tenant_id=?", (tenant_id,)
+            ).fetchall()
+        for row in rows:
+            member = dict(row)
+            self.repo.upsert_workspace_membership(
+                tenant_id=tenant_id,
+                account_id=member["account_id"],
+                role=member["role"],
+                invited_by=member.get("invited_by"),
+                now=member.get("created_at") or None,
+            )
+
     def _record_event(self, conn: sqlite3.Connection, profile_id: str, email: str, event_type: str, detail: str = "") -> None:
+        if self.repo is not None:
+            self.repo.record_auth_event(
+                profile_id=profile_id, email=email, event_type=event_type, detail=detail
+            )
+            return
         conn.execute(
             "INSERT INTO auth_events (profile_id, email, event_type, detail, created_at) VALUES (?, ?, ?, ?, ?)",
             (profile_id, email, event_type, detail, _now_iso()),
         )
 
     def list_auth_events(self, profile_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        if self.repo is not None:
+            return self.repo.list_auth_events(profile_id, limit)
         with self.db() as conn:
             if profile_id:
                 rows = conn.execute(
@@ -366,13 +471,23 @@ class ManagedControl:
         csrf_token = secrets.token_urlsafe(24)
         token_hash = _sha256_hex(raw_token)
         expires_at = (datetime.now(timezone.utc) + timedelta(hours=SESSION_TTL_HOURS)).isoformat()
-        with self.db() as conn:
-            conn.execute(
-                """INSERT INTO account_sessions (
-                    token_hash, csrf_token, account_id, tenant_id, expires_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)""",
-                (token_hash, csrf_token, account["id"], account["profile_id"], expires_at, _now_iso()),
+        if self.repo is not None:
+            self._mirror_account(account)
+            self.repo.create_session(
+                account_id=account["id"],
+                raw_token=raw_token,
+                expires_at=expires_at,
+                csrf_token=csrf_token,
+                tenant_id=account["profile_id"],
             )
+        else:
+            with self.db() as conn:
+                conn.execute(
+                    """INSERT INTO account_sessions (
+                        token_hash, csrf_token, account_id, tenant_id, expires_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (token_hash, csrf_token, account["id"], account["profile_id"], expires_at, _now_iso()),
+                )
         return {
             "token": raw_token,
             "csrf_token": csrf_token,
@@ -383,6 +498,9 @@ class ManagedControl:
         if not raw_token:
             return
         token_hash = _sha256_hex(raw_token)
+        if self.repo is not None:
+            self.repo.revoke_session(raw_token)
+            return
         with self.db() as conn:
             conn.execute(
                 "UPDATE account_sessions SET revoked_at=? WHERE token_hash=?",
@@ -393,6 +511,15 @@ class ManagedControl:
         """Validate session cookie or bearer token and return (account, tenant, csrf_token)."""
         if not raw_token:
             return None
+        if self.repo is not None:
+            resolved = self.repo.authenticate_session(raw_token.strip())
+            if not resolved:
+                return None
+            account = self._sqlite_account(resolved["account"]["account_id"])
+            if not account or account.get("status") != "active":
+                return None
+            tenant = self.tenant(account)
+            return account, tenant, str(resolved["session"].get("csrf_token") or "")
         token_hash = _sha256_hex(raw_token.strip())
         with self.db() as conn:
             sess = conn.execute(
@@ -416,8 +543,11 @@ class ManagedControl:
         with self.db() as conn:
             acc = conn.execute("SELECT * FROM accounts ORDER BY created_at ASC LIMIT 1").fetchone()
             account = dict(acc)
-            tenant = self._get_or_create_tenant_in_db(conn, account)
-            return account, tenant, "local_studio_csrf"
+            if self.repo is None:
+                tenant = self._get_or_create_tenant_in_db(conn, account)
+                return account, tenant, "local_studio_csrf"
+        tenant = self.tenant(account)
+        return account, tenant, "local_studio_csrf"
 
     def get_account_by_id(self, account_id: str) -> dict[str, Any] | None:
         with self.db() as conn:
@@ -445,7 +575,8 @@ class ManagedControl:
                 (new_name, new_agents, _now_iso(), account_id),
             )
             updated = dict(conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone())
-            return self._public_account(updated)
+        self._mirror_account(updated)
+        return self._public_account(updated)
 
     @staticmethod
     def _public_account(account: dict[str, Any]) -> dict[str, Any]:
@@ -494,6 +625,24 @@ class ManagedControl:
         now_iso = _now_iso()
         expires_iso = datetime.fromtimestamp(expires_epoch, timezone.utc).isoformat()
 
+        if self.repo is not None:
+            stored = self.repo.create_pairing_request(
+                device_id=device_id,
+                device_name=device_name,
+                agent_did=agent_did,
+                agent_name=agent_name,
+                callback_url=callback_url,
+                ttl_seconds=ttl_seconds,
+                public_url=self.config.public_url,
+            )
+            return {
+                "device_code": stored["id"],
+                "user_code": stored["user_code"],
+                "verification_uri": stored["verification_uri"],
+                "verification_uri_complete": stored["verification_uri_complete"],
+                "expires_in": stored["expires_in"],
+                "interval": stored["interval"],
+            }
         with self.db() as conn:
             conn.execute(
                 """INSERT INTO device_pairing_requests (
@@ -526,6 +675,8 @@ class ManagedControl:
         code_clean = code.strip()
         if not code_clean:
             return None
+        if self.repo is not None:
+            return self.repo.get_pairing_request(code_clean, allow_user_code=allow_user_code)
         with self.db() as conn:
             if allow_user_code:
                 row = conn.execute(
@@ -608,31 +759,57 @@ class ManagedControl:
             except Exception as exc:
                 log.warning("Could not register paired agent in ProvenanceStore: %s", exc)
 
-        with self.db() as conn:
-            conn.execute(
-                """UPDATE device_pairing_requests
-                   SET status='approved', approved_account_id=?, approved_tenant_id=?, issued_token=?
-                   WHERE id=?""",
-                (account["id"], tenant["id"], raw_token, req["id"]),
+        if self.repo is not None:
+            self._mirror_account(account)
+            approved = self.repo.approve_pairing_request(
+                code,
+                account_id=account["id"],
+                tenant_id=tenant["id"],
+                issued_token=raw_token,
             )
-            # Attach agent_did to account's agent_ids_json if not already present
-            try:
-                agent_ids = json.loads(account.get("agent_ids_json") or "[]")
-            except Exception:
-                agent_ids = []
-            if req["agent_did"] not in agent_ids:
-                agent_ids.append(req["agent_did"])
+            raw_token = approved["token"]
+            # Keep the SQLite account row in step: get_account_by_id still reads
+            # it, so the paired agent must be recorded there too.
+            with self.db() as conn:
+                row = conn.execute(
+                    "SELECT agent_ids_json FROM accounts WHERE id=?", (account["id"],)
+                ).fetchone()
+                try:
+                    agent_ids = json.loads((row or {})["agent_ids_json"] if row else "[]")
+                except Exception:
+                    agent_ids = []
+                if req["agent_did"] not in agent_ids:
+                    agent_ids.append(req["agent_did"])
+                    conn.execute(
+                        "UPDATE accounts SET agent_ids_json=?, updated_at=? WHERE id=?",
+                        (json.dumps(agent_ids), _now_iso(), account["id"]),
+                    )
+        else:
+            with self.db() as conn:
                 conn.execute(
-                    "UPDATE accounts SET agent_ids_json=?, updated_at=? WHERE id=?",
-                    (json.dumps(agent_ids), _now_iso(), account["id"]),
+                    """UPDATE device_pairing_requests
+                       SET status='approved', approved_account_id=?, approved_tenant_id=?, issued_token=?
+                       WHERE id=?""",
+                    (account["id"], tenant["id"], raw_token, req["id"]),
                 )
-            self._record_event(
-                conn,
-                tenant["id"],
-                account["email"],
-                "agent.device_paired",
-                f"Authorized {req['agent_name']} on {req['device_name']} ({req['agent_did']})",
-            )
+                # Attach agent_did to account's agent_ids_json if not already present
+                try:
+                    agent_ids = json.loads(account.get("agent_ids_json") or "[]")
+                except Exception:
+                    agent_ids = []
+                if req["agent_did"] not in agent_ids:
+                    agent_ids.append(req["agent_did"])
+                    conn.execute(
+                        "UPDATE accounts SET agent_ids_json=?, updated_at=? WHERE id=?",
+                        (json.dumps(agent_ids), _now_iso(), account["id"]),
+                    )
+                self._record_event(
+                    conn,
+                    tenant["id"],
+                    account["email"],
+                    "agent.device_paired",
+                    f"Authorized {req['agent_name']} on {req['device_name']} ({req['agent_did']})",
+                )
 
         return {
             "status": "approved",
@@ -653,6 +830,8 @@ class ManagedControl:
         token = req.get("issued_token")
         if not token or req.get("redeemed_at"):
             return {"status": "redeemed"}
+        if self.repo is not None:
+            return self.repo.poll_pairing_status(code)
         with self.db() as conn:
             conn.execute(
                 "UPDATE device_pairing_requests SET redeemed_at=?, issued_token=NULL WHERE id=?",
@@ -672,6 +851,11 @@ class ManagedControl:
     # -------------------------------------------------------------------------
     def list_workspace_members(self, tenant_id: str) -> list[dict[str, Any]]:
         """Lists all members and their roles within a tenant workspace."""
+        if self.repo is not None:
+            members = self.repo.list_workspace_members(tenant_id)
+            for member in members:
+                member.setdefault("id", member.get("membership_id"))
+            return members
         with self.db() as conn:
             rows = conn.execute(
                 """SELECT m.id, m.tenant_id, m.account_id, m.role, m.created_at,
@@ -699,6 +883,25 @@ class ManagedControl:
         allowed_roles = {"admin", "member", "auditor", "agent"}
         if role not in allowed_roles:
             raise ValueError(f"Invalid workspace role '{role}'. Allowed: {allowed_roles}")
+
+        if self.repo is not None:
+            self._mirror_workspace_memberships(tenant_id)
+            if self.repo.get_tenant(tenant_id) is None:
+                self._mirror_tenant(
+                    {
+                        "id": tenant_id,
+                        "plan": "free",
+                        "status": "free",
+                        "owner_account_id": inviter_account_id,
+                    }
+                )
+            return self.repo.create_workspace_invitation(
+                tenant_id=tenant_id,
+                email=email,
+                role=role,
+                invited_by=inviter_account_id,
+                public_url=self.config.public_url,
+            )
 
         raw_token = secrets.token_urlsafe(32)
         token_hash = _sha256_hex(raw_token)
@@ -748,6 +951,29 @@ class ManagedControl:
 
     def accept_workspace_invitation(self, token: str, account_id: str) -> dict[str, Any]:
         """Accepts a workspace invitation and grants membership role."""
+        if self.repo is not None:
+            accepted = self.repo.accept_workspace_invitation(token, account_id)
+            # Mirror the new membership back into the SQLite registry so the
+            # two stores agree on who belongs to the workspace.
+            now_iso = _now_iso()
+            with self.db() as conn:
+                conn.execute(
+                    """INSERT INTO workspace_memberships (
+                        id, tenant_id, account_id, role, invited_by, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(tenant_id, account_id) DO UPDATE SET
+                        role=excluded.role, updated_at=excluded.updated_at""",
+                    (
+                        "mem_" + uuid.uuid4().hex[:16],
+                        accepted["tenant_id"],
+                        account_id,
+                        accepted["role"],
+                        None,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+            return accepted
         token_hash = _sha256_hex(token.strip())
         now_iso = _now_iso()
 
@@ -790,6 +1016,18 @@ class ManagedControl:
 
     def remove_workspace_member(self, *, tenant_id: str, target_account_id: str, actor_account_id: str) -> None:
         """Removes a member from the workspace."""
+        if self.repo is not None:
+            self.repo.remove_workspace_member(
+                tenant_id=tenant_id,
+                target_account_id=target_account_id,
+                actor_account_id=actor_account_id,
+            )
+            with self.db() as conn:
+                conn.execute(
+                    "DELETE FROM workspace_memberships WHERE tenant_id=? AND account_id=?",
+                    (tenant_id, target_account_id),
+                )
+            return
         with self.db() as conn:
             actor_mem = conn.execute(
                 "SELECT role FROM workspace_memberships WHERE tenant_id=? AND account_id=?",
@@ -834,6 +1072,16 @@ class ManagedControl:
         return dict(conn.execute("SELECT * FROM managed_tenants WHERE id=?", (tenant_id,)).fetchone())
 
     def tenant(self, account: dict[str, Any]) -> dict[str, Any]:
+        if self.repo is not None:
+            document = self.repo.tenant_for_account(
+                account_id=account["id"], tenant_id=account.get("profile_id")
+            )
+            if document is None:
+                with self.db() as conn:
+                    tenant = self._get_or_create_tenant_in_db(conn, account)
+                self._mirror_tenant(tenant)
+                document = self.repo.get_tenant(tenant["id"])
+            return self._managed_tenant_view(document)
         with self.db() as conn:
             return self._get_or_create_tenant_in_db(conn, account)
 
@@ -858,6 +1106,14 @@ class ManagedControl:
         }
 
     def usage(self, tenant: dict[str, Any]) -> dict[str, Any]:
+        if self.repo is not None:
+            stored_memories = 0
+            if self.provenance_store is not None:
+                try:
+                    stored_memories = len(self.provenance_store.list_memories(limit=50000))
+                except Exception:
+                    stored_memories = 0
+            return self.repo.usage(tenant["id"], stored_memories=stored_memories)
         month = datetime.now(timezone.utc).strftime("%Y-%m")
         with self.db() as conn:
             rows = conn.execute(
@@ -887,6 +1143,12 @@ class ManagedControl:
     ) -> None:
         if meter not in {"writes", "retrievals"}:
             raise ValueError("unknown usage meter")
+        if self.repo is not None:
+            self._mirror_tenant(tenant)
+            self.repo.consume_usage(
+                tenant["id"], meter, request_key=request_key, fingerprint=fingerprint
+            )
+            return
         month = datetime.now(timezone.utc).strftime("%Y-%m")
         with self.db() as conn:
             current = dict(
@@ -954,7 +1216,11 @@ class ManagedControl:
                    checkout_id=NULL, url=NULL""",
                 (tenant["id"], plan_id, attempt),
             )
-            row = dict(conn.execute("SELECT * FROM managed_tenants WHERE id=?", (tenant["id"],)).fetchone())
+            row = (
+                tenant
+                if self.repo is not None
+                else dict(conn.execute("SELECT * FROM managed_tenants WHERE id=?", (tenant["id"],)).fetchone())
+            )
 
         customer_id = row.get("customer_id")
         if not customer_id:
@@ -970,11 +1236,14 @@ class ManagedControl:
                 idempotency_key="cortex-customer:" + tenant["id"],
             )
             customer_id = str(customer["id"])
-            with self.db() as conn:
-                conn.execute(
-                    "UPDATE managed_tenants SET customer_id=? WHERE id=?",
-                    (customer_id, tenant["id"]),
-                )
+            if self.repo is not None:
+                self.repo.set_billing_links(tenant["id"], customer_id=customer_id)
+            else:
+                with self.db() as conn:
+                    conn.execute(
+                        "UPDATE managed_tenants SET customer_id=? WHERE id=?",
+                        (customer_id, tenant["id"]),
+                    )
 
         base_url = self.config.public_url.rstrip("/")
         data = {
@@ -1025,9 +1294,13 @@ class ManagedControl:
             if conn.execute("SELECT 1 FROM stripe_events WHERE id=?", (event["id"],)).fetchone():
                 return {"received": True, "duplicate": True}
             customer_id = obj.get("customer")
-            tenant = conn.execute(
-                "SELECT * FROM managed_tenants WHERE customer_id=?", (customer_id,)
-            ).fetchone()
+            if self.repo is not None:
+                document = self.repo.tenant_by_customer_id(customer_id)
+                tenant = self._managed_tenant_view(document) if document else None
+            else:
+                tenant = conn.execute(
+                    "SELECT * FROM managed_tenants WHERE customer_id=?", (customer_id,)
+                ).fetchone()
             if tenant is None:
                 return {"received": True, "ignored": True}
             sub_id = obj.get("subscription") if event["type"] == "checkout.session.completed" else obj.get("id")
@@ -1065,19 +1338,29 @@ class ManagedControl:
             period_end = items[0].get("current_period_end", sub.get("current_period_end"))
             if not isinstance(period_end, int):
                 raise ValueError("Subscription period is missing")
-            conn.execute(
-                """UPDATE managed_tenants
-                   SET plan=?, status=?, subscription_id=?, period_end=?, cancel_at_period_end=?
-                   WHERE id=?""",
-                (
-                    plan_id,
-                    str(sub["status"]),
-                    sub_id,
-                    period_end,
-                    int(bool(sub.get("cancel_at_period_end"))),
+            if self.repo is not None:
+                self.repo.update_tenant_plan(
                     tenant["id"],
-                ),
-            )
+                    plan=plan_id,
+                    billing_status=str(sub["status"]),
+                    period_end=period_end,
+                    cancel_at_period_end=bool(sub.get("cancel_at_period_end")),
+                )
+                self.repo.set_billing_links(tenant["id"], subscription_id=sub_id)
+            else:
+                conn.execute(
+                    """UPDATE managed_tenants
+                       SET plan=?, status=?, subscription_id=?, period_end=?, cancel_at_period_end=?
+                       WHERE id=?""",
+                    (
+                        plan_id,
+                        str(sub["status"]),
+                        sub_id,
+                        period_end,
+                        int(bool(sub.get("cancel_at_period_end"))),
+                        tenant["id"],
+                    ),
+                )
             conn.execute("INSERT INTO stripe_events VALUES (?, ?)", (event["id"], int(time.time())))
         return {"received": True}
 
@@ -1089,6 +1372,10 @@ class ManagedControl:
         clean_message = message.strip()[:4000]
         if not clean_name or not clean_email or "@" not in clean_email or not clean_message:
             raise ValueError("Name, valid email, and message are required")
+        if self.repo is not None:
+            return self.repo.save_contact_inquiry(
+                name=name, email=email, organization=organization, message=message
+            )
         inquiry_id = "inq_" + uuid.uuid4().hex[:16]
         with self.db() as conn:
             conn.execute(
