@@ -7,8 +7,11 @@ import pytest
 
 from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.config import SuperCortexConfig
+from super_cortex.engine.embedder import HashingEmbedder
+from super_cortex.engine.store import EngineStore
 from super_cortex.models import EpistemicClass, LifecycleStatus, MemoryRecord
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
+from super_cortex.mongo.engine_store import MongoEngineStore
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 from super_cortex.mongo.store import MongoStore
 from super_cortex.mongo.vector_index import MongoTieredVectorIndex
@@ -17,6 +20,7 @@ from super_cortex.storage_backend import (
     current_tenant_id,
     mongo_database,
     namespaces,
+    open_engine_store,
     open_store,
     open_v2_ledger,
     open_vector_index,
@@ -114,6 +118,25 @@ def test_tenant_identity_defaults_and_overrides(monkeypatch):
     scope, default = namespaces(config)
     assert default == config.default_namespace
     assert default in scope
+
+
+def test_engine_store_factory_defaults_to_sqlite(tmp_path):
+    store = open_engine_store(tmp_path / "engine.db", HashingEmbedder(32))
+
+    assert isinstance(store, EngineStore)
+    assert store.max_chunk_chars == 800
+
+
+def test_engine_store_factory_uses_mongo_when_configured(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONGODB_URI", "mongodb://example")
+    _mongomock_db(monkeypatch)
+
+    store = open_engine_store(
+        tmp_path / "engine.db", HashingEmbedder(32), max_chunk_chars=60
+    )
+
+    assert isinstance(store, MongoEngineStore)
+    assert store.max_chunk_chars == 60
 
 
 def test_mongo_store_round_trip(tmp_path, monkeypatch):

@@ -92,6 +92,32 @@ def open_store(config: SuperCortexConfig) -> Any:
     return MongoStore(mongo_database(), tenant_context(config), namespace_id=default)
 
 
+def open_engine_store(
+    path: Path | str,
+    embedder: Any,
+    *,
+    max_chunk_chars: int = 800,
+    config: SuperCortexConfig | None = None,
+) -> Any:
+    """The engine store for this install: SQLite by default, MongoDB when selected.
+
+    ``path`` is only used by the SQLite store; the MongoDB store is scoped by a
+    ``TenantContext`` derived from ``config`` (or the environment defaults).
+    """
+    if storage_backend() != "mongo":
+        from .engine.store import EngineStore
+
+        return EngineStore(path, embedder, max_chunk_chars=max_chunk_chars)
+    from .mongo.engine_store import MongoEngineStore
+
+    return MongoEngineStore(
+        mongo_database(),
+        tenant_context(config or SuperCortexConfig()),
+        embedder,
+        max_chunk_chars=max_chunk_chars,
+    )
+
+
 def open_v2_ledger(
     db_path: Path | str | None,
     *,
