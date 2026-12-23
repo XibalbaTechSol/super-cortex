@@ -67,3 +67,19 @@ def test_index_names_are_unique_per_collection():
     for spec in COLLECTIONS.values():
         names = [index.name for index in spec.indexes]
         assert len(names) == len(set(names)), spec.name
+
+
+def test_validators_have_no_duplicate_required_fields():
+    """MongoDB rejects a $jsonSchema whose required array repeats a field."""
+    for spec in COLLECTIONS.values():
+        required = spec.validator.get("$jsonSchema", {}).get("required", [])
+        assert len(required) == len(set(required)), f"{spec.name}: {required}"
+
+
+def test_required_fields_are_declared_in_properties():
+    for spec in COLLECTIONS.values():
+        schema = spec.validator.get("$jsonSchema", {})
+        required = schema.get("required", [])
+        properties = schema.get("properties", {})
+        missing = [field for field in required if field not in properties]
+        assert not missing, f"{spec.name}: {missing}"

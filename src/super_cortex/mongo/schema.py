@@ -289,7 +289,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
     "namespaces": CollectionSpec(
         name="namespaces",
         validator=_envelope(
-            required=("namespace_id", "name", "scope_type"),
+            required=("name", "scope_type"),
             properties={
                 "namespace_id": {"bsonType": "string", "minLength": 1},
                 "name": {"bsonType": "string", "minLength": 1},
