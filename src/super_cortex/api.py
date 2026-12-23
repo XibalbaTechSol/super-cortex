@@ -202,7 +202,9 @@ def create_app(
     cortex.store.hosted = bool(m_cfg.require_auth)
     cortex.store.migrate_plaintext_provider_keys()
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
-    if snapshot_sync.enabled:
+    from .mongo_mirror import managed_mirror_enabled
+
+    if snapshot_sync.enabled and managed_mirror_enabled():
         try:
             import sqlite3
 
