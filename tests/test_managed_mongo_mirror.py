@@ -69,3 +69,14 @@ def test_managed_restore_rebuilds_sqlite():
     assert result["status"] == "OK"
     assert fresh.execute("SELECT email FROM accounts WHERE id='acc-1'").fetchone()[0] == "rn@example.com"
     assert fresh.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0] == 1
+
+
+def test_managed_mirror_is_disabled_on_mongo(monkeypatch):
+    from super_cortex.mongo_mirror import managed_mirror_enabled
+
+    monkeypatch.delenv("MONGODB_URI", raising=False)
+    monkeypatch.delenv("CORTEX_STORAGE_BACKEND", raising=False)
+    assert managed_mirror_enabled() is True
+
+    monkeypatch.setenv("MONGODB_URI", "mongodb://example")
+    assert managed_mirror_enabled() is False

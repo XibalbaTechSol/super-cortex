@@ -25,6 +25,20 @@ STATE_COLLECTION = "_mirror_state"
 STATE_ID = "managed_control"
 
 
+def managed_mirror_enabled() -> bool:
+    """Whether the raw SQLite -> MongoDB mirror should run.
+
+    Once the control plane writes MongoDB directly (``storage_backend()`` is
+    "mongo"), projecting raw SQLite rows into the same collections is obsolete:
+    it duplicates the app's writes and can collide with their validators and
+    unique indexes. The SQLite working store is still backed up by the GridFS
+    snapshot, so nothing is lost.
+    """
+    from .storage_backend import storage_backend
+
+    return storage_backend() != "mongo"
+
+
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
