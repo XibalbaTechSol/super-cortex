@@ -70,7 +70,44 @@ def _mongo_db(uri: str, name: str) -> Any:
     from pymongo import MongoClient
 
     client = MongoClient(uri, serverSelectionTimeoutMS=3000, appname="super-cortex")
-    return client[name]
+    db = client[name]
+    _ensure_indexes_once(db)
+    return db
+
+
+def _ensure_indexes_once(db: Any) -> None:
+    """Create the declared BSON indexes on first use (fail-soft).
+
+    The declared registry in ``mongo/schema.py`` was previously only applied
+    by the manual ``init-mongo`` CLI command and by tests, so a hosted deploy
+    that never ran the CLI served every scoped query as a collection scan
+    (Atlas query-targeting scanned/returned ratio in the hundreds). Running
+    it here -- once per process, because ``_mongo_db`` is cached -- makes the
+    deployed service self-healing. Opt out with
+    ``CORTEX_MONGO_ENSURE_INDEXES=0`` (e.g. read-only Atlas user); index
+    creation failures are logged, never fatal.
+    """
+    if os.getenv("CORTEX_MONGO_ENSURE_INDEXES", "").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return
+    try:
+        db.command("ping")
+    except Exception:  # noqa: BLE001 - unreachable Mongo: queries fail as before
+        return
+    try:
+        from .mongo.schema import ensure_indexes_fail_soft
+
+        ensure_indexes_fail_soft(db)
+    except Exception:  # noqa: BLE001 - never block startup on index DDL
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "MongoDB index bootstrap failed; continuing without it", exc_info=True
+        )
 
 
 def mongo_database() -> Any:

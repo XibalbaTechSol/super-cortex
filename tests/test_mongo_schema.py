@@ -10,7 +10,7 @@ from super_cortex.memory_model import (
     MEMORY_TYPES,
     VISIBILITY_SCOPES,
 )
-from super_cortex.mongo.schema import COLLECTIONS, ensure_schema
+from super_cortex.mongo.schema import COLLECTIONS, ensure_indexes_fail_soft, ensure_schema
 
 
 def test_registry_covers_the_core_domains():
@@ -83,3 +83,35 @@ def test_required_fields_are_declared_in_properties():
         properties = schema.get("properties", {})
         missing = [field for field in required if field not in properties]
         assert not missing, f"{spec.name}: {missing}"
+
+
+def test_query_targeting_indexes_are_declared():
+    """Indexes backing the hot list/search/lookup paths (Atlas ratio fix)."""
+    declared = {
+        f"{spec.name}.{index.name}"
+        for spec in COLLECTIONS.values()
+        for index in spec.indexes
+    }
+    assert {
+        "memories.mem_scope_created",
+        "memories.mem_scope_status_created",
+        "memories.mem_scope_meta_scope_created",
+        "relations.rel_scope_created",
+        "ledger_fact_telemetry.telemetry_fact_lookup",
+        "engine_documents.engine_doc_updated",
+    } <= declared
+
+
+def test_ensure_indexes_fail_soft_continues_past_failures():
+    db = mongomock.MongoClient()["test"]
+    # Duplicate memory_id in one scope blocks the unique index only.
+    db["memories"].insert_many(
+        [
+            {"tenant_id": "t", "namespace_id": "n", "memory_id": "dup"},
+            {"tenant_id": "t", "namespace_id": "n", "memory_id": "dup"},
+        ]
+    )
+    created, failed = ensure_indexes_fail_soft(db)
+    assert "memories.mem_scope_memory_id" in failed
+    assert "memories.mem_scope_created" in created
+    assert "relations.rel_scope_created" in created

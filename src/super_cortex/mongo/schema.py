@@ -131,6 +131,16 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="mem_scope_content_hash"),
             IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("epistemic_class", 1), ("created_at", -1)),
                       name="mem_scope_epistemic_created"),
+            # list_memories / iter_memory_rows: scope + newest-first, and the
+            # metadata.scope / metadata.tenant_id application filters.
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", -1)),
+                      name="mem_scope_created"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("lifecycle_status", 1),
+                       ("created_at", -1)), name="mem_scope_status_created"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("metadata.scope", 1),
+                       ("created_at", -1)), name="mem_scope_meta_scope_created"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("metadata.tenant_id", 1),
+                       ("created_at", -1)), name="mem_scope_meta_tenant_created"),
         ),
     ),
     "memory_sources": CollectionSpec(
@@ -210,6 +220,8 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="rel_scope_subject"),
             IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("object", 1)),
                       name="rel_scope_object"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", 1),
+                       ("relation_id", 1)), name="rel_scope_created"),
         ),
     ),
     "exchanges": CollectionSpec(
@@ -257,6 +269,8 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         indexes=(
             IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("scope_id", 1)),
                       name="scope_tenant_id", unique=True),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("created_at", 1)),
+                      name="scope_scope_created"),
         ),
     ),
     # Runtime agent registry (the ported SQLite ``agents`` table). The fleet
@@ -473,6 +487,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         indexes=(
             IndexSpec((("model_key", 1),), name="embedding_model_key", unique=True),
             IndexSpec((("index_name", 1),), name="embedding_model_index_name", unique=True),
+            IndexSpec((("active", 1), ("model_key", 1)), name="embedding_model_active"),
         ),
     ),
     "schema_migrations": CollectionSpec(
@@ -511,6 +526,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         ),
         indexes=(
             IndexSpec((("tenant_id", 1),), name="tenant_id_unique", unique=True),
+            IndexSpec((("created_at", 1),), name="tenant_created"),
         ),
     ),
     "operators": CollectionSpec(
@@ -562,6 +578,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         indexes=(
             IndexSpec((("account_id", 1), ("tenant_id", 1)), name="acct_member_unique", unique=True),
             IndexSpec((("tenant_id", 1), ("role", 1)), name="acct_member_tenant_role"),
+            IndexSpec((("account_id", 1), ("created_at", 1)), name="acct_member_account_created"),
         ),
     ),
     "agents": CollectionSpec(
@@ -804,6 +821,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         ),
         indexes=(
             IndexSpec((("profile_id", 1), ("created_at", -1)), name="auth_event_profile_created"),
+            IndexSpec((("created_at", -1),), name="auth_event_created"),
         ),
     ),
     "device_pairing_requests": CollectionSpec(
@@ -852,6 +870,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("tenant_id", 1), ("account_id", 1)), name="workspace_member_unique", unique=True),
             IndexSpec((("tenant_id", 1),), name="workspace_member_tenant"),
             IndexSpec((("account_id", 1),), name="workspace_member_account"),
+            IndexSpec((("tenant_id", 1), ("created_at", 1)), name="workspace_member_tenant_created"),
         ),
     ),
     "workspace_invitations": CollectionSpec(
@@ -876,6 +895,8 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("token_hash", 1),), name="invitation_token_unique", unique=True),
             IndexSpec((("tenant_id", 1),), name="invitation_tenant"),
             IndexSpec((("email", 1),), name="invitation_email"),
+            IndexSpec((("tenant_id", 1), ("created_at", -1)), name="invitation_tenant_created"),
+            IndexSpec((("email", 1), ("created_at", -1)), name="invitation_email_created"),
         ),
     ),
     "managed_usage": CollectionSpec(
@@ -982,6 +1003,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
         indexes=(
             IndexSpec((("key_hash", 1),), name="tenant_key_hash_unique", unique=True),
             IndexSpec((("tenant_id", 1),), name="tenant_key_tenant"),
+            IndexSpec((("tenant_id", 1), ("created_at", -1)), name="tenant_key_tenant_created"),
         ),
     ),
     "workflow_definitions": CollectionSpec(
@@ -1153,6 +1175,9 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="telemetry_fact_id", unique=True),
             IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("tier", 1), ("time_added", -1)),
                       name="telemetry_rank"),
+            # $lookup from ledger_facts joins on fact_id alone; the scoped
+            # indexes above cannot serve it (no tenant_id equality in lookup).
+            IndexSpec((("fact_id", 1), ("tenant_id", 1)), name="telemetry_fact_lookup"),
         ),
     ),
     "vector_tail": CollectionSpec(
@@ -1273,6 +1298,8 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                       name="engine_doc_id", unique=True),
             IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("dream_status", 1), ("created_at", 1)),
                       name="engine_doc_dream"),
+            IndexSpec((("tenant_id", 1), ("namespace_id", 1), ("updated_at", -1), ("doc_id", 1)),
+                      name="engine_doc_updated"),
         ),
     ),
     "engine_chunks": CollectionSpec(
@@ -1469,6 +1496,41 @@ def ensure_indexes(db: Any) -> list[str]:
             collection.create_index(list(index.keys), **options)
             created.append(f"{spec.name}.{index.name}")
     return created
+
+
+def ensure_indexes_fail_soft(db: Any) -> tuple[list[str], list[str]]:
+    """Create declared indexes, logging-and-continuing past individual failures.
+
+    Production startup uses this: a pre-existing duplicate that blocks one
+    unique index (or a transient Atlas error) must not take the service down,
+    and must not prevent the remaining indexes -- the ones that keep query
+    targeting sane -- from being created. Returns (created, failed) names.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+    created: list[str] = []
+    failed: list[str] = []
+    for spec in COLLECTIONS.values():
+        collection = db[spec.name]
+        for index in spec.indexes:
+            options: dict[str, Any] = {"name": index.name}
+            if index.unique:
+                options["unique"] = True
+            if index.expire_after_seconds is not None:
+                options["expireAfterSeconds"] = index.expire_after_seconds
+            if index.partial:
+                options["partialFilterExpression"] = dict(index.partial)
+            try:
+                collection.create_index(list(index.keys), **options)
+            except Exception as exc:  # noqa: BLE001 - startup must stay up
+                failed.append(f"{spec.name}.{index.name}")
+                logger.warning(
+                    "could not ensure index %s.%s: %s", spec.name, index.name, exc
+                )
+            else:
+                created.append(f"{spec.name}.{index.name}")
+    return created, failed
 
 
 def ensure_schema(db: Any, *, update_validators: bool = False, with_validators: bool = True) -> dict[str, list[str]]:

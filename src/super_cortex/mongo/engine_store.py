@@ -62,7 +62,7 @@ _STOPWORDS = frozenset(
 TENANT_SCOPE = "__tenant__"
 
 _SESSION_METHODS = frozenset({
-    "aggregate", "bulk_write", "count_documents", "delete_many", "delete_one",
+    "aggregate", "bulk_write", "count_documents", "delete_many", "delete_one", "distinct",
     "find", "find_one", "insert_one", "replace_one", "update_many", "update_one",
 })
 
@@ -833,10 +833,9 @@ class MongoEngineStore:
         # namespace can exist in one without the other; list both.
         names: set[str] = set()
         for collection in (self._documents, self._memories):
-            for row in collection.find(
-                self._tenant_scope(), {"_id": 0, "namespace_id": 1}
-            ):
-                names.add(row["namespace_id"])
+            # distinct() walks the (tenant_id, namespace_id, ...) index
+            # instead of returning every document in the tenant.
+            names.update(collection.distinct("namespace_id", self._tenant_scope()))
         return sorted(names)
 
     def list_documents(self, namespace: str, page: int = 1, limit: int = 10) -> dict[str, Any]:
