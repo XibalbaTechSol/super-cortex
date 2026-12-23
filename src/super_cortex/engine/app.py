@@ -409,10 +409,11 @@ def _start_dreaming(store: EngineStore) -> dict[str, Any]:
 def main() -> None:
     import uvicorn
 
+    from ..storage_backend import open_engine_store
     from .embedder import default_embedder
 
     path = os.getenv("SUPER_CORTEX_ENGINE_DB", os.path.expanduser("~/.super-cortex/engine.db"))
-    store = EngineStore(path, default_embedder())
+    store = open_engine_store(path, default_embedder())
     host = os.getenv("SUPER_CORTEX_ENGINE_HOST", "127.0.0.1")
     port = int(os.getenv("SUPER_CORTEX_ENGINE_PORT", "6768"))
     uvicorn.run(create_app(store), host=host, port=port)

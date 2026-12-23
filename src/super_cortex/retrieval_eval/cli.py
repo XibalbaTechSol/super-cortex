@@ -158,9 +158,9 @@ def dream(
     """Run dreaming once over the pending queue (Gemini free tier; needs GEMINI_API_KEY)."""
     from ..engine.dreaming import GeminiExtractor, run_dreaming
     from ..engine.embedder import default_embedder
-    from ..engine.store import EngineStore
+    from ..storage_backend import open_engine_store
 
-    store = EngineStore(db, default_embedder())
+    store = open_engine_store(db, default_embedder())
     stats = run_dreaming(store, GeminiExtractor(), max_requests=max_requests, daily_budget=daily_budget, rpm=rpm,
                          docs_per_request=docs_per_request)
     typer.echo(json.dumps({**stats.as_dict(), "queue": store.dream_counts()}, indent=2))
