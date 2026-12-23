@@ -90,6 +90,21 @@ def _bit_at(key_int: int, depth: int) -> int:
     return (key_int >> (255 - depth)) & 1
 
 
+def smt_sibling_path(key_int: int) -> list[tuple[int, str]]:
+    """``(depth, prefix)`` of the sibling at every level, deepest first.
+
+    ``depth`` is the parent depth; the sibling node lives at ``depth + 1``.
+    """
+    path: list[tuple[int, str]] = []
+    for depth in range(255, -1, -1):
+        bit = _bit_at(key_int, depth)
+        parent_shifted = key_int >> (256 - depth) if depth > 0 else 0
+        sibling_shifted = (parent_shifted << 1) | (1 - bit)
+        sib_width = (depth + 1 + 3) // 4
+        path.append((depth, f"{sibling_shifted:0{sib_width}x}"))
+    return path
+
+
 class SMTNodeStore(Protocol):
     """Persistence for the non-empty nodes of one StateSMT.
 
@@ -100,6 +115,10 @@ class SMTNodeStore(Protocol):
     def get(self, namespace: str, depth: int, prefix_hex: str) -> bytes | None: ...
 
     def set(self, namespace: str, depth: int, prefix_hex: str, digest: bytes | None) -> None: ...
+
+    def prefetch(self, namespace: str, fact_id: str) -> None:
+        """Optionally load a leaf's whole path up front (remote backends batch it)."""
+        ...
 
     def all_nodes(self, namespace: str) -> dict[tuple[int, str], bytes]: ...
 
@@ -150,6 +169,9 @@ class SqliteSMTNodeStore:
             out[(int(depth), str(prefix))] = bytes.fromhex(str(value))
         return out
 
+    def prefetch(self, namespace: str, fact_id: str) -> None:
+        return None  # local reads are already cheap
+
     def flush(self) -> None:  # SQLite writes are immediate
         return None
 
@@ -193,14 +215,11 @@ class IncrementalStateSMT:
         key_int = int.from_bytes(key_bytes, "big")
 
         curr_digest = hash_smt_leaf(leaf_data) if leaf_data is not None else EMPTY_LEAF_DIGEST
+        nodes.prefetch(namespace, fact_id)
         cls._store_node(nodes, namespace, 256, _prefix_hex(key_int, 256), curr_digest)
 
-        for depth in range(255, -1, -1):
+        for depth, sib_prefix in smt_sibling_path(key_int):
             bit = _bit_at(key_int, depth)
-            parent_shifted = key_int >> (256 - depth) if depth > 0 else 0
-            sibling_shifted = (parent_shifted << 1) | (1 - bit)
-            sib_width = (depth + 1 + 3) // 4
-            sib_prefix = f"{sibling_shifted:0{sib_width}x}"
             sibling_digest = nodes.get(namespace, depth + 1, sib_prefix) or EMPTY_HASHES[depth + 1]
 
             if bit == 0:

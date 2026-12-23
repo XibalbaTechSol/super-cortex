@@ -124,3 +124,37 @@ def test_a_second_tenant_has_its_own_tree(tmp_path):
         assert IncrementalStateSMT.get_root_from(mine, NS) == IncrementalStateSMT.get_root(conn, NS)
     finally:
         conn.close()
+
+
+class _CountingCollection:
+    """Counts reads so a test can prove the path is prefetched in one query."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.find_ones = 0
+        self.finds = 0
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def find_one(self, *args, **kwargs):
+        self.find_ones += 1
+        return self.inner.find_one(*args, **kwargs)
+
+    def find(self, *args, **kwargs):
+        self.finds += 1
+        return self.inner.find(*args, **kwargs)
+
+
+def test_path_prefetch_is_one_read_per_leaf_update(tmp_path):
+    _, db, _ = _backends(tmp_path)
+    collection = _CountingCollection(BulkCompatCollection(db["smt_nodes"]))
+    nodes = MongoSMTNodeStore(collection, tenant_id="t1")
+
+    IncrementalStateSMT.update_leaf_from(nodes, NS, _fact(1), _leaf(1))
+    assert collection.finds == 1  # the whole path in one query
+    assert collection.find_ones == 0
+
+    IncrementalStateSMT.update_leaf_from(nodes, NS, _fact(2), _leaf(2))
+    assert collection.finds == 2
+    assert collection.find_ones == 0
