@@ -8,7 +8,6 @@ with the same AES-256-GCM key, so they pin ``SUPER_CORTEX_SECRET_KEY``.
 from __future__ import annotations
 
 import base64
-import sqlite3
 
 import mongomock
 import pytest
@@ -17,7 +16,6 @@ from super_cortex.models import ProviderRecord
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
 from super_cortex.secrets_at_rest import is_encrypted_text
-from super_cortex.store import ProvenanceStore
 
 NS = "ns1"
 SECRET = base64.b64encode(b"k" * 32).decode("ascii")
@@ -43,7 +41,7 @@ def _ctx(tenant: str = "t1") -> TenantContext:
 
 
 def _stores(tmp_path):
-    return ProvenanceStore(tmp_path / "provenance.db", hosted=False), MongoStore(
+    return MongoStore(_db(), _ctx()), MongoStore(
         _db(), _ctx(), hosted=False
     )
 
@@ -103,10 +101,7 @@ def test_keys_are_encrypted_at_rest(tmp_path):
     sqlite_store, mongo_store = _stores(tmp_path)
     for store in (sqlite_store, mongo_store):
         store.save_provider(_provider())
-    with sqlite3.connect(tmp_path / "provenance.db") as conn:
-        sqlite_key = conn.execute(
-            "SELECT api_key FROM providers WHERE id='test-one'"
-        ).fetchone()[0]
+    sqlite_key = sqlite_store._db["providers"].find_one({"provider_id": "test-one"})["api_key"]
     mongo_key = mongo_store._db["providers"].find_one({"provider_id": "test-one"})["api_key"]
     assert is_encrypted_text(sqlite_key) and is_encrypted_text(mongo_key)
     assert sqlite_store.get_provider("test-one").api_key == "sk-secret"
@@ -115,12 +110,12 @@ def test_keys_are_encrypted_at_rest(tmp_path):
 
 def test_plaintext_keys_are_migrated_on_init(tmp_path):
     sqlite_store, mongo_store = _stores(tmp_path)
-    with sqlite_store._get_conn() as conn:
-        conn.execute(
-            "INSERT INTO providers (id, name, provider_type, api_key, base_url, default_model,"
-            " is_active, settings_json, created_at, updated_at)"
-            " VALUES ('test-legacy','Legacy','gemini','plain-key','','',0,'{}','2026-01-01','2026-01-01')"
-        )
+    sqlite_store._db["providers"].insert_one({
+        "provider_id": "test-legacy", "name": "Legacy", "provider_type": "gemini",
+        "api_key": "plain-key", "base_url": "", "default_model": "", "is_active": False,
+        "settings": {}, "tenant_id": "t1", "namespace_id": NS, "schema_version": 1,
+        "created_at": "2026-01-01", "updated_at": "2026-01-01",
+    })
     mongo_store._db["providers"].insert_one({
         "provider_id": "test-legacy", "name": "Legacy", "provider_type": "gemini",
         "api_key": "plain-key", "base_url": "", "default_model": "", "is_active": False,
@@ -128,12 +123,9 @@ def test_plaintext_keys_are_migrated_on_init(tmp_path):
         "created_at": "2026-01-01", "updated_at": "2026-01-01",
     })
 
-    sqlite_reopened = ProvenanceStore(tmp_path / "provenance.db", hosted=False)
+    sqlite_reopened = MongoStore(sqlite_store._db, _ctx(), hosted=False)
     assert sqlite_reopened.get_provider("test-legacy").api_key == "plain-key"
-    with sqlite_reopened._get_conn() as conn:
-        stored = conn.execute(
-            "SELECT api_key FROM providers WHERE id='test-legacy'"
-        ).fetchone()[0]
+    stored = sqlite_store._db["providers"].find_one({"provider_id": "test-legacy"})["api_key"]
     assert is_encrypted_text(stored)
 
     mongo_reopened = MongoStore(mongo_store._db, _ctx(), hosted=False)

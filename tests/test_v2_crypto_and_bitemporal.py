@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import secrets
-import sqlite3
+from support_mongo import make_ledger, make_store
 from pathlib import Path
 
-from super_cortex.bitemporal_store import BitemporalLedger, init_v2_schema
 from super_cortex.crypto_v2 import (
     DOMAIN_EVENT_HDR,
     DOMAIN_PAYLOAD,
@@ -20,7 +19,6 @@ from super_cortex.crypto_v2 import (
     hash_smt_leaf,
 )
 from super_cortex.migration_v2 import migrate_v1_to_v2
-from super_cortex.store import ProvenanceStore
 
 
 def test_domain_separation_prefixes_prevent_cross_domain_collisions() -> None:
@@ -36,27 +34,27 @@ def test_domain_separation_prefixes_prevent_cross_domain_collisions() -> None:
 
 
 def test_incremental_state_smt_insert_update_delete_and_tamper_rejection(tmp_path: Path) -> None:
-    db_path = tmp_path / "smt.db"
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    init_v2_schema(conn)
+    from super_cortex.mongo.smt import MongoSMTNodeStore
+    from support_mongo import BulkCompatCollection, mongo_db, make_ledger, make_store
+
+    store = MongoSMTNodeStore(BulkCompatCollection(mongo_db()["smt_nodes"]), tenant_id="t1")
 
     ns = "ns:test"
-    assert IncrementalStateSMT.get_root(conn, ns) == EMPTY_SMT_ROOT_HEX
+    assert IncrementalStateSMT.get_root_from(store, ns) == EMPTY_SMT_ROOT_HEX
 
     fact_a = compute_fact_id(ns, "subj:a", "pred:is", "obj:1", 10, 10)
     fact_b = compute_fact_id(ns, "subj:b", "pred:is", "obj:2", 20, 20)
     leaf_a = {"fact_id": fact_a, "status": "ACTIVE", "val": 1}
     leaf_b = {"fact_id": fact_b, "status": "ACTIVE", "val": 2}
 
-    root1 = IncrementalStateSMT.update_leaf(conn, ns, fact_a, leaf_a)
+    root1 = IncrementalStateSMT.update_leaf_from(store, ns, fact_a, leaf_a)
     assert root1 != EMPTY_SMT_ROOT_HEX
-    root2 = IncrementalStateSMT.update_leaf(conn, ns, fact_b, leaf_b)
+    root2 = IncrementalStateSMT.update_leaf_from(store, ns, fact_b, leaf_b)
     assert root2 != root1
 
     # Inclusion proofs for both leaves verify against root2
-    proof_a = IncrementalStateSMT.get_inclusion_proof(conn, ns, fact_a)
-    proof_b = IncrementalStateSMT.get_inclusion_proof(conn, ns, fact_b)
+    proof_a = IncrementalStateSMT.get_inclusion_proof_from(store, ns, fact_a)
+    proof_b = IncrementalStateSMT.get_inclusion_proof_from(store, ns, fact_b)
     assert IncrementalStateSMT.verify_inclusion_proof(fact_a, leaf_a, proof_a, root2)
     assert IncrementalStateSMT.verify_inclusion_proof(fact_b, leaf_b, proof_b, root2)
 
@@ -70,21 +68,20 @@ def test_incremental_state_smt_insert_update_delete_and_tamper_rejection(tmp_pat
 
     # Update leaf_a and verify new root
     leaf_a_v2 = dict(leaf_a, status="SUPERSEDED")
-    root3 = IncrementalStateSMT.update_leaf(conn, ns, fact_a, leaf_a_v2)
+    root3 = IncrementalStateSMT.update_leaf_from(store, ns, fact_a, leaf_a_v2)
     assert root3 != root2
-    proof_a_v2 = IncrementalStateSMT.get_inclusion_proof(conn, ns, fact_a)
+    proof_a_v2 = IncrementalStateSMT.get_inclusion_proof_from(store, ns, fact_a)
     assert IncrementalStateSMT.verify_inclusion_proof(fact_a, leaf_a_v2, proof_a_v2, root3)
     assert not IncrementalStateSMT.verify_inclusion_proof(fact_a, leaf_a, proof_a_v2, root3)
 
     # Delete both leaves -> root returns to EMPTY_SMT_ROOT_HEX
-    root4 = IncrementalStateSMT.update_leaf(conn, ns, fact_a, None)
+    root4 = IncrementalStateSMT.update_leaf_from(store, ns, fact_a, None)
     assert root4 != EMPTY_SMT_ROOT_HEX
-    root5 = IncrementalStateSMT.update_leaf(conn, ns, fact_b, None)
+    root5 = IncrementalStateSMT.update_leaf_from(store, ns, fact_b, None)
     assert root5 == EMPTY_SMT_ROOT_HEX
 
-
 def test_dual_plane_invariant_telemetry_never_mutates_crypto_roots(tmp_path: Path) -> None:
-    ledger = BitemporalLedger(tmp_path / "dual_plane.db")
+    ledger = make_ledger()
     ns = "shared"
 
     rec = ledger.insert_fact(
@@ -122,7 +119,7 @@ def test_dual_plane_invariant_telemetry_never_mutates_crypto_roots(tmp_path: Pat
 
 
 def test_bitemporal_point_in_time_replay(tmp_path: Path) -> None:
-    ledger = BitemporalLedger(tmp_path / "bitemporal.db")
+    ledger = make_ledger()
     ns = "clinical"
 
     # Insert initial truth at valid_from=10, tx_from=10
@@ -165,7 +162,7 @@ def test_v1_to_v2_migration_is_idempotent(tmp_path: Path) -> None:
     from super_cortex.models import EpistemicClass, LifecycleStatus, MemoryRecord, utc_now_iso
 
     db_path = tmp_path / "provenance.db"
-    store = ProvenanceStore(db_path)
+    store = make_store()
 
     now = utc_now_iso()
     store.save_memory(
@@ -201,18 +198,18 @@ def test_v1_to_v2_migration_is_idempotent(tmp_path: Path) -> None:
         confidence=0.95,
     )
 
-    first = migrate_v1_to_v2(store)
+    ledger = make_ledger()
+    first = migrate_v1_to_v2(store, ledger)
     assert first["memories_migrated"] == 2
     assert first["memories_skipped"] == 0
     assert first["relations_migrated"] == 1
     assert first["relations_skipped"] == 0
 
-    ledger = BitemporalLedger(db_path)
     assert ledger.verify_namespace_chain("shared")["valid"] is True
     assert ledger.verify_namespace_chain("agent:agy")["valid"] is True
 
     # Running migration a second time must be a complete no-op
-    second = migrate_v1_to_v2(store)
+    second = migrate_v1_to_v2(store, ledger)
     assert second["memories_migrated"] == 0
     assert second["memories_skipped"] == 2
     assert second["relations_migrated"] == 0

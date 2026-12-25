@@ -13,7 +13,6 @@ import mongomock
 import pytest
 from pymongo.errors import DuplicateKeyError
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 from support_mongo import BulkCompatCollection
@@ -46,7 +45,7 @@ def _db():
 
 
 def _ledgers(tmp_path):
-    return BitemporalLedger(tmp_path / "v2.db"), _Ledger(_db(), tenant_id="t1")
+    return _Ledger(_db(), tenant_id="t1"), _Ledger(_db(), tenant_id="t1")
 
 
 def _insert(ledger, **overrides):
@@ -166,15 +165,16 @@ def test_supersede_matches(tmp_path):
         sqlite_result["fact_id"]
     )
 
-    with sqlite_ledger._get_conn() as conn:
-        sqlite_tombstones = conn.execute(
-            "SELECT fact_id, obsolete_up_to_ver, purge_all_versions, recorded_at_tx"
-            " FROM cortex_vector_tombstones"
-        ).fetchall()
+    sqlite_tombstones = list(
+        sqlite_ledger._db["ledger_vector_tombstones"].find({}, {"_id": 0})
+    )
     mongo_tombstones = list(
         mongo_ledger._db["ledger_vector_tombstones"].find({}, {"_id": 0})
     )
-    assert [tuple(t) for t in sqlite_tombstones] == [
+    assert [
+        (t["fact_id"], t["obsolete_up_to_ver"], t["purge_all_versions"], t["recorded_at_tx"])
+        for t in sqlite_tombstones
+    ] == [
         (t["fact_id"], t["obsolete_up_to_ver"], t["purge_all_versions"], t["recorded_at_tx"])
         for t in mongo_tombstones
     ]

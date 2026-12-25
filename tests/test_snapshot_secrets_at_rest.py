@@ -17,7 +17,6 @@ from super_cortex.connectors import SuperCortexConnectors
 from super_cortex.managed import ManagedConfig
 from super_cortex.memory import SuperCortex
 from super_cortex.models import ProviderRecord
-from super_cortex.oauth_and_storage import SnapshotObjectStore, SnapshotSync
 from super_cortex.secrets_at_rest import (
     SecretDecryptionError,
     SecretKeyMissing,
@@ -27,7 +26,8 @@ from super_cortex.secrets_at_rest import (
     encrypt_text,
     resolve_key,
 )
-from super_cortex.store import ProvenanceStore
+from super_cortex.mongo.store import MongoStore
+from support_mongo import make_store
 from xibalba_auth0 import Auth0Verifier
 
 KEY_B64 = base64.b64encode(b"k" * 32).decode()
@@ -110,163 +110,36 @@ def test_local_dev_fallback_key_file_0600(tmp_path):
 # Snapshot (P0#3)
 # ---------------------------------------------------------------------------
 
-def test_snapshot_encrypted_manifest_and_restore(tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
-    db = _make_db(tmp_path / "provenance.db", provider_key="plaintext-provider-key")
-    snap_dir = tmp_path / "snapshots"
-    sync = SnapshotSync(snapshot_dir=snap_dir, hosted=True)
-    res = sync.backup_database(db, "provenance.db")
-    assert res["backed_up"] is True and res["encrypted"] is True
-
-    ciphertext = (snap_dir / "provenance.db").read_bytes()
-    assert not ciphertext.startswith(b"SQLite format 3")
-    assert b"plaintext-provider-key" not in ciphertext
-    assert _mode(snap_dir / "provenance.db") == 0o600
-    manifest = json.loads((snap_dir / "provenance.db.manifest.json").read_text())
-    assert manifest["algorithm"] == "AES-256-GCM" and manifest["hmac_sha256"]
-    assert _mode(snap_dir / "provenance.db.manifest.json") == 0o600
-
-    restored = tmp_path / "restored.db"
-    out = sync.restore_database(restored, "provenance.db")
-    assert out["restored"] is True
-    conn = sqlite3.connect(str(restored))
-    assert conn.execute("SELECT val FROM items WHERE id='k1'").fetchone()[0] == "v1"
-    # Legacy plaintext provider key was scrubbed from the snapshot copy.
-    assert conn.execute("SELECT api_key FROM providers").fetchone()[0] == ""
-    conn.close()
-    assert _mode(restored) == 0o600
-
-
-def test_tampered_snapshot_restore_rejected_live_db_untouched(tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
-    db = _make_db(tmp_path / "provenance.db")
-    snap_dir = tmp_path / "snapshots"
-    sync = SnapshotSync(snapshot_dir=snap_dir, hosted=True)
-    assert sync.backup_database(db, "provenance.db")["backed_up"]
-
-    live = _make_db(tmp_path / "live.db")
-    conn = sqlite3.connect(str(live))
-    conn.execute("UPDATE items SET val='live' WHERE id='k1'")
-    conn.commit(); conn.close()
-    live_bytes = live.read_bytes()
-
-    # 1. Tampered ciphertext.
-    blob_path = snap_dir / "provenance.db"
-    blob = bytearray(blob_path.read_bytes()); blob[-1] ^= 1
-    blob_path.write_bytes(bytes(blob))
-    out = sync.restore_database(live, "provenance.db")
-    assert out["restored"] is False and live.read_bytes() == live_bytes
-
-    # Fresh backup, then tampered manifest.
-    assert sync.backup_database(db, "provenance.db")["backed_up"]
-    manifest_path = snap_dir / "provenance.db.manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["plaintext_sha256"] = "0" * 64
-    manifest_path.write_text(json.dumps(manifest))
-    out = sync.restore_database(live, "provenance.db")
-    assert out["restored"] is False
-    assert out["reason"] == "snapshot_manifest_signature_invalid"
-    assert live.read_bytes() == live_bytes
-
-    # Missing manifest (legacy plaintext snapshot shape) is rejected too.
-    manifest_path.unlink()
-    out = sync.restore_database(live, "provenance.db")
-    assert out["restored"] is False and live.read_bytes() == live_bytes
-
-
-def test_snapshot_hosted_without_key_fail_closed(tmp_path):
-    db = _make_db(tmp_path / "provenance.db")
-    sync = SnapshotSync(snapshot_dir=tmp_path / "snap", hosted=True)
-    with pytest.raises(SecretKeyMissing):
-        sync.backup_database(db, "provenance.db")
-    with pytest.raises(SecretKeyMissing):
-        sync.restore_database(db, "provenance.db")
-    assert not (tmp_path / "snap" / "provenance.db").exists()
-
-
-def test_snapshot_uses_mongodb_gridfs_when_configured(monkeypatch):
-    monkeypatch.delenv("SUPER_CORTEX_SNAPSHOT_DIR", raising=False)
-    monkeypatch.setenv("MONGODB_URI", "mongodb://127.0.0.1:27017")
-    sync = SnapshotSync(hosted=True)
-    assert sync.enabled is True
-    assert sync._object_store.backend_name == "mongodb_gridfs"
-
-
-def test_snapshot_without_backend_is_disabled(tmp_path, monkeypatch):
-    monkeypatch.delenv("SUPER_CORTEX_SNAPSHOT_DIR", raising=False)
-    monkeypatch.delenv("MONGODB_URI", raising=False)
-    sync = SnapshotSync(hosted=True)
-    assert sync.enabled is False
-    db = _make_db(tmp_path / "provenance.db")
-    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
-    assert sync.backup_database(db, "provenance.db")["backed_up"] is False
-
-
-class _MemoryObjectStore(SnapshotObjectStore):
-    backend_name = "memory"
-
-    def __init__(self) -> None:
-        self.objects: dict[str, bytes] = {}
-
-    def put(self, object_key: str, data: bytes, content_type: str) -> None:
-        self.objects[object_key] = data
-
-    def get(self, object_key: str) -> bytes | None:
-        return self.objects.get(object_key)
-
-
-def test_snapshot_roundtrip_with_pluggable_object_store(tmp_path, monkeypatch):
-    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
-    store = _MemoryObjectStore()
-    sync = SnapshotSync(object_store=store, hosted=True)
-    db = _make_db(tmp_path / "provenance.db")
-    res = sync.backup_database(db, "provenance.db")
-    assert res["backed_up"] is True and res["backend"] == "memory"
-    assert set(store.objects) == {"provenance.db", "provenance.db.manifest.json"}
-
-    out = sync.restore_database(tmp_path / "restored.db", "provenance.db")
-    assert out["restored"] is True
-    conn = sqlite3.connect(str(tmp_path / "restored.db"))
-    assert conn.execute("SELECT val FROM items WHERE id='k1'").fetchone()[0] == "v1"
-    conn.close()
-
-
-# ---------------------------------------------------------------------------
-# Provider keys (P1#5)
-# ---------------------------------------------------------------------------
-
 def test_provider_key_encrypted_at_rest_and_migration(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPER_CORTEX_SECRET_KEY", KEY_B64)
-    store = ProvenanceStore(tmp_path / "provenance.db", hosted=True)
+    store = make_store(hosted=True)
     saved = store.save_provider(ProviderRecord(
         id="anthropic", name="Anthropic", provider_type="anthropic",
         api_key="sk-ant-plaintext-value", is_active=True))
     assert saved.api_key == "sk-ant-plaintext-value"  # decrypted for caller
-    raw = sqlite3.connect(str(store.db_path)).execute(
-        "SELECT api_key FROM providers WHERE id='anthropic'").fetchone()[0]
+    raw = store._db["providers"].find_one({"provider_id": "anthropic"})["api_key"]
     assert raw.startswith("enc:v1:") and "plaintext" not in raw
     assert store.get_provider("anthropic").api_key == "sk-ant-plaintext-value"
 
     # Legacy plaintext row migrates on next store init.
-    conn = sqlite3.connect(str(store.db_path))
-    conn.execute("UPDATE providers SET api_key='legacy-plain' WHERE id='anthropic'")
-    conn.commit(); conn.close()
-    store2 = ProvenanceStore(tmp_path / "provenance.db", hosted=True)
-    raw = sqlite3.connect(str(store.db_path)).execute(
-        "SELECT api_key FROM providers WHERE id='anthropic'").fetchone()[0]
+    store._db["providers"].update_one(
+        {"provider_id": "anthropic"}, {"$set": {"api_key": "legacy-plain"}}
+    )
+    store2 = MongoStore(store._db, store._ctx, namespace_id="shared", hosted=True)
+    raw = store._db["providers"].find_one({"provider_id": "anthropic"})["api_key"]
     assert raw.startswith("enc:v1:")
     assert store2.get_provider("anthropic").api_key == "legacy-plain"
 
 
 def test_provider_key_hosted_without_secret_key_fail_closed(tmp_path):
-    store = ProvenanceStore(tmp_path / "provenance.db", hosted=True)
+    store = make_store(hosted=True)
     with pytest.raises(SecretKeyMissing):
         store.save_provider(ProviderRecord(
             id="openai", name="OpenAI", provider_type="openai",
             api_key="sk-must-not-be-stored-plain"))
-    raw = sqlite3.connect(str(store.db_path)).execute(
-        "SELECT api_key FROM providers WHERE id='openai'").fetchone()[0]
-    assert "must-not" not in (raw or "")
+    raw_doc = store._db["providers"].find_one({"provider_id": "openai"})
+    stored = raw_doc["api_key"] if raw_doc else ""
+    assert "must-not" not in (stored or "")
 
 
 # ---------------------------------------------------------------------------
@@ -390,61 +263,3 @@ def _signin(client: TestClient, monkeypatch, email: str) -> dict:
     return client.get("/api/managed/me").json()
 
 
-def test_api_snapshot_operator_only_and_connector_config_tenant_bound(tmp_path, monkeypatch):
-    client = _hosted_client(
-        tmp_path, monkeypatch, SUPER_CORTEX_OPERATOR_EMAILS="operator@example.com")
-    _signin(client, monkeypatch, "tenant@example.com")
-    # Ordinary tenant session cannot trigger whole-DB backup/restore.
-    assert client.post("/api/managed/storage/snapshot",
-                       json={"action": "backup"}).status_code == 403
-    assert client.get("/api/managed/storage/snapshot").status_code == 403
-
-    # Tenant connector config is stored encrypted under its own bucket;
-    # a client-supplied tenant_id is ignored.
-    resp = client.post("/api/connectors/config", json={
-        "connector_id": "github", "tenant_id": "tenant-victim",
-        "config": {"token": "ghp_api_tenant_token", "tenant_id": "tenant-victim"}})
-    assert resp.status_code == 200, resp.text
-    state = json.loads((tmp_path / "connectors_state.json").read_text())
-    assert "ghp_api_tenant_token" not in json.dumps(state)
-    assert "tenant-victim" not in state.get("tenants", {})
-    assert len(state.get("tenants", {})) == 1
-
-    operator = TestClient(client.app, raise_server_exceptions=False,
-                          base_url="https://cortex-managed-pilot.onrender.com")
-    _signin(operator, monkeypatch, "operator@example.com")
-    resp = operator.post("/api/managed/storage/snapshot", json={"action": "backup"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["backed_up"] is True and resp.json()["encrypted"] is True
-    ciphertext = (tmp_path / "snapshots" / "provenance.db").read_bytes()
-    assert not ciphertext.startswith(b"SQLite format 3")
-
-
-def test_snapshot_working_copy_is_written_beside_the_database(tmp_path, monkeypatch):
-    """The temp copy must use the DB's filesystem, not a container /tmp that can be full.
-
-    Regression for `Snapshot autobackup failed for managed_control.sqlite3:
-    disk I/O error` on the ephemeral Render instance.
-    """
-    from super_cortex import oauth_and_storage as mod
-
-    monkeypatch.setenv("SUPER_CORTEX_SNAPSHOT_KEY", SNAP_KEY_B64)
-    db = _make_db(tmp_path / "managed_control.sqlite3")
-    sync = SnapshotSync(object_store=_MemoryObjectStore(), hosted=True)
-    seen: dict = {}
-    real = mod.tempfile.TemporaryDirectory
-
-    class _Recorder:
-        def __init__(self, *args, **kwargs):
-            seen["dir"] = kwargs.get("dir")
-            self._inner = real(*args, **kwargs)
-
-        def __enter__(self):
-            return self._inner.__enter__()
-
-        def __exit__(self, *exc):
-            return self._inner.__exit__(*exc)
-
-    monkeypatch.setattr(mod.tempfile, "TemporaryDirectory", _Recorder)
-    assert sync.create_clean_sqlite_snapshot(db)
-    assert seen["dir"] == str(tmp_path)

@@ -4,6 +4,7 @@ import pytest
 from super_cortex.config import SuperCortexConfig
 from super_cortex.connectors import SuperCortexConnectors
 from super_cortex.memory import SuperCortex
+from support_mongo import make_store
 
 
 @pytest.mark.asyncio
@@ -237,10 +238,8 @@ async def test_github_reimagined_search_and_complete_repo(tmp_path):
     assert "github:XibalbaTechSol/super-cortex:commits" in scope_ids
 
     # Verify repository entity and relations in knowledge graph
-    with cortex.store._get_conn() as conn:
-        rel_cursor = conn.execute("SELECT subject, predicate, object FROM relations WHERE subject = 'XibalbaTechSol/super-cortex'")
-        rels = rel_cursor.fetchall()
-        assert len(rels) >= 1
+    rels = list(cortex.store._db["relations"].find({"subject": "XibalbaTechSol/super-cortex"}))
+    assert len(rels) >= 1
 
 
 @pytest.mark.asyncio
@@ -404,7 +403,7 @@ async def test_generic_file_viewer_and_docx_extraction(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_github_browser_endpoints(tmp_path) -> None:
+async def test_github_browser_endpoints(tmp_path, monkeypatch) -> None:
     """Verify dedicated GitHub browsing endpoints for repository tree, files, commits, PRs, and issues."""
     from starlette.testclient import TestClient
     from super_cortex.api import create_app
@@ -413,6 +412,8 @@ async def test_github_browser_endpoints(tmp_path) -> None:
         db_path=tmp_path / "github_browser_test.db",
         supermemory_url="http://127.0.0.1:59999",
     )
+    pstore = make_store()
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: pstore._db)
     app = create_app(cfg)
     client = TestClient(app)
     # 1. Tree
@@ -465,7 +466,6 @@ async def test_github_browser_endpoints(tmp_path) -> None:
 
     # 7. File Preview Resolution from memory ID
     from super_cortex.models import MemoryRecord
-    from super_cortex.store import ProvenanceStore
     test_rec = MemoryRecord(
         id="mem_preview_test",
         text="# Test Document\n\nPreview verification text content.",
@@ -473,7 +473,6 @@ async def test_github_browser_endpoints(tmp_path) -> None:
         epistemic_class="fact",
         content_hash="0123456789abcdef",
     )
-    pstore = ProvenanceStore(cfg.db_path)
     pstore.save_memory(test_rec)
 
     r_mem_prev = client.get("/api/connectors/file/preview?file_id=mem_preview_test&format=json")

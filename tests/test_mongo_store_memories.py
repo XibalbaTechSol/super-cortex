@@ -12,7 +12,6 @@ import pytest
 from super_cortex.models import LifecycleStatus, MemoryRecord
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
-from super_cortex.store import ProvenanceStore
 
 NS = "ns1"
 OTHER_NS = "ns2"
@@ -31,7 +30,7 @@ def _ctx(tenant: str = "t1", *namespaces: str) -> TenantContext:
 
 
 def _sqlite_store(tmp_path) -> ProvenanceStore:
-    return ProvenanceStore(tmp_path / "provenance.db")
+    return MongoStore(_db(), _ctx())
 
 
 def _record(**overrides) -> MemoryRecord:

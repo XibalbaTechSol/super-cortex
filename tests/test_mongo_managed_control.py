@@ -39,7 +39,10 @@ def sqlite_control(tmp_path):
         public_url="http://localhost:4174",
         require_auth=False,
     )
-    return ManagedControl(config, stripe=_NoNetworkStripe(config))
+    db = mongomock.MongoClient()["test"]
+    ensure_collections(db, with_validators=False)
+    ensure_indexes(db)
+    return ManagedControl(config, stripe=_NoNetworkStripe(config), mongo_db=db)
 
 
 @pytest.fixture
@@ -123,11 +126,10 @@ def test_expired_session_is_rejected_on_both(sqlite_control, mongo_control):
     repo, _ = mongo_control
     account, _, _ = sqlite_control.default_operator_context()
     session = sqlite_control.create_session(account)
-    with sqlite_control.db() as conn:
-        conn.execute(
-            "UPDATE account_sessions SET expires_at=? WHERE token_hash=?",
-            ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), _token_hash(session["token"])),
-        )
+    sqlite_control.repo._sessions.update_one(
+        {"token_hash": _token_hash(session["token"])},
+        {"$set": {"expires_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()}},
+    )
 
     mongo_account = _mongo_account(repo)
     raw_token = "expired-parity-token"
@@ -259,9 +261,8 @@ def test_auth_event_listing_is_newest_first_and_limited(sqlite_control, mongo_co
     repo, _ = mongo_control
     event_types = ["auth.oauth_google_login", "workspace.member_invited", "agent.device_paired"]
 
-    with sqlite_control.db() as conn:
-        for event_type in event_types:
-            sqlite_control._record_event(conn, "profile_x", "x@example.com", event_type, "detail")
+    for event_type in event_types:
+        sqlite_control._record_event("profile_x", "x@example.com", event_type, "detail")
     for event_type in event_types:
         repo.record_auth_event(
             profile_id="profile_x",
@@ -379,12 +380,11 @@ def test_entitlement_matches_for_active_and_expired_plans(sqlite_control, mongo_
     future = int(time.time()) + 86400
 
     def set_sqlite(period_end: int):
-        with sqlite_control.db() as conn:
-            conn.execute(
-                "UPDATE managed_tenants SET plan='pro', status='active', period_end=?,"
-                " cancel_at_period_end=0 WHERE id=?",
-                (period_end, tenant["id"]),
-            )
+        sqlite_control.repo._tenants.update_one(
+            {"tenant_id": tenant["id"]},
+            {"$set": {"plan": "pro", "billing_status": "active", "period_end": period_end,
+                      "cancel_at_period_end": False}},
+        )
         return sqlite_control.tenant(account)
 
     current = set_sqlite(future)
@@ -433,11 +433,9 @@ def test_usage_increment_idempotency_and_limits_match(sqlite_control, mongo_cont
         repo.consume_usage(TENANT_ID, "writes", request_key="req-1", fingerprint="fp-2")
 
     # One slot left: the next write succeeds, the one after hits the limit.
-    with sqlite_control.db() as conn:
-        conn.execute(
-            "UPDATE managed_usage SET amount=249 WHERE tenant_id=? AND meter='writes'",
-            (tenant["id"],),
-        )
+    sqlite_control.repo._usage.update_one(
+        {"tenant_id": tenant["id"], "meter": "writes"}, {"$set": {"amount": 249}}
+    )
     db["managed_usage"].update_one(
         {"tenant_id": TENANT_ID, "meter": "writes"}, {"$set": {"amount": 249}}
     )
@@ -449,8 +447,9 @@ def test_usage_increment_idempotency_and_limits_match(sqlite_control, mongo_cont
         repo.consume_usage(TENANT_ID, "writes")
 
     # A non-writable subscription blocks writes on both sides.
-    with sqlite_control.db() as conn:
-        conn.execute("UPDATE managed_tenants SET status='canceled' WHERE id=?", (tenant["id"],))
+    sqlite_control.repo._tenants.update_one(
+        {"tenant_id": tenant["id"]}, {"$set": {"billing_status": "canceled"}}
+    )
     repo.update_tenant_plan(TENANT_ID, billing_status="canceled")
     with pytest.raises(PermissionError):
         sqlite_control.consume(sqlite_tenant(), "writes")
@@ -495,12 +494,11 @@ def test_tenant_lookup_by_owner_and_customer(mongo_control):
 def test_remove_workspace_member_matches_sqlite(sqlite_control, mongo_control):
     repo, _ = mongo_control
     account, tenant, _ = sqlite_control.default_operator_context()
-    with sqlite_control.db() as conn:
-        conn.execute(
-            "INSERT INTO workspace_memberships (id, tenant_id, account_id, role, created_at, updated_at)"
-            " VALUES ('mem_target', ?, 'acc_target', 'member', '2026-01-01', '2026-01-01')",
-            (tenant["id"],),
-        )
+    sqlite_control.repo._workspace_memberships.insert_one({
+        "membership_id": "mem_target", "tenant_id": tenant["id"],
+        "account_id": "acc_target", "role": "member", "invited_by": None,
+        "created_at": "2026-01-01", "updated_at": "2026-01-01", "schema_version": 1,
+    })
     repo.ensure_account(account_id=account["id"], email=account["email"])
     repo.upsert_workspace_membership(
         tenant_id=tenant["id"], account_id=account["id"], role="owner"
@@ -580,8 +578,7 @@ def test_contact_inquiry_matches(sqlite_control, mongo_control):
     assert sqlite_result["message"] == mongo_result["message"]
     assert sqlite_result["id"].startswith("inq_") and mongo_result["id"].startswith("inq_")
 
-    with sqlite_control.db() as conn:
-        sqlite_row = dict(conn.execute("SELECT * FROM contact_inquiries").fetchone())
+    sqlite_row = sqlite_control.repo._inquiries.find_one({})
     mongo_row = db["contact_inquiries"].find_one({})
     for key in ("name", "email", "organization", "message"):
         assert sqlite_row[key] == mongo_row[key]

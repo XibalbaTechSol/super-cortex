@@ -18,6 +18,7 @@ from super_cortex.engine.dreaming import (
     run_dreaming,
 )
 from super_cortex.engine.search import memory_search
+from support_mongo import make_engine_store
 
 NS = "t"
 REVIEW = "Priya moved the weekly design review from Tuesday to Thursday at 3pm."
@@ -42,7 +43,7 @@ class FakeExtractor:
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace=NS, namespaces={NS, "other"})
     yield s
     s.close()
 
@@ -273,7 +274,7 @@ def test_quotes_match_rendered_markdown_but_not_different_words(store):
 
 
 def test_a_quote_spanning_two_chunks_resolves_to_where_it_starts():
-    s = EngineStore(":memory:", HashingEmbedder(), max_chunk_chars=60)
+    s = make_engine_store(HashingEmbedder(), namespace=NS, namespaces={NS, "other"}, max_chunk_chars=60)
     first = "Alpha bravo charlie delta echo foxtrot golf hotel india juliet."
     second = "Kilo lima mike november oscar papa quebec romeo sierra tango."
     s.upsert_document(NS, first + "\n\n" + second, "a")

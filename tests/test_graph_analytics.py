@@ -56,24 +56,15 @@ def analytics_cortex(tmp_path):
     cortex.store.add_relation("StorageB", "caches_for", "DataBridge", confidence=0.8)
 
     # Memories
-    with cortex.store._get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO memories (id, source_id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-            """,
-            (
-                "mem_analytics_1",
-                "quant:spectral",
-                "Spectral graph partitioning isolates modular clusters using the Fiedler vector.",
-                "rule",
-                "active",
-                "0xSPECTRAL",
-                "agent:quant",
-                json.dumps({"scope": "agent:quant"}),
-            ),
-        )
-        conn.commit()
+    cortex.store._db["memories"].insert_one({
+        "memory_id": "mem_analytics_1", "tenant_id": "default", "namespace_id": "agent:quant",
+        "source_id": "quant:spectral",
+        "text": "Spectral graph partitioning isolates modular clusters using the Fiedler vector.",
+        "epistemic_class": "rule", "memory_type": "semantic", "lifecycle_status": "active",
+        "content_hash": "0xSPECTRAL", "metadata": {"scope": "agent:quant"},
+        "visibility": "private", "schema_version": 1,
+        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+    })
 
     return cortex
 

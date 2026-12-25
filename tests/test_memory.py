@@ -6,7 +6,7 @@ import pytest
 from super_cortex.config import SuperCortexConfig
 from super_cortex.memory import SuperCortex
 from super_cortex.models import LifecycleStatus
-from super_cortex.store import ProvenanceStore
+from support_mongo import make_store
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def cortex_instance(tmp_path: Path) -> SuperCortex:
         default_namespace="test-super-cortex",
         actor_did="did:test:1234",
     )
-    store = ProvenanceStore(db_file)
+    store = make_store()
     return SuperCortex(config=config, store=store)
 
 

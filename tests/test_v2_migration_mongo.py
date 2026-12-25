@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import mongomock
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.migration_v2 import migrate_v1_to_v2
 from super_cortex.models import EpistemicClass, LifecycleStatus, MemoryRecord
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
-from super_cortex.store import ProvenanceStore
 from support_mongo import BulkCompatCollection
+from support_mongo import make_ledger, make_store
 
 STAMP = "2026-01-01T00:00:00+00:00"
 
@@ -74,7 +73,7 @@ def _seed(store) -> None:
 
 def test_migration_matches_across_backends(tmp_path):
     db = _db()
-    sqlite_store = ProvenanceStore(tmp_path / "provenance.db")
+    sqlite_store = make_store()
     mongo_store = MongoStore(
         db,
         TenantContext(
@@ -86,7 +85,7 @@ def test_migration_matches_across_backends(tmp_path):
     _seed(sqlite_store)
     _seed(mongo_store)
 
-    sqlite_ledger = BitemporalLedger(tmp_path / "provenance.db")
+    sqlite_ledger = make_ledger()
     mongo_ledger = _Ledger(db, tenant_id="t1")
 
     sqlite_result = migrate_v1_to_v2(sqlite_store, sqlite_ledger)
@@ -114,7 +113,7 @@ def test_migration_matches_across_backends(tmp_path):
 
 def test_migration_crosses_backends(tmp_path):
     """v1 rows in SQLite migrate into a MongoDB v2 ledger."""
-    sqlite_store = ProvenanceStore(tmp_path / "provenance.db")
+    sqlite_store = make_store()
     _seed(sqlite_store)
     mongo_ledger = _Ledger(_db(), tenant_id="t1")
 

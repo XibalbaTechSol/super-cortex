@@ -14,6 +14,7 @@ from super_cortex.engine import EngineStore, HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.dreaming import RESPONSE_SCHEMA, DreamStats, apply_proposals
 from super_cortex.engine.profile import BUCKET_KINDS, build_profile
+from support_mongo import make_engine_store
 
 NS = "t"
 DOCS = {
@@ -26,7 +27,7 @@ DOCS = {
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace=NS)
     yield s
     s.close()
 
@@ -86,8 +87,9 @@ def test_requested_buckets_select_by_kind_and_unknown_buckets_are_reported(store
 def test_profile_items_keep_provenance_and_skip_superseded_or_candidates(store):
     seed(store)
     old = next(m for m in store.list_memories(NS, limit=50)["memories"] if "dark roast" in m["memory"])
-    with store._conn:
-        store._conn.execute("UPDATE memories SET status = 'superseded' WHERE id = ?", (old["id"],))
+    store._db["engine_memories"].update_one(
+        {"memory_id": old["id"]}, {"$set": {"status": "superseded"}}
+    )
     profile = build_profile(store, NS)["profile"]
     assert all("dark roast" not in m["memory"] for m in profile["dynamic"])
     item = profile["dynamic"][0]

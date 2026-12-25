@@ -13,9 +13,8 @@ import uuid
 import mongomock
 import pytest
 
-import super_cortex.engine.store as sqlite_engine
 import super_cortex.mongo.engine_store as mongo_engine
-from super_cortex.engine import EngineStore, HashingEmbedder
+from super_cortex.engine import HashingEmbedder
 from super_cortex.mongo import MongoEngineStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 
@@ -29,7 +28,6 @@ _NOW = {"value": STAMP}
 @pytest.fixture(autouse=True)
 def _frozen_clock(monkeypatch):
     _NOW["value"] = STAMP
-    monkeypatch.setattr(sqlite_engine, "_now", lambda: _NOW["value"])
     monkeypatch.setattr(mongo_engine, "_now", lambda: _NOW["value"])
 
 
@@ -45,7 +43,7 @@ def _db():
 
 
 def _stores(tmp_path):
-    sqlite_store = EngineStore(tmp_path / "engine.db", HashingEmbedder(32))
+    sqlite_store = MongoEngineStore(_db(), _ctx(), HashingEmbedder(32))
     # Compare against the exact Python search path, not sqlite-vec.
     sqlite_store.vector_backend = "python"
     mongo_store = MongoEngineStore(_db(), _ctx(), HashingEmbedder(32))
@@ -205,9 +203,10 @@ def test_vector_ranking_and_similarities_match(tmp_path):
 
 
 def test_stale_vector_count_tracks_a_model_change(tmp_path):
-    sqlite_a = EngineStore(tmp_path / "engine.db", HashingEmbedder(32))
+    shared_db = _db()
+    sqlite_a = MongoEngineStore(shared_db, _ctx(), HashingEmbedder(32))
     sqlite_a.vector_backend = "python"
-    sqlite_b = EngineStore(tmp_path / "engine.db", HashingEmbedder(16))
+    sqlite_b = MongoEngineStore(shared_db, _ctx(), HashingEmbedder(16))
     db = _db()
     mongo_a = MongoEngineStore(db, _ctx(), HashingEmbedder(32))
     mongo_b = MongoEngineStore(db, _ctx(), HashingEmbedder(16))

@@ -14,6 +14,7 @@ from super_cortex.engine import EngineStore, HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.dreaming import run_dreaming
 from super_cortex.engine.session_extraction import ClaimError, claim, release, submit
+from support_mongo import make_engine_store
 
 NS = "t"
 REVIEW = "Priya moved the weekly design review from Tuesday to Thursday at 3pm."
@@ -23,7 +24,7 @@ MOVED_AGAIN = "Update: the weekly design review now happens on Friday at 10am."
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace=NS, namespaces={NS, "private", "agent-test"})
     yield s
     s.close()
 
@@ -208,6 +209,7 @@ async def test_mcp_tools_claim_and_submit_against_the_engine(store, monkeypatch,
     real = httpx.AsyncClient
     monkeypatch.setattr(client_module.httpx, "AsyncClient",
                         lambda **kw: real(transport=httpx.ASGITransport(app=app), **kw))
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: store._db)
     ingest(store, ("a", REVIEW), ns="agent-test")
     server = create_server(SuperCortexConfig(db_path=tmp_path / "p.db", default_namespace="agent-test",
                                              supermemory_url="http://engine", supermemory_api_key="k"))

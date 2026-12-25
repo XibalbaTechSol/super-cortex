@@ -10,7 +10,7 @@ import pytest
 
 from super_cortex.config import SuperCortexConfig
 from super_cortex.memory import SuperCortex
-from super_cortex.store import ProvenanceStore
+from support_mongo import make_store
 
 
 class RecordingClient:
@@ -30,7 +30,7 @@ def _cortex(tmp_path: Path, own_namespace: str) -> tuple[SuperCortex, RecordingC
     db = tmp_path / f"{own_namespace}.db"
     client = RecordingClient()
     cfg = SuperCortexConfig(db_path=db, default_namespace=own_namespace, actor_did="did:test:1")
-    return SuperCortex(config=cfg, client=client, store=ProvenanceStore(db)), client
+    return SuperCortex(config=cfg, client=client, store=make_store()), client
 
 
 @pytest.mark.asyncio
@@ -63,5 +63,5 @@ def test_shared_namespace_is_overridable(monkeypatch):
 
 
 def test_shared_scope_is_named_xibalba_solutions(tmp_path: Path):
-    scope = ProvenanceStore(tmp_path / "s.db").get_scope("shared")
+    scope = make_store().get_scope("shared")
     assert scope is not None and scope.name == "Xibalba Solutions"

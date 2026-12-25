@@ -21,7 +21,6 @@ from super_cortex.memory import SuperCortex
 from super_cortex.oauth_and_storage import (
     GitHubOAuthProvider,
     GoogleOAuthProvider,
-    SnapshotSync,
     generate_pkce,
     sign_oauth_state,
     verify_oauth_state,
@@ -81,7 +80,7 @@ def test_ais_multiplicative_reward_and_zero_gate() -> None:
     assert pair["reward_margin"] > 0.0
 
 
-def test_oauth_pkce_state_and_snapshot_sync(tmp_path: Path) -> None:
+def test_oauth_pkce_state(tmp_path: Path) -> None:
     verifier, challenge = generate_pkce()
     assert len(verifier) >= 40
     assert len(challenge) >= 40
@@ -105,28 +104,6 @@ def test_oauth_pkce_state_and_snapshot_sync(tmp_path: Path) -> None:
     assert github.configured is True
     gh_url = github.build_authorize_url(state=state, code_challenge=challenge)
     assert "github.com/login/oauth/authorize" in gh_url
-
-    # Test SQLite snapshot backup & restore
-    db_file = tmp_path / "source.db"
-    conn = sqlite3.connect(str(db_file))
-    conn.execute("CREATE TABLE items (id TEXT PRIMARY KEY, val TEXT)")
-    conn.execute("INSERT INTO items VALUES ('k1', 'v1')")
-    conn.commit()
-    conn.close()
-
-    snap_dir = tmp_path / "snapshots"
-    sync = SnapshotSync(snapshot_dir=snap_dir)
-    backup_res = sync.backup_database(db_file, "source.db")
-    assert backup_res["backed_up"] is True
-    assert backup_res["bytes"] > 0
-
-    restored_db = tmp_path / "restored.db"
-    restore_res = sync.restore_database(restored_db, "source.db")
-    assert restore_res["restored"] is True
-    rconn = sqlite3.connect(str(restored_db))
-    val = rconn.execute("SELECT val FROM items WHERE id='k1'").fetchone()[0]
-    rconn.close()
-    assert val == "v1"
 
 
 def test_secret_redaction_and_otlp_and_legacy_migration(tmp_path: Path) -> None:

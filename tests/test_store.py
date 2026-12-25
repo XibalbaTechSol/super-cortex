@@ -5,13 +5,15 @@ from pathlib import Path
 import pytest
 
 from super_cortex.models import LifecycleStatus, MemoryRecord
-from super_cortex.store import GENESIS_HASH, ProvenanceStore, compute_merkle_root, sha256_hex
+from super_cortex.merkle import compute_merkle_root
+from super_cortex.mongo.provenance import GENESIS_HASH, sha256_hex
+from support_mongo import make_store
 
 
 @pytest.fixture
 def temp_store(tmp_path: Path) -> ProvenanceStore:
     db_file = tmp_path / "test_provenance.db"
-    return ProvenanceStore(db_file)
+    return make_store()
 
 
 def test_genesis_chain_verification(temp_store: ProvenanceStore):
@@ -44,9 +46,10 @@ def test_chain_tamper_detection(temp_store: ProvenanceStore):
     temp_store.append_event(actor="agent1", transition="remember", payload={"val": 2})
 
     # Tamper with event payload in database directly
-    with temp_store._get_conn() as conn:
-        conn.execute("UPDATE events SET payload_json = '{\"val\": 999}' WHERE id = 1")
-        conn.commit()
+    first = temp_store._db["events"].find_one({}, sort=[("seq", 1)])
+    temp_store._db["events"].update_one(
+        {"_id": first["_id"]}, {"$set": {"payload_json": '{"val": 999}'}}
+    )
 
     res = temp_store.verify_chain()
     assert res["valid"] is False

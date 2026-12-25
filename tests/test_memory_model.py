@@ -18,7 +18,8 @@ from super_cortex.memory_model import (
     normalize_kind,
 )
 from super_cortex.models import MemoryRecord
-from super_cortex.store import ProvenanceStore
+from support_mongo import make_engine_store
+from support_mongo import make_store
 
 NS = "test-ns"
 
@@ -75,7 +76,7 @@ def test_axes_from_legacy_kind():
 
 
 def test_engine_store_exposes_canonical_axes(tmp_path: Path):
-    store = EngineStore(":memory:", HashingEmbedder())
+    store = make_engine_store(HashingEmbedder(), namespace=NS)
     try:
         text = "Priya prefers dark roast coffee."
         store.upsert_document(NS, text, "d1", task_type="memory")
@@ -93,7 +94,7 @@ def test_engine_store_exposes_canonical_axes(tmp_path: Path):
 
 
 def test_engine_store_accepts_epistemic_class_directly():
-    store = EngineStore(":memory:", HashingEmbedder())
+    store = make_engine_store(HashingEmbedder(), namespace=NS)
     try:
         text = "All servers must run Linux."
         store.upsert_document(NS, text, "d2", task_type="memory")
@@ -112,7 +113,7 @@ def test_engine_store_accepts_epistemic_class_directly():
 
 
 def test_provenance_store_round_trips_memory_type(tmp_path: Path):
-    store = ProvenanceStore(tmp_path / "provenance.db")
+    store = make_store(namespace=NS)
     record = MemoryRecord(
         id="mem-1",
         text="The design review moved to Friday.",

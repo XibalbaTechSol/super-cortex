@@ -11,7 +11,6 @@ import pytest
 
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
-from super_cortex.store import ProvenanceStore
 
 NS = "ns1"
 
@@ -27,7 +26,7 @@ def _ctx(tenant: str = "t1") -> TenantContext:
 
 
 def _stores(tmp_path):
-    return ProvenanceStore(tmp_path / "provenance.db", hosted=False), MongoStore(_db(), _ctx())
+    return MongoStore(_db(), _ctx()), MongoStore(_db(), _ctx())
 
 
 def _definition(workflow_id: str = "wf_test_a", **overrides) -> dict:
@@ -122,14 +121,11 @@ def test_recording_a_run_appends_a_chain_event(tmp_path):
     for store in (sqlite_store, mongo_store):
         store.record_workflow_run(_run("run_1"), actor="tester")
         assert store.verify_chain()["valid"] is True
-    with sqlite_store._get_conn() as conn:
-        sqlite_events = conn.execute(
-            "SELECT actor, transition FROM events WHERE transition = 'workflow_intent_audit'"
-        ).fetchall()
+    sqlite_events = list(sqlite_store._db["events"].find({"transition": "workflow_intent_audit"}))
     mongo_events = list(
         mongo_store._db["events"].find({"transition": "workflow_intent_audit"})
     )
-    assert [tuple(r) for r in sqlite_events] == [
+    assert [(e["actor_id"], e["transition"]) for e in sqlite_events] == [
         (e["actor_id"], e["transition"]) for e in mongo_events
     ]
 

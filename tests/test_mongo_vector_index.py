@@ -7,7 +7,6 @@ import mongomock
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.schema import ensure_collections, ensure_indexes
 from super_cortex.mongo.vector_index import MongoTieredVectorIndex
-from super_cortex.tiered_vector import TieredVectorIndex
 from support_mongo import BulkCompatCollection
 
 NS = "shared"
@@ -23,7 +22,7 @@ def _db():
 
 def _indexes(tmp_path):
     return (
-        TieredVectorIndex(tmp_path / "v2.db", tail_capacity=2),
+        MongoTieredVectorIndex(_db(), tenant_id="t1", tail_capacity=2),
         MongoTieredVectorIndex(_db(), tenant_id="t1", tail_capacity=2),
     )
 

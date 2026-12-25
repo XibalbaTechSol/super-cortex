@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.pii_redactor import DeterministicPiiPhiRedactor
 from super_cortex.staging_ring import BoundedStagingRing
 from super_cortex.stream_hook import AsyncCortexStreamHook
+from support_mongo import make_ledger
 
 
 def test_deterministic_phi_correlation_within_and_across_namespaces() -> None:
@@ -37,7 +37,7 @@ def test_deterministic_phi_correlation_within_and_across_namespaces() -> None:
 @pytest.mark.asyncio
 async def test_claude_sse_and_gemini_stream_zero_phi_persistence(tmp_path: Path) -> None:
     db_path = tmp_path / "stream_phi.db"
-    ledger = BitemporalLedger(db_path)
+    ledger = make_ledger()
     redactor = DeterministicPiiPhiRedactor(master_salt=b"zero-phi-salt")
     ring = BoundedStagingRing(ledger, max_items=16, eviction_policy="LRU")
     hook = AsyncCortexStreamHook(ledger, redactor, ring)
@@ -114,7 +114,7 @@ async def test_claude_sse_and_gemini_stream_zero_phi_persistence(tmp_path: Path)
 
 @pytest.mark.parametrize("policy", ("LRU", "LFU", "FIFO"))
 def test_bounded_staging_ring_eviction_policies_and_tier_immunity(tmp_path: Path, policy: str) -> None:
-    ledger = BitemporalLedger(tmp_path / f"ring_{policy}.db")
+    ledger = make_ledger()
     ns = "working_mem"
 
     # Insert 1 EPISODIC and 1 SEMANTIC fact — these must NEVER be evicted

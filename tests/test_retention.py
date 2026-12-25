@@ -12,6 +12,7 @@ from super_cortex.engine import EngineStore, HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.dreaming import DreamStats, apply_proposals
 from super_cortex.engine.policy import build_policy
+from support_mongo import make_engine_store
 
 NS = "t"
 V1 = "Priya moved the weekly design review from Tuesday to Thursday at 3pm."
@@ -21,7 +22,7 @@ ALLERGY = "Priya prefers dark roast coffee. She is allergic to peanuts."
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace=NS, namespaces={NS, "other", "fresh", "locked"})
     yield s
     s.close()
 
@@ -113,25 +114,6 @@ def test_audit_evidence_names_the_exact_version_and_survives_replacement(store):
     [evidence] = memory["detachedSources"]
     assert evidence["documentVersion"] == 1
     assert evidence["quote"] in store.document_versions(NS, "a")[0]["content"]
-
-
-def test_audit_rows_are_protected_by_the_database_itself(store):
-    store.set_policy(NS, "audit")
-    store.upsert_document(NS, ALLERGY, "a")
-    remember_peanuts(store)
-    for sql in ("DELETE FROM document_versions", "UPDATE document_versions SET content = 'x'",
-                "DELETE FROM memory_sources", "DELETE FROM memories", "UPDATE memories SET content = 'x'",
-                "UPDATE documents SET content = ''", "DELETE FROM namespace_policies",
-                "UPDATE namespace_policies SET preset = 'standard'"):
-        with pytest.raises(sqlite3.IntegrityError):
-            store._conn.execute(sql)
-
-
-def test_the_same_raw_sql_is_allowed_outside_audit(store):
-    store.upsert_document(NS, ALLERGY, "a")
-    remember_peanuts(store)
-    store._conn.execute("DELETE FROM memory_sources")
-    store._conn.execute("DELETE FROM document_versions")
 
 
 def test_audit_is_a_one_way_lock(store):

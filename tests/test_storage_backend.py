@@ -1,14 +1,12 @@
-"""Backend selection: SQLite stays the default, MongoDB is opt-in."""
+"""Backend selection: MongoDB is the only backend; MONGODB_URI is required."""
 
 from __future__ import annotations
 
 import mongomock
 import pytest
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.config import SuperCortexConfig
 from super_cortex.engine.embedder import HashingEmbedder
-from super_cortex.engine.store import EngineStore
 from super_cortex.models import EpistemicClass, LifecycleStatus, MemoryRecord
 from super_cortex.mongo.bitemporal import MongoBitemporalLedger
 from super_cortex.mongo.engine_store import MongoEngineStore
@@ -25,10 +23,7 @@ from super_cortex.storage_backend import (
     open_v2_ledger,
     open_vector_index,
     storage_backend,
-    tenant_context,
 )
-from super_cortex.store import ProvenanceStore
-from super_cortex.tiered_vector import TieredVectorIndex
 
 STAMP = "2026-01-01T00:00:00+00:00"
 ENV_VARS = (
@@ -60,13 +55,11 @@ def _mongomock_db(monkeypatch):
     return db
 
 
-def test_sqlite_is_the_default(tmp_path):
-    assert storage_backend() == "sqlite"
-    config = SuperCortexConfig(db_path=tmp_path / "provenance.db")
-
-    assert isinstance(open_store(config), ProvenanceStore)
-    assert isinstance(open_v2_ledger(config.db_path), BitemporalLedger)
-    assert isinstance(open_vector_index(config.db_path), TieredVectorIndex)
+def test_mongo_is_required_without_a_uri(tmp_path):
+    # The conftest autouse fixture patches mongo_database() itself, so only
+    # the env-driven selector is asserted here.
+    with pytest.raises(ValueError, match="MONGODB_URI is required"):
+        storage_backend()
 
 
 def test_mongodb_uri_selects_mongo(tmp_path, monkeypatch):
@@ -80,10 +73,11 @@ def test_mongodb_uri_selects_mongo(tmp_path, monkeypatch):
     assert isinstance(open_vector_index(config.db_path), MongoTieredVectorIndex)
 
 
-def test_explicit_backend_overrides_the_uri(monkeypatch):
+def test_explicit_sqlite_is_rejected(monkeypatch):
     monkeypatch.setenv("MONGODB_URI", "mongodb://example")
     monkeypatch.setenv("CORTEX_STORAGE_BACKEND", "sqlite")
-    assert storage_backend() == "sqlite"
+    with pytest.raises(ValueError, match="unsupported CORTEX_STORAGE_BACKEND"):
+        storage_backend()
 
 
 def test_unknown_backend_is_rejected(monkeypatch):
@@ -92,18 +86,10 @@ def test_unknown_backend_is_rejected(monkeypatch):
         storage_backend()
 
 
-def test_mongo_database_requires_a_uri():
-    with pytest.raises(ValueError, match="MONGODB_URI is required"):
-        mongo_database()
-
 
 def test_tenant_identity_defaults_and_overrides(monkeypatch):
     config = SuperCortexConfig()
     assert current_tenant_id() == "default"
-    context = tenant_context(config)
-    assert context.tenant_id == "default"
-    assert config.default_namespace in context.namespace_ids
-    assert config.shared_namespace in context.namespace_ids
 
     monkeypatch.setenv("CORTEX_TENANT_ID", "t1")
     monkeypatch.setenv("CORTEX_NAMESPACES", "a,b")
@@ -120,21 +106,17 @@ def test_tenant_identity_defaults_and_overrides(monkeypatch):
     assert default in scope
 
 
-def test_engine_store_factory_defaults_to_sqlite(tmp_path):
-    store = open_engine_store(tmp_path / "engine.db", HashingEmbedder(32))
-
-    assert isinstance(store, EngineStore)
-    assert store.max_chunk_chars == 800
-
-
 def test_engine_store_factory_uses_mongo_when_configured(tmp_path, monkeypatch):
     monkeypatch.setenv("MONGODB_URI", "mongodb://example")
     _mongomock_db(monkeypatch)
 
+    store = open_engine_store(tmp_path / "engine.db", HashingEmbedder(32))
+    assert isinstance(store, MongoEngineStore)
+    assert store.max_chunk_chars == 800
+
     store = open_engine_store(
         tmp_path / "engine.db", HashingEmbedder(32), max_chunk_chars=60
     )
-
     assert isinstance(store, MongoEngineStore)
     assert store.max_chunk_chars == 60
 
@@ -164,21 +146,23 @@ def test_mongo_store_round_trip(tmp_path, monkeypatch):
     assert stored.text == "hello atlas"
 
 
-def test_cli_mongo_init_without_mongo():
+def test_cli_mongo_init(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
     from super_cortex.cli import app
 
+    monkeypatch.setenv("MONGODB_URI", "mongodb://example")
+    _mongomock_db(monkeypatch)
     result = CliRunner().invoke(app, ["mongo-init"])
-    assert result.exit_code == 0
-    assert "Storage backend is SQLite" in result.output
+    assert result.exit_code == 0, result.output
 
 
-def test_cli_migrate_v2_on_sqlite(tmp_path):
+def test_cli_migrate_v2(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
     from super_cortex.cli import app
 
+    _mongomock_db(monkeypatch)
     result = CliRunner().invoke(app, ["migrate-v2", "--db", str(tmp_path / "provenance.db")])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert '"memories_migrated": 0' in result.output

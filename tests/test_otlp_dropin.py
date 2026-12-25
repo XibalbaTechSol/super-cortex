@@ -8,10 +8,10 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 from super_cortex.api import create_app
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.config import SuperCortexConfig
 from super_cortex.governance import CortexGovernanceEngine
-from super_cortex.store import ProvenanceStore
+from super_cortex.mongo.store import MongoStore
+from support_mongo import _PermissiveContext, compat_db, make_ledger, make_store
 
 
 def _pb_varint(n: int) -> bytes:
@@ -40,12 +40,14 @@ def _pb_kv_str(key: str, val: str) -> bytes:
     return _pb_str(1, key) + _pb_bytes(2, any_val)
 
 
-def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path) -> None:
+def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "otlp_dropin.db"
+    ledger = make_ledger()
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: ledger._db)
     app = create_app(config=SuperCortexConfig(db_path=db_path))
 
     # Place a legal hold on agent:otel_locked to verify POP-003 live gating on OTLP tool spans
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(ledger)
     gov.place_legal_hold("agent:otel_locked", reason="Litigation hold 99", tx_time=1_700_000_000_000)
 
     trace_payload = {
@@ -117,8 +119,8 @@ def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path) -> Non
         assert len(body["events"]) == 3
         assert any(ev["role"] == "tool_call" and ev["decision"] == "BLOCK" for ev in body["events"])
 
-        # Verify directed edges were persisted in ProvenanceStore
-        store = ProvenanceStore(db_path)
+        # Verify directed edges were persisted in the store
+        store = MongoStore(ledger._db, _PermissiveContext(tenant_id="default", namespace_ids=frozenset({"shared", "agent:otel_locked"})), namespace_id="shared")
         rels = store.list_relations(limit=20)
         preds = {rel["predicate"] for rel in rels}
         assert "deliberation" in preds
@@ -200,8 +202,10 @@ def test_otlp_protobuf_traces_and_logs_ingestion(tmp_path: Path) -> None:
         assert r_lg.json()["ingested_logs"] == 1
 
 
-def test_otlp_cross_request_parent_linking_typed_graph_nodes_and_zero_nlp_entity_noise(tmp_path: Path) -> None:
+def test_otlp_cross_request_parent_linking_typed_graph_nodes_and_zero_nlp_entity_noise(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "otlp_stream.db"
+    shared_db = compat_db()
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: shared_db)
     app = create_app(config=SuperCortexConfig(db_path=db_path))
     trace_id = "fedcba9876543210fedcba9876543210"
     root_sid = "aaaa000000000001"
@@ -275,7 +279,7 @@ def test_otlp_cross_request_parent_linking_typed_graph_nodes_and_zero_nlp_entity
         assert len(entity_nodes) == 0
 
         # Verify persisted cross-request relations include executes and action_sequence
-        store = ProvenanceStore(db_path)
+        store = MongoStore(shared_db, _PermissiveContext(tenant_id="default", namespace_ids=frozenset({"shared"})), namespace_id="shared")
         preds = {rel["predicate"] for rel in store.list_relations(limit=20)}
         assert "executes" in preds
         assert "action_sequence" in preds

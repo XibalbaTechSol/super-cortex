@@ -24,6 +24,7 @@ from super_cortex.zkp import (
     generate_zkp_commitment,
     verify_zkp_invariant_proof,
 )
+from support_mongo import make_ledger, make_store
 
 
 def test_zkp_rejects_forged_proof_and_unknown_predicates() -> None:
@@ -150,9 +151,11 @@ def test_bound_workflow_fail_closed_on_runtime_error(tmp_path: Path) -> None:
         assert verdicts[0]["governance_decision"] == "BLOCK"
 
 
-def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path) -> None:
+def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "audit_remediation.db"
     cfg = SuperCortexConfig(db_path=db_path)
+    store = make_store()
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: store._db)
     app = create_app(config=cfg)
 
     with TestClient(app) as client:
@@ -194,9 +197,6 @@ def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path) ->
         assert r_fb2.status_code == 200
 
         # 3. Scope isolation in workflow graph snapshot
-        from super_cortex.store import ProvenanceStore
-
-        store = ProvenanceStore(db_path)
         mems = store.list_memories(scope="agent:agy", limit=20)
         assert any(m["id"] == r_fb1.json()["memory_id"] for m in mems)
         mems_shared = store.list_memories(scope="shared", limit=20)
@@ -258,12 +258,14 @@ def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path) ->
         assert ">${data.reply}<" not in html
 
 
-def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_path: Path) -> None:
+def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_path: Path, monkeypatch) -> None:
     from super_cortex.governance import CortexGovernanceEngine
     from super_cortex.workflow_engine import extract_sae_stage_params
 
     db_path = tmp_path / "medium_remediation.db"
     cfg = SuperCortexConfig(db_path=db_path)
+    ledger = make_ledger()
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: ledger._db)
     app = create_app(config=cfg)
 
     # #12: extract_sae_stage_params matches shortcut_probe (max_hops=4, top_k=8)
@@ -314,9 +316,8 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
     assert all("activating_node_ids" in f for f in res_fa.sae_features)
 
     # #13: POP-003 automatically loads real DB legal holds on REST & MCP
-    from super_cortex.bitemporal_store import BitemporalLedger
 
-    gov = CortexGovernanceEngine(BitemporalLedger(db_path))
+    gov = CortexGovernanceEngine(ledger)
     gov.place_legal_hold(
         "agent:legal_locked",
         reason="Litigation hold case_42",
