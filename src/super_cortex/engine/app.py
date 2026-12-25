@@ -385,9 +385,9 @@ def _start_dreaming(store: EngineStore) -> dict[str, Any]:
     """Background worker: poll the queue every SUPER_CORTEX_DREAM_INTERVAL seconds (default 300)."""
     import threading
 
-    from .dreaming import GeminiExtractor, run_dreaming
+    from .dreaming import AMDExtractor, run_dreaming
 
-    extractor = GeminiExtractor()
+    extractor = AMDExtractor()
     interval = float(os.getenv("SUPER_CORTEX_DREAM_INTERVAL", "300"))
     stop = threading.Event()
 

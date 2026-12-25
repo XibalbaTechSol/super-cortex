@@ -155,12 +155,12 @@ def dream(
     rpm: float = typer.Option(12.0, help="Requests per minute (free tier for flash-lite is 15)"),
     docs_per_request: int = typer.Option(3),
 ) -> None:
-    """Run dreaming once over the pending queue (Gemini free tier; needs GEMINI_API_KEY)."""
-    from ..engine.dreaming import GeminiExtractor, run_dreaming
+    """Run dreaming once over the pending queue (AMD TokenLab; needs AMD_TOKENLAB_API_KEY)."""
+    from ..engine.dreaming import AMDExtractor, run_dreaming
     from ..engine.embedder import default_embedder
     from ..storage_backend import open_engine_store
 
     store = open_engine_store(db, default_embedder())
-    stats = run_dreaming(store, GeminiExtractor(), max_requests=max_requests, daily_budget=daily_budget, rpm=rpm,
+    stats = run_dreaming(store, AMDExtractor(), max_requests=max_requests, daily_budget=daily_budget, rpm=rpm,
                          docs_per_request=docs_per_request)
     typer.echo(json.dumps({**stats.as_dict(), "queue": store.dream_counts()}, indent=2))
