@@ -13926,7 +13926,9 @@
         const agent = headerAgentsById.get(scopeId)
           || headerAgentsById.get(String(scopeId).replace(/^agent:/, ''));
         const did = scopeDid(scopeId);
-        const mems = agent && typeof agent.memories === 'number' ? agent.memories : null;
+        const mems = typeof scope.memory_count === 'number'
+          ? scope.memory_count
+          : (agent && typeof agent.memories === 'number' ? agent.memories : null);
         const passport = agent && (agent.erc8004 || (Array.isArray(agent.erc8004_identities) ? agent.erc8004_identities[0] : null));
         const didClass = agent && agent.did_class ? agent.did_class : (did && did.startsWith('did:integrity:agent:') ? 'SubjectId' : (did ? 'LegacyKeyId' : ''));
         const subtitleParts = [];
@@ -17650,9 +17652,10 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
       const container = document.getElementById('mem-scope-chips-container');
       if (!container) return;
 
+      const plainScope = (s) => String(s || 'shared').replace(/^tenant:[^:]+:/, '');
       const scopeCounts = { all: memories.length };
       memories.forEach(m => {
-        const sc = m.scope || 'shared';
+        const sc = plainScope(m.scope);
         scopeCounts[sc] = (scopeCounts[sc] || 0) + 1;
       });
 
@@ -17696,8 +17699,10 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
 
       selectedEpFilter = epSelect;
 
+      const plainScopeFilter = (s) => String(s || 'shared').replace(/^tenant:[^:]+:/, '');
+
       let filtered = cachedMemories.filter(m => {
-        const matchScope = (selectedScopeFilter === 'all') || (m.scope === selectedScopeFilter);
+        const matchScope = (selectedScopeFilter === 'all') || (plainScopeFilter(m.scope) === plainScopeFilter(selectedScopeFilter));
         const matchEp = (selectedEpFilter === 'all') || ((m.epistemic_class || 'fact').toLowerCase() === selectedEpFilter.toLowerCase());
         const matchStatus = (statusSelect === 'all') || ((m.lifecycle_status || 'active').toLowerCase() === statusSelect.toLowerCase());
         

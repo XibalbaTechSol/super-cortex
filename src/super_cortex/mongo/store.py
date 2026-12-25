@@ -452,8 +452,22 @@ class MongoStore:
         """Mark a memory forgotten."""
         return self.update_memory_status(memory_id, LifecycleStatus.FORGOTTEN)
 
+    @staticmethod
+    def _plain_scope(value: Any) -> str:
+        """Strip the hosted-API ``tenant:<id>:`` prefix from a scope id.
+
+        Tenant-prefixed scopes (``tenant:jacob-v:agent:opencode``) and plain
+        scopes (``agent:opencode``) name the same scope; grouping and
+        filtering must treat them as one, or console counts split by spelling.
+        """
+        return re.sub(r"^tenant:[^:]+:", "", str(value or ""), count=1)
+
     def count_memories_by_scope(self) -> dict[str, int]:
-        """Count memories by metadata scope, falling back to namespace."""
+        """Count memories by metadata scope, falling back to namespace.
+
+        Keys are tenant-normalized (see ``_plain_scope``) so a tenant-prefixed
+        scope record counts the plain-spelled memories of the same scope.
+        """
         counts: dict[str, int] = {}
         cursor = self._memories.find(
             self._ctx.scope_filter(), {"_id": 0, "metadata": 1, "namespace_id": 1}
@@ -461,7 +475,27 @@ class MongoStore:
         for document in cursor:
             metadata = document.get("metadata") or {}
             scope = metadata.get("scope") or document.get("namespace_id") or "shared"
-            counts[scope] = counts.get(scope, 0) + 1
+            plain = self._plain_scope(scope)
+            counts[plain] = counts.get(plain, 0) + 1
+        return counts
+
+    def count_memories_by_agent(self) -> dict[str, int]:
+        """Count memories by ``metadata.agent_id`` over the full collection.
+
+        Aggregation instead of a ``list_memories`` slice: callers counting per
+        agent must not miss agents whose memories fall outside an arbitrary
+        newest-N window, and summary rows flatten ``agent_id`` (no nested
+        ``metadata`` dict to read it from).
+        """
+        counts: dict[str, int] = {}
+        cursor = self._memories.find(
+            self._ctx.scope_filter(), {"_id": 0, "metadata": 1, "agent_id": 1}
+        )
+        for document in cursor:
+            metadata = document.get("metadata") or {}
+            agent = str(metadata.get("agent_id") or document.get("agent_id") or "")
+            if agent:
+                counts[agent] = counts.get(agent, 0) + 1
         return counts
 
     def list_memories(
@@ -495,7 +529,12 @@ class MongoStore:
                     }
                 )
             else:
-                conditions.append({"metadata.scope": scope})
+                # Tenant-prefix normalized: plain and tenant-prefixed spellings
+                # of the same scope match each other's memories.
+                plain = self._plain_scope(scope)
+                conditions.append(
+                    {"metadata.scope": {"$regex": rf"^(tenant:[^:]+:)?{re.escape(plain)}$"}}
+                )
         if tenant_id:
             if include_legacy:
                 conditions.append(
@@ -1649,7 +1688,10 @@ class MongoStore:
                     ]
                 })
             else:
-                conditions.append({"metadata.scope": scope})
+                plain = self._plain_scope(scope)
+                conditions.append(
+                    {"metadata.scope": {"$regex": rf"^(tenant:[^:]+:)?{re.escape(plain)}$"}}
+                )
         if tenant_id:
             if include_legacy:
                 conditions.append({
