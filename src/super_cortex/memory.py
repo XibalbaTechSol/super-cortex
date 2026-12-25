@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from .classifier import classify_epistemic, classify_para, extract_triples
@@ -25,6 +26,16 @@ from .mongo.store import MongoStore as ProvenanceStore
 from .storage_backend import open_store
 
 logger = logging.getLogger(__name__)
+
+_TENANT_PREFIX_RE = re.compile(r"^tenant:[^:]+:")
+
+
+def _strip_tenant_prefix(value: str) -> str:
+    """Namespace/scope names arriving from the hosted API layer carry a
+    ``tenant:<id>:`` prefix for metadata-scope isolation. The store namespace
+    itself is the plain remainder (``tenant:jacob-v:subject-95…`` →
+    ``subject-95…``); the prefix must never become part of a namespace id."""
+    return _TENANT_PREFIX_RE.sub("", value, count=1)
 
 
 class SuperCortex:
@@ -102,14 +113,18 @@ class SuperCortex:
                     )
                 )
 
-        # Map namespace: single-agent scopes use clean identifier
+        # Map namespace: single-agent scopes use clean identifier. Hosted-API
+        # callers pass tenant-prefixed namespace/scope values (metadata-scope
+        # isolation); strip the prefix so the store namespace stays plain.
+        # metadata.scope keeps the prefixed form (set from effective_scope).
         if not namespace:
-            if effective_scope == "shared":
+            plain_scope = _strip_tenant_prefix(effective_scope)
+            if plain_scope == "shared":
                 ns = self.config.shared_namespace
             else:
-                ns = effective_scope.replace(":", "-")
+                ns = plain_scope.replace(":", "-")
         else:
-            ns = namespace
+            ns = _strip_tenant_prefix(namespace)
 
         act = actor or self.config.actor_did
         meta = metadata or {}
@@ -270,16 +285,18 @@ class SuperCortex:
         limit: int = 10,
     ) -> dict[str, Any]:
         """Perform semantic hybrid retrieval via Supermemory Local and attach cryptographic provenance."""
-        # Resolve target namespace from scope or agent
+        # Resolve target namespace from scope or agent (tenant prefixes are
+        # metadata-scope isolation only; the engine namespace stays plain).
         if not namespace:
-            if scope and scope != "all":
-                ns = self.config.shared_namespace if scope == "shared" else scope.replace(":", "-")
+            plain_scope = _strip_tenant_prefix(scope) if scope else None
+            if plain_scope and plain_scope != "all":
+                ns = self.config.shared_namespace if plain_scope == "shared" else plain_scope.replace(":", "-")
             elif agent_id:
                 ns = f"agent-{agent_id}"
             else:
                 ns = self.config.default_namespace
         else:
-            ns = namespace
+            ns = _strip_tenant_prefix(namespace)
 
         # Query Supermemory Local
         search_error: str | None = None

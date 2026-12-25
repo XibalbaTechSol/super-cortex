@@ -99,7 +99,10 @@ def test_hosted_session_and_api_key_happy_path(tmp_path, monkeypatch):
         "metadata": {"tenant_id": "tenant_someone_else"},
     })
     assert resp.status_code == 200, resp.text
-    assert resp.json()["namespace"] == f"tenant:{tenant_id}:muse"
+    # Tenant prefix is metadata-scope isolation only; the store namespace
+    # itself stays plain (regression: tenant-prefixed namespaces were
+    # rejected by the Mongo store scope check on real deployments).
+    assert resp.json()["namespace"] == "muse"
     assert resp.json()["scope"] == f"tenant:{tenant_id}:shared"
     mems = client.get("/api/memories", params={"q": "alpha hosted"}).json()["memories"]
     assert len(mems) == 1

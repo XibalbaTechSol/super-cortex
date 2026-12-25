@@ -110,7 +110,8 @@ def test_mcp_initialize_list_remember_recall_receipt(tmp_path, monkeypatch):
         "agent_did": AGENT_DID, "namespace": "muse", "scope": "shared"})
     assert out["isError"] is False
     data = out["structuredContent"]
-    assert data["namespace"] == f"tenant:{me['tenant_id']}:muse"
+    # Tenant prefix is metadata-scope isolation only; store namespace stays plain.
+    assert data["namespace"] == "muse"
     receipt = data["receipt"]
     assert receipt["agent_did"] == AGENT_DID
     assert receipt["tenant_id"] == me["tenant_id"]
