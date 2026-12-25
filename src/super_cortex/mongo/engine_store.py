@@ -563,7 +563,7 @@ class MongoEngineStore:
             self._scope(namespace),
             {
                 "$set": {"preset": policy.preset, "policy_json": body, "set_at": now, "updated_at": now},
-                "$setOnInsert": {"created_at": now},
+                "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": now},
             },
             upsert=True,
         )
@@ -644,7 +644,7 @@ class MongoEngineStore:
                         "dream_claim_until": None,
                         "raw_dropped": 0,
                     },
-                    "$setOnInsert": {"doc_id": doc_id, "created_at": now},
+                    "$setOnInsert": {"doc_id": doc_id, "schema_version": SCHEMA_VERSION, "created_at": now},
                 },
                 upsert=True,
             )
@@ -1318,6 +1318,7 @@ class MongoEngineStore:
             ),
             {
                 "$setOnInsert": {
+                    "schema_version": SCHEMA_VERSION,
                     "memory_id": memory_id,
                     "doc_id": doc_id,
                     "doc_version": row["version"],
