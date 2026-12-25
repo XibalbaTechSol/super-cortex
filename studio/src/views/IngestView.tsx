@@ -230,6 +230,24 @@ export default function IngestView({
         </div>
       </div>
 
+      <Panel title="Reference: LangSmith-style OTLP endpoint" subtitle="The contract Super-Cortex mirrors — one OTLP/HTTP endpoint per signal, API-key header, project/namespace tagging via resource attributes. Inspiration only: no data leaves to LangSmith.">
+        <pre className="code" tabIndex={0} aria-label="LangSmith OTLP endpoint reference compared with Super-Cortex">{`# Reference (LangSmith)
+POST https://api.smith.langchain.com/otel/v1/traces
+  Content-Type: application/json
+  x-api-key: ls__<api-key>
+  Langsmith-Project: <project-name>
+
+# Super-Cortex equivalent (this console)
+POST https://cortex-managed-pilot.onrender.com/v1/traces
+  Authorization: Bearer <tenant-api-key>
+  X-Cortex-Namespace: agent:<harness-id>
+  # spans classified GenAI → graph memories, redacted pre-persist`}</pre>
+        <p className="stat-hint" style={{ marginTop: 10 }}>
+          Same move, memory-native backend: LangSmith stores runs for tracing; Super-Cortex additionally promotes every
+          span into the bitemporal graph with provenance, so a run's Inputs/Outputs link straight to the memories they created.
+        </p>
+      </Panel>
+
       <Panel title="Recent ingests" subtitle="Accept · partial (some groups rejected at cap) · reject — every outcome auditable in the ledger">
         <TableWrap caption="Recent ingest requests">
           <thead><tr><th scope="col">Endpoint</th><th scope="col">Records</th><th scope="col">Outcome</th><th scope="col">Redactions</th><th scope="col">Latency</th></tr></thead>
