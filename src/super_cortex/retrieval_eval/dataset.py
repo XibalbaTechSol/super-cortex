@@ -100,19 +100,40 @@ Return a JSON array of objects: {"n": <passage number>, "question": "<text>"}.
 """
 
 
-def gemini_generate(prompt: str, api_key: str, model: str = "gemini-2.5-flash", timeout: float = 120.0) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4}}
+AMD_MODEL = "DeepSeek-V4.1-Flash"
+AMD_BASE_URL = "https://api.tokenlab.amd.com/v1"
+
+
+def amd_api_key() -> str:
+    return os.getenv("AMD_TOKENLAB_API_KEY") or os.getenv("TOKENLAB_API_KEY") or ""
+
+
+def amd_generate(prompt: str, api_key: str | None = None, model: str | None = None,
+                 timeout: float = 120.0) -> str:
+    """One chat completion against AMD TokenLab (OpenAI-compatible), with JSON-mode retries."""
+    key = api_key or amd_api_key()
+    if not key:
+        raise RuntimeError("AMD_TOKENLAB_API_KEY (or TOKENLAB_API_KEY) is required to generate queries")
+    base = (os.getenv("TOKENLAB_BASE_URL") or AMD_BASE_URL).rstrip("/")
+    body = {
+        "model": model or os.getenv("SUPER_CORTEX_DREAM_MODEL", AMD_MODEL),
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.4,
+        "response_format": {"type": "json_object"},
+    }
     for attempt in range(6):
-        resp = httpx.post(url, json=body, headers={"x-goog-api-key": api_key}, timeout=timeout)
+        resp = httpx.post(f"{base}/chat/completions", json=body,
+                          headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
         if resp.status_code in (429, 500, 503):
-            time.sleep(min(60, 8 * 2**attempt))  # free tier: back off instead of failing the run
+            time.sleep(min(60, 8 * 2**attempt))  # back off on rate limits instead of failing the run
             continue
         resp.raise_for_status()
-        parts = resp.json()["candidates"][0]["content"]["parts"]
-        return "".join(p.get("text", "") for p in parts)
-    raise RuntimeError("Gemini kept refusing (rate limited); rerun later -- generation resumes")
+        return resp.json()["choices"][0]["message"]["content"]
+    raise RuntimeError("AMD kept refusing (rate limited); rerun later -- generation resumes")
+
+
+# Backwards-compatible alias: the pre-AMD name for the same generation call.
+gemini_generate = amd_generate
 
 
 def generate_queries(
@@ -124,10 +145,10 @@ def generate_queries(
 ) -> list[dict[str, Any]]:
     """Write one known-item query per doc to `out_path` (JSONL), resuming if it exists."""
     if generate is None:
-        key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+        key = amd_api_key()
         if not key:
-            raise RuntimeError("set GEMINI_API_KEY (free tier) to generate queries")
-        generate = lambda prompt: gemini_generate(prompt, key)  # noqa: E731
+            raise RuntimeError("set AMD_TOKENLAB_API_KEY (or TOKENLAB_API_KEY) to generate queries")
+        generate = lambda prompt: amd_generate(prompt, key)  # noqa: E731
     out_path = Path(out_path)
     done: dict[str, dict[str, Any]] = {}
     if out_path.exists():

@@ -8,8 +8,8 @@ counted, so the ungrounded rate is measurable rather than hidden.
 
 The worker is off by default. It runs only when explicitly started (`super-cortex engine dream`,
 or SUPER_CORTEX_DREAMING=on for the server), and it spends from a daily request budget keyed to
-Gemini's quota day (midnight Pacific). The free tier is per Google project, not per key, so other
-processes on the same project draw from the same budget.
+the provider quota day (midnight Pacific). Extraction calls AMD TokenLab (OpenAI-compatible
+chat completions) using the AMD dev credentials.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from .store import MEMORY_KINDS, EngineStore
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "DeepSeek-V4.1-Flash"
 MERGE_SIMILARITY = 0.92      # a new memory this close to an existing one adds evidence instead
 MIN_CONFIDENCE = 0.6         # below this a memory is stored as a candidate, not served
 MIN_INFERENCE_CONFIDENCE = 0.8
@@ -101,6 +101,17 @@ RESPONSE_SCHEMA = {
     },
     "required": ["documents"],
 }
+# The AMD TokenLab endpoint is OpenAI-compatible; it has no Gemini-style responseSchema
+# enforcement, so the prompt carries the output shape.
+AMD_OUTPUT_INSTRUCTION = (
+    "Respond with only a JSON object with a single key \"documents\": an array of entries "
+    "in order D1..Dn, each with keys \"doc\" (the D-number string) and \"memories\" (array of "
+    "memory entries). Each memory entry must have exactly these keys: \"memory\" (the fact "
+    "text; this key is named \"memory\", never \"text\"), \"quote\", \"certainty\" (\"certain\", "
+    "\"likely\" or \"uncertain\"), \"inference\" (true or false), \"kind\" (\"preference\", "
+    "\"rule\", \"goal\", \"decision\", \"event\" or \"fact\"), and \"updates\" (an M-number "
+    "string or null). No other text."
+)
 
 
 class QuotaExhausted(RuntimeError):
@@ -132,42 +143,61 @@ def build_prompt(documents: list[dict[str, Any]], related: list[dict[str, Any]])
     return "\n".join(parts)
 
 
-class GeminiExtractor:
-    """Gemini `generateContent` with a JSON response schema. Free tier only: no billing is assumed."""
+class AMDExtractor:
+    """AMD TokenLab (OpenAI-compatible) extractor: chat completions with a JSON response.
+
+    The endpoint, auth and default model come from the AMD dev credentials
+    (AMD_TOKENLAB_API_KEY / TOKENLAB_API_KEY, TOKENLAB_BASE_URL).
+    """
+
+    DEFAULT_BASE_URL = "https://api.tokenlab.amd.com/v1"
 
     def __init__(self, api_key: str | None = None, model: str | None = None, timeout: float = 120.0):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
+        self.api_key = api_key or os.getenv("AMD_TOKENLAB_API_KEY") or os.getenv("TOKENLAB_API_KEY") or ""
         if not self.api_key:
-            raise RuntimeError("GEMINI_API_KEY is required for dreaming")
+            raise RuntimeError("AMD_TOKENLAB_API_KEY (or TOKENLAB_API_KEY) is required for dreaming")
         self.model = model or os.getenv("SUPER_CORTEX_DREAM_MODEL", DEFAULT_MODEL)
         self.timeout = timeout
+        self.base_url = os.getenv("TOKENLAB_BASE_URL") or self.DEFAULT_BASE_URL
 
     def propose(self, documents: list[dict[str, Any]], related: list[dict[str, Any]]) -> list[dict[str, Any]]:
         import httpx
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        url = f"{self.base_url}/chat/completions"
         payload = {
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": [{"role": "user", "parts": [{"text": build_prompt(documents, related)}]}],
-            "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json",
-                                 "responseSchema": RESPONSE_SCHEMA, "maxOutputTokens": 8192},
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": build_prompt(documents, related) + "\n\n" + AMD_OUTPUT_INSTRUCTION},
+            ],
+            "temperature": 0.1,
         }
         try:
-            response = httpx.post(url, json=payload, headers={"x-goog-api-key": self.api_key}, timeout=self.timeout)
+            response = httpx.post(
+                url, json=payload,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=self.timeout,
+            )
         except httpx.HTTPError as exc:
             raise TransientError(f"{type(exc).__name__}") from exc
         if response.status_code == 429:
-            raise _quota_error(response)
+            raise _http_quota_error(response)
         if response.status_code >= 500:
             raise TransientError(f"HTTP {response.status_code}")
         if response.status_code != 200:
             raise ValueError(f"HTTP {response.status_code}: {response.text[:200]}")
         data = response.json()
         try:
-            text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
-            return flatten_response(json.loads(text))
+            text = data["choices"][0]["message"]["content"]
+            proposals = flatten_response(json.loads(text))
         except (KeyError, IndexError, json.JSONDecodeError) as exc:
             raise ValueError(f"unparseable extraction response: {exc}") from exc
+        # Free-form JSON has no schema enforcement: models improvise key names.
+        # `apply_proposals` reads "memory"; accept the common "text" variant.
+        for proposal in proposals:
+            if not proposal.get("memory") and proposal.get("text"):
+                proposal["memory"] = proposal["text"]
+        return proposals
 
 
 def flatten_response(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -179,19 +209,23 @@ def flatten_response(data: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _quota_error(response: Any) -> QuotaExhausted:
+def _http_quota_error(response: Any) -> QuotaExhausted:
+    """Map an OpenAI-compatible 429 body to QuotaExhausted."""
     per_day, retry_after, ids = False, None, []
     try:
-        for detail in response.json().get("error", {}).get("details", []):
-            for violation in detail.get("violations", []) or []:
-                quota_id = str(violation.get("quotaId", ""))
-                ids.append(f"{quota_id}={violation.get('quotaValue')}")
-                per_day = per_day or "PerDay" in quota_id
-            if "retryDelay" in detail:
-                retry_after = float(str(detail["retryDelay"]).rstrip("s") or 0)
+        body = response.json()
+        error = body.get("error", {}) if isinstance(body, dict) else {}
+        message = str(error.get("message") or body.get("message") or "quota exhausted")
+        ids.append(message)
+        retry = str(error.get("retry_after") or error.get("code") or "")
+        if retry:
+            try:
+                retry_after = float(retry.rstrip("s") or 0) or None
+            except ValueError:
+                pass
     except Exception:  # noqa: BLE001 - a malformed 429 body is still a 429
         pass
-    log.warning("gemini quota refusal: %s", ", ".join(ids) or "no quota details")
+    log.warning("amd quota refusal: %s", ", ".join(ids) or "no quota details")
     return QuotaExhausted("; ".join(ids) or "quota exhausted", per_day, retry_after)
 
 
