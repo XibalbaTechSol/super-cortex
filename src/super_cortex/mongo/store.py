@@ -282,10 +282,16 @@ class MongoStore:
         namespace in scope. The model's placeholder default means "unset" and
         resolves to the store's default namespace; any other value is refused
         rather than silently relocated.
+
+        Hosted-API callers arrive tenant-prefixed (``tenant:<id>:<ns>``) for
+        metadata-scope isolation; the prefix is not part of the namespace id,
+        so it is stripped before the scope check (defense in depth behind the
+        normalization in ``SuperCortex.remember``).
         """
-        if namespace in self._ctx.namespace_ids:
-            return namespace
-        if namespace == _MODEL_DEFAULT_NAMESPACE:
+        plain = re.sub(r"^tenant:[^:]+:", "", namespace, count=1)
+        if plain in self._ctx.namespace_ids:
+            return plain
+        if plain == _MODEL_DEFAULT_NAMESPACE:
             return self._default_namespace
         raise PermissionError(f"namespace {namespace!r} is not in the caller's scope")
 
