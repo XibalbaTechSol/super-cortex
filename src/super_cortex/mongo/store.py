@@ -21,6 +21,7 @@ namespace and read across the context's namespaces.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -29,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 from pymongo.errors import DuplicateKeyError
+
+logger = logging.getLogger(__name__)
 
 from ..merkle import (
     GENESIS_HASH,
@@ -110,6 +113,7 @@ class MongoStore:
         self._providers = db["providers"]
         self._tenants = db["tenants"]
         self._tenant_keys = db["tenant_keys"]
+        self._spans = db["spans"]
         # None = derive from the environment (secrets_at_rest.hosted_mode), like
         # ProvenanceStore. The local fallback key lives next to the SQLite one
         # unless a path is given.
@@ -1653,8 +1657,17 @@ class MongoStore:
         "epistemic_class": "epistemic_class",
         "memory_type": "memory_type",
         "lifecycle_status": "lifecycle_status",
+        "visibility": "visibility",
         "content_hash": "content_hash",
         "namespace": "namespace_id",
+        "tenant_id": "tenant_id",
+        "supersedes_id": "supersedes_id",
+        "salience": "salience",
+        "reinforcement_count": "reinforcement_count",
+        "valid_from": "valid_from",
+        "valid_until": "valid_until",
+        "tx_from": "tx_from",
+        "tx_to": "tx_to",
         "metadata": "metadata",
         "created_at": "created_at",
         "updated_at": "updated_at",
@@ -1989,3 +2002,148 @@ class MongoStore:
         """
         result = self._memories.delete_one(self._ctx.query_filter({"memory_id": memory_id}))
         return result.deleted_count > 0
+
+    # -- v0.7 telemetry spans & ontology collections ----------------------------------------
+
+    _VALID_STEP_KINDS = frozenset({
+        "llm", "tool", "memory", "guardrail", "policy", "a2a", "graph", "human_review"
+    })
+    _VALID_SPAN_STATUSES = frozenset({"ok", "error", "unset"})
+
+    @staticmethod
+    def _normalize_hex_id(raw: Any, *, length: int) -> str:
+        """Normalize arbitrary trace/span identifiers to exact lowercase hex length."""
+        text = str(raw or "").strip().lower()
+        if re.fullmatch(rf"[0-9a-f]{{{length}}}", text):
+            return text
+        if not text:
+            return hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:length]
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:length]
+
+    def insert_span(self, doc: dict[str, Any]) -> dict[str, Any] | None:
+        """Upsert one scrubbed OTel telemetry span into MongoDB ``spans``.
+
+        Honors the ``spans`` ``$jsonSchema`` validator (32-hex ``trace_id``,
+        16-hex ``span_id``, v0.7 ``xb:StepKind`` enum, ISO-8601 ``start_time``).
+        Never conflates ``xb:OtelSpan`` with signed ``xb:ExecutionSpan``.
+        """
+        now = utc_now_iso()
+        raw_step = str(doc.get("step_kind") or "graph").strip().lower()
+        step_kind = raw_step if raw_step in self._VALID_STEP_KINDS else "graph"
+        raw_status = str(doc.get("status") or "unset").strip().lower()
+        status = raw_status if raw_status in self._VALID_SPAN_STATUSES else "unset"
+        start_time = str(doc.get("start_time") or now).strip()
+        if len(start_time) < 20:
+            start_time = now
+        end_time_raw = doc.get("end_time")
+        end_time = str(end_time_raw).strip() if end_time_raw else None
+        if end_time is not None and len(end_time) < 20:
+            end_time = None
+        parent_raw = str(doc.get("parent_span_id") or "").strip()
+        parent_span_id = self._normalize_hex_id(parent_raw, length=16) if parent_raw else None
+        trace_id = self._normalize_hex_id(doc.get("trace_id"), length=32)
+        span_id = self._normalize_hex_id(doc.get("span_id"), length=16)
+        raw_ns = str(doc.get("namespace_id") or self._default_namespace).strip()
+        namespace_id = (
+            raw_ns if raw_ns in self._ctx.namespace_ids else self._default_namespace
+        )
+        tenant_id = str(doc.get("tenant_id") or self._ctx.tenant_id).strip()
+        record: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "tenant_id": tenant_id,
+            "namespace_id": namespace_id,
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "parent_span_id": parent_span_id,
+            "session_id": str(doc["session_id"]) if doc.get("session_id") else None,
+            "run_id": str(doc["run_id"]) if doc.get("run_id") else None,
+            "agent_id": str(doc["agent_id"]) if doc.get("agent_id") else None,
+            "step_kind": step_kind,
+            "name": str(doc.get("name") or "unnamed_span"),
+            "start_time": start_time,
+            "end_time": end_time,
+            "status": status,
+            "attributes": dict(doc.get("attributes") or {}),
+            "created_at": str(doc.get("created_at") or now),
+            "updated_at": now,
+        }
+        try:
+            self._spans.replace_one(
+                {
+                    "tenant_id": tenant_id,
+                    "trace_id": trace_id,
+                    "span_id": span_id,
+                },
+                record,
+                upsert=True,
+            )
+            return {k: v for k, v in record.items() if k != "_id"}
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Span insert skipped for trace=%s span=%s: %s", trace_id, span_id, exc)
+            return None
+
+    def list_spans(
+        self,
+        *,
+        trace_id: str | None = None,
+        agent_id: str | None = None,
+        step_kind: str | None = None,
+        status: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Read tenant-scoped OTel telemetry spans sorted newest-first."""
+        if int(limit) <= 0:
+            return []
+        extra: dict[str, Any] = {}
+        if trace_id:
+            extra["trace_id"] = str(trace_id).strip().lower()
+        if agent_id:
+            extra["agent_id"] = str(agent_id).strip()
+        if step_kind:
+            extra["step_kind"] = str(step_kind).strip().lower()
+        if status:
+            extra["status"] = str(status).strip().lower()
+        try:
+            cursor = (
+                self._spans.find(self._ctx.query_filter(extra or None), {"_id": 0})
+                .sort([("start_time", -1), ("_id", -1)])
+                .limit(int(limit))
+            )
+            return list(cursor)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Span query failed: %s", exc)
+            return []
+
+    def list_v7_ontology_collections(self) -> dict[str, list[dict[str, Any]]]:
+        """Fail-soft read of v0.7 ontology collections scoped by tenant where applicable."""
+        collection_names = (
+            "namespaces",
+            "memory_shares",
+            "publication_records",
+            "agents",
+            "fleet_memberships",
+            "agent_identities",
+            "authority_grants",
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        tenant_id = self._ctx.tenant_id
+        for name in collection_names:
+            try:
+                coll = self._db[name]
+                if name == "agents":
+                    filt: dict[str, Any] = {}
+                elif name == "memory_shares":
+                    filt = {
+                        "$or": [
+                            {"tenant_id": tenant_id},
+                            {"from_tenant_id": tenant_id},
+                            {"recipient_id": tenant_id},
+                        ]
+                    }
+                else:
+                    filt = {"tenant_id": tenant_id}
+                out[name] = list(coll.find(filt, {"_id": 0}).limit(500))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("v0.7 collection read skipped for %s: %s", name, exc)
+                out[name] = []
+        return out

@@ -1,11 +1,13 @@
 """Deterministic secret/PII redaction and OpenTelemetry (OTLP/HTTP) trace & log ingestion for Super-Cortex."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import struct
 import zlib
+from datetime import datetime, timezone
 from typing import Any
 
 # Ordered deterministic secret & PII scrubbing patterns
@@ -502,6 +504,108 @@ def classify_otlp_span(
     }
 
 
+V7_STEP_KINDS: frozenset[str] = frozenset({
+    "llm", "tool", "memory", "guardrail", "policy", "a2a", "graph", "human_review"
+})
+
+
+def _map_role_to_v7_step_kind(role: str, span_name: str, span_attrs: dict[str, Any]) -> str:
+    """Map an OTLP span onto the canonical v0.7 ``xb:StepKind`` enum."""
+    explicit = str(span_attrs.get("cortex.step_kind") or span_attrs.get("xb.step_kind") or "").strip().lower()
+    if explicit in V7_STEP_KINDS:
+        return explicit
+    oi_kind = str(span_attrs.get("openinference.span.kind") or span_attrs.get("traceloop.span.kind") or "").upper().strip()
+    op = str(span_attrs.get("gen_ai.operation.name") or span_attrs.get("llm.request.type") or "").lower().strip()
+    name_low = str(span_name or "").lower()
+    if oi_kind == "GUARDRAIL" or any(k in name_low for k in ("guardrail", "redact", "shacl", "pii")):
+        return "guardrail"
+    if any(k in name_low for k in ("policy", "bcc", "governance", "authorize")):
+        return "policy"
+    if any(k in name_low for k in ("human", "approval", "hitl", "review")):
+        return "human_review"
+    if any(k in name_low for k in ("a2a", "delegate", "handoff")):
+        return "a2a"
+    if oi_kind == "RETRIEVER" or any(k in name_low for k in ("memory", "remember", "retrieve", "recall", "embed")):
+        return "memory"
+    if role == "tool_call" or oi_kind == "TOOL" or op in ("execute_tool", "tool"):
+        return "tool"
+    if role == "thought_trace" or oi_kind == "LLM" or op in ("chat", "text_completion", "completion"):
+        return "llm"
+    return "graph"
+
+
+def _unix_nano_to_iso_utc(raw: Any) -> str | None:
+    if raw in (None, "", 0, "0"):
+        return None
+    try:
+        ns = int(raw)
+        if ns <= 0:
+            return None
+        dt = datetime.fromtimestamp(ns / 1_000_000_000.0, tz=timezone.utc)
+        return dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    except (TypeError, ValueError, OSError):
+        text = str(raw).strip()
+        if len(text) >= 20 and "T" in text:
+            return text
+        return None
+
+
+def _parse_span_timing(span: dict[str, Any]) -> tuple[str, str | None, float | None]:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    raw_start = span.get("startTimeUnixNano") or span.get("start_time_unix_nano") or span.get("start_time")
+    raw_end = span.get("endTimeUnixNano") or span.get("end_time_unix_nano") or span.get("end_time")
+    start_iso = _unix_nano_to_iso_utc(raw_start) or now_iso
+    end_iso = _unix_nano_to_iso_utc(raw_end)
+    duration_ms: float | None = None
+    try:
+        if raw_start not in (None, "", 0, "0") and raw_end not in (None, "", 0, "0"):
+            s_ns = int(raw_start)
+            e_ns = int(raw_end)
+            if e_ns >= s_ns > 0:
+                duration_ms = round((e_ns - s_ns) / 1_000_000.0, 2)
+    except (TypeError, ValueError):
+        pass
+    if duration_ms is None and start_iso and end_iso:
+        try:
+            s_dt = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+            e_dt = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+            diff = (e_dt - s_dt).total_seconds() * 1000.0
+            if diff >= 0:
+                duration_ms = round(diff, 2)
+        except ValueError:
+            pass
+    return start_iso, end_iso, duration_ms
+
+
+def _extract_int_attr(attrs: dict[str, Any], *keys: str) -> int:
+    for key in keys:
+        val = attrs.get(key)
+        if val not in (None, ""):
+            try:
+                return max(0, int(float(val)))
+            except (TypeError, ValueError):
+                continue
+    return 0
+
+
+def _span_status_enum(status_obj: dict[str, Any], span_attrs: dict[str, Any]) -> str:
+    code = str(status_obj.get("code") or "").strip().upper()
+    if code in ("2", "ERROR", "STATUS_CODE_ERROR") or bool(span_attrs.get("tool.error")):
+        return "error"
+    if code in ("1", "OK", "STATUS_CODE_OK"):
+        return "ok"
+    return "unset"
+
+
+def _normalize_otel_hex(raw: str, *, length: int) -> str:
+    low = str(raw or "").strip().lower()
+    if re.fullmatch(rf"[0-9a-f]{{{length}}}", low):
+        return low
+    if not low:
+        return ""
+    return hashlib.sha256(low.encode("utf-8")).hexdigest()[:length]
+
+
 def _format_otlp_title(
     service_name: str,
     span_name: str,
@@ -630,8 +734,9 @@ async def ingest_otlp_traces(
                 parent_span_id = scrub_otlp_text(
                     redactor, span.get("parentSpanId") or span.get("parent_span_id") or "",
                     namespace=scope, max_chars=128)
+                raw_span_attrs = _otlp_attributes_to_dict(span.get("attributes"))
                 span_attrs = scrub_otlp_attributes(
-                    redactor, _otlp_attributes_to_dict(span.get("attributes")),
+                    redactor, raw_span_attrs,
                     namespace=scope)
                 status_obj = span.get("status") or {}
                 if not isinstance(status_obj, dict):
@@ -647,6 +752,21 @@ async def ingest_otlp_traces(
                     cls_info[_field] = scrub_otlp_text(
                         redactor, cls_info.get(_field) or "", namespace=scope, max_chars=1024)
                 role = cls_info["role"]
+                step_kind = _map_role_to_v7_step_kind(role, span_name, span_attrs)
+                start_time_iso, end_time_iso, duration_ms = _parse_span_timing(span)
+                span_status = _span_status_enum(status_obj, span_attrs)
+                tokens_in = _extract_int_attr(
+                    raw_span_attrs,
+                    "gen_ai.usage.input_tokens",
+                    "gen_ai.usage.prompt_tokens",
+                    "llm.token_count.prompt",
+                )
+                tokens_out = _extract_int_attr(
+                    raw_span_attrs,
+                    "gen_ai.usage.output_tokens",
+                    "gen_ai.usage.completion_tokens",
+                    "llm.token_count.completion",
+                )
                 classification_counts[role] = classification_counts.get(role, 0) + 1
                 clean_title = scrub_otlp_text(
                     redactor,
@@ -662,12 +782,13 @@ async def ingest_otlp_traces(
                 joined = " | ".join(summary_parts)
                 summary_text = scrub_otlp_text(redactor, joined, namespace=scope)
 
+                session_id_val = f"otlp_trace_{trace_id[:16]}" if trace_id else None
                 res = await cortex.remember(
                     text=summary_text,
                     epistemic_class=cls_info["epistemic_class"],
                     scope=scope,
                     agent_id=service_name,
-                    session_id=f"otlp_trace_{trace_id[:16]}" if trace_id else None,
+                    session_id=session_id_val,
                     source_origin="otlp:traces",
                     metadata={
                         **({"tenant_id": tenant_id} if tenant_id else {}),
@@ -675,6 +796,14 @@ async def ingest_otlp_traces(
                         "type": node_type,
                         "title": clean_title,
                         "role": role,
+                        "step_kind": step_kind,
+                        "start_time": start_time_iso,
+                        "end_time": end_time_iso,
+                        "duration_ms": duration_ms,
+                        "status": span_status,
+                        "tokens_in": tokens_in,
+                        "tokens_out": tokens_out,
+                        "telemetry_trust": "untrusted_otel_span",
                         "action": cls_info["action"],
                         "target": cls_info["target"],
                         "model": cls_info["model"],
@@ -688,6 +817,40 @@ async def ingest_otlp_traces(
                 )
                 ingested_count += 1
                 mem_id = res.get("memory_id")
+                if store is not None and hasattr(store, "insert_span") and trace_id and span_id:
+                    norm_trace = _normalize_otel_hex(trace_id, length=32)
+                    norm_span = _normalize_otel_hex(span_id, length=16)
+                    norm_parent = _normalize_otel_hex(parent_span_id, length=16) if parent_span_id else None
+                    store.insert_span({
+                        "tenant_id": tenant_id,
+                        "namespace_id": scope,
+                        "trace_id": norm_trace,
+                        "span_id": norm_span,
+                        "parent_span_id": norm_parent,
+                        "session_id": session_id_val,
+                        "agent_id": service_name,
+                        "step_kind": step_kind,
+                        "name": clean_title,
+                        "start_time": start_time_iso,
+                        "end_time": end_time_iso,
+                        "status": span_status,
+                        "attributes": {
+                            **span_attrs,
+                            "cortex.raw_trace_id": trace_id,
+                            "cortex.raw_span_id": span_id,
+                            "cortex.raw_parent_span_id": parent_span_id,
+                            "cortex.span_name": span_name,
+                            "cortex.role": role,
+                            "cortex.service_name": service_name,
+                            "cortex.scope": scope,
+                            "cortex.memory_id": mem_id,
+                            "cortex.duration_ms": duration_ms,
+                            "cortex.tokens_in": tokens_in,
+                            "cortex.tokens_out": tokens_out,
+                            "cortex.model": cls_info["model"],
+                            "cortex.telemetry_trust": "untrusted_otel_span",
+                        },
+                    })
                 event_summary = {
                     "memory_id": mem_id,
                     "title": clean_title,

@@ -1,0 +1,201 @@
+"""Tests for the parallel vNext Super-Cortex UI (/next), v0.7 ontology APIs, and OTEL endpoints."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from starlette.testclient import TestClient
+
+from super_cortex.api import create_app
+from super_cortex.config import SuperCortexConfig
+from super_cortex.managed import ManagedConfig
+
+
+def _make_local_app(tmp_path: Path):
+    cfg = SuperCortexConfig(
+        db_path=tmp_path / "vnext_test.db",
+        supermemory_url="http://127.0.0.1:19999",
+    )
+    m_cfg = ManagedConfig(
+        home=tmp_path / "managed",
+        public_url="http://127.0.0.1:10000",
+        require_auth=False,
+    )
+    return create_app(config=cfg, managed_config=m_cfg)
+
+
+def test_parallel_next_ui_and_zero_cdn(tmp_path: Path) -> None:
+    app = _make_local_app(tmp_path)
+    dist_dir = Path(__file__).resolve().parent.parent / "cortex-ui" / "dist"
+    assert (dist_dir / "index.html").exists(), "cortex-ui/dist/index.html must be built"
+
+    html = (dist_dir / "index.html").read_text(encoding="utf-8")
+    ext_scripts = re.findall(r'<script\b[^>]*\bsrc=["\']https?://[^"\']+["\']', html, flags=re.IGNORECASE)
+    ext_links = re.findall(r'<link\b[^>]*\bhref=["\']https?://[^"\']+["\']', html, flags=re.IGNORECASE)
+    assert ext_scripts == [], f"External script CDNs forbidden: {ext_scripts}"
+    assert ext_links == [], f"External link CDNs forbidden: {ext_links}"
+
+    with TestClient(app) as client:
+        legacy = client.get("/")
+        assert legacy.status_code == 200
+        assert "Super-Cortex" in legacy.text
+
+        nxt = client.get("/next")
+        assert nxt.status_code == 200
+        assert "Super-Cortex Observatory" in nxt.text
+
+        nxt_sub = client.get("/next/timeline")
+        assert nxt_sub.status_code == 200
+        assert "Super-Cortex Observatory" in nxt_sub.text
+
+
+def test_otel_ingest_and_read_apis(tmp_path: Path) -> None:
+    app = _make_local_app(tmp_path)
+    with TestClient(app) as client:
+        trace_id = "0123456789abcdef0123456789abcdef"
+        root_span = "1111111111111111"
+        llm_span = "2222222222222222"
+        mem_span = "3333333333333333"
+        payload = {
+            "resourceSpans": [
+                {
+                    "resource": {
+                        "attributes": [
+                            {"key": "service.name", "value": {"stringValue": "test-agent"}},
+                            {"key": "cortex.scope", "value": {"stringValue": "shared"}},
+                        ]
+                    },
+                    "scopeSpans": [
+                        {
+                            "spans": [
+                                {
+                                    "traceId": trace_id,
+                                    "spanId": root_span,
+                                    "name": "invoke_agent: demo",
+                                    "startTimeUnixNano": "1735123200000000000",
+                                    "endTimeUnixNano": "1735123201000000000",
+                                    "status": {"code": 1, "message": "OK"},
+                                    "attributes": [
+                                        {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}},
+                                    ],
+                                },
+                                {
+                                    "traceId": trace_id,
+                                    "spanId": llm_span,
+                                    "parentSpanId": root_span,
+                                    "name": "chat: claude-sonnet",
+                                    "startTimeUnixNano": "1735123200100000000",
+                                    "endTimeUnixNano": "1735123200500000000",
+                                    "status": {"code": 1, "message": "OK"},
+                                    "attributes": [
+                                        {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+                                        {"key": "gen_ai.request.model", "value": {"stringValue": "claude-sonnet"}},
+                                        {"key": "gen_ai.usage.input_tokens", "value": {"intValue": 120}},
+                                        {"key": "gen_ai.usage.output_tokens", "value": {"intValue": 45}},
+                                    ],
+                                },
+                                {
+                                    "traceId": trace_id,
+                                    "spanId": mem_span,
+                                    "parentSpanId": root_span,
+                                    "name": "memory.retrieve",
+                                    "startTimeUnixNano": "1735123200550000000",
+                                    "endTimeUnixNano": "1735123200700000000",
+                                    "status": {"code": 1, "message": "OK"},
+                                    "attributes": [
+                                        {"key": "cortex.step_kind", "value": {"stringValue": "memory"}},
+                                    ],
+                                },
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+        ing = client.post("/v1/traces", json=payload)
+        assert ing.status_code == 200
+        assert ing.json()["ingested_spans"] == 3
+
+        traces_resp = client.get("/api/otel/traces")
+        assert traces_resp.status_code == 200
+        tr_body = traces_resp.json()
+        assert tr_body["ontology_version"] == "0.7.0"
+        assert tr_body["summary"]["total_traces"] >= 1
+        found = next(t for t in tr_body["traces"] if t["trace_id"] == trace_id)
+        assert found["span_count"] == 3
+        assert found["tokens_in"] == 120
+        assert found["tokens_out"] == 45
+        assert found["step_kinds"].get("llm") == 1
+        assert found["step_kinds"].get("memory") == 1
+
+        detail = client.get(f"/api/otel/traces/{trace_id}")
+        assert detail.status_code == 200
+        d_body = detail.json()
+        assert d_body["span_count"] == 3
+        assert all(s["telemetry_class"] == "xb:OtelSpan" for s in d_body["spans"])
+        assert all(s["untrusted_telemetry"] is True for s in d_body["spans"])
+
+
+def test_v4_graph_thoughts_para_sop_timeline_and_ontology(tmp_path: Path) -> None:
+    app = _make_local_app(tmp_path)
+    with TestClient(app) as client:
+        # Store a memory + a thought
+        mem_res = client.post(
+            "/api/remember",
+            json={
+                "text": "Super-Cortex validates agent memories using SHACL ontology shapes.",
+                "epistemic_class": "rule",
+                "scope": "shared",
+                "metadata": {"title": "SHACL Validation Rule", "memory_type": "procedural", "visibility": "tenant"},
+            },
+        )
+        assert mem_res.status_code == 200
+
+        th_res = client.post(
+            "/api/thoughts",
+            json={
+                "thought_text": "Checking whether xb:Thought remains isolated from facts.",
+                "prompt_context": "Verify v0.7 reasoning projection",
+                "agent_id": "tester",
+                "scope": "agent:tester",
+            },
+        )
+        assert th_res.status_code == 200
+
+        # v4 3D Graph
+        g_resp = client.get("/api/v4/graph?include_thoughts=true&include_telemetry=true")
+        assert g_resp.status_code == 200
+        g_body = g_resp.json()
+        assert g_body["ontology_summary"]["version"] == "0.7.0"
+        assert g_body["ontology_summary"]["thought_count"] >= 1
+        assert "para_counts" in g_body["ontology_summary"]
+
+        mem_nodes = [n for n in g_body["nodes"] if n["node_kind"] == "memory"]
+        assert len(mem_nodes) >= 1
+        m0 = mem_nodes[0]
+        for key in ("memory_type", "epistemic_class", "lifecycle_status", "visibility", "bitemporal", "posConstellation", "posStrata", "posBitemporal", "para_category", "triples"):
+            assert key in m0, f"missing v0.7/graph key: {key}"
+
+        thought_nodes = [n for n in g_body["nodes"] if n["node_kind"] == "thought"]
+        assert len(thought_nodes) >= 1
+        assert thought_nodes[0]["ontology_class"] == "xb:Thought"
+        assert thought_nodes[0]["memory_type"] == "thought"
+        assert thought_nodes[0]["is_telemetry"] is False
+
+        # Timeline feed
+        tl_resp = client.get("/api/timeline/feed")
+        assert tl_resp.status_code == 200
+        tl_body = tl_resp.json()
+        assert len(tl_body["density_buckets"]) == 32
+        assert len(tl_body["thoughts"]) >= 1
+        assert len(tl_body["memories"]) >= 1
+
+        # Ontology overview
+        ov_resp = client.get("/api/ontology/overview")
+        assert ov_resp.status_code == 200
+        ov_body = ov_resp.json()
+        assert ov_body["version"] == "0.7.0"
+        assert ov_body["thought_count"] >= 1
+        assert "para_counts" in ov_body
+        assert "evidence_vs_telemetry" in ov_body
