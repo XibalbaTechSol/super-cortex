@@ -66,6 +66,14 @@ export function Graph3DView({
   const [paraFilter, setParaFilter] = useState<string>("");
   const [manifoldCoords, setManifoldCoords] = useState<Record<string, [number, number, number]>>({});
   const [busyDelete, setBusyDelete] = useState(false);
+  const [lens, setLens] = useState<string>("");
+  const [lensInfo, setLensInfo] = useState<string | null>(null);
+  const [nodeActionResult, setNodeActionResult] = useState<string | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [newNodeTitle, setNewNodeTitle] = useState("");
+  const [relSub, setRelSub] = useState("");
+  const [relPred, setRelPred] = useState("relates_to");
+  const [relObj, setRelObj] = useState("");
 
   // Pull spectral action manifold coordinates lazily when switching to manifold layout
   useEffect(() => {
@@ -130,6 +138,23 @@ export function Graph3DView({
     if (!selectedId || !data) return null;
     return data.nodes.find((n) => n.id === selectedId) || null;
   }, [data, selectedId]);
+
+  const handleLensChange = async (nextLens: string) => {
+    setLens(nextLens);
+    if (!nextLens) {
+      setLensInfo(null);
+      return;
+    }
+    try {
+      const res = await api.v3GraphLens(nextLens, scope === "all" ? "shared" : scope, 180);
+      const count = Array.isArray((res as Record<string, unknown>).nodes)
+        ? ((res as Record<string, unknown>).nodes as unknown[]).length
+        : 0;
+      setLensInfo(`Lens ${nextLens}: ${count} projected node(s)`);
+    } catch {
+      setLensInfo(`Lens ${nextLens} unavailable`);
+    }
+  };
 
   const handleForget = async (id: string) => {
     setBusyDelete(true);
@@ -200,10 +225,70 @@ export function Graph3DView({
           <List size={12} /> {listMode ? "3D View" : "List View"}
         </button>
 
+        <select
+          className="select"
+          value={lens}
+          onChange={(e) => handleLensChange(e.target.value)}
+          aria-label="v3 Graph Lens"
+        >
+          <option value="">Lens: Default</option>
+          <option value="zep_sop">Lens: Zep SOP</option>
+          <option value="sae_mechanistic">Lens: SAE Mechanistic</option>
+          <option value="spectral_gsp">Lens: Spectral GSP</option>
+          <option value="path_governance">Lens: Path Governance</option>
+          <option value="action_manifold">Lens: Action Manifold</option>
+          <option value="union">Lens: Union</option>
+        </select>
+
+        <button className="btn btn-sm" onClick={() => setComposerOpen((v) => !v)}>
+          + Node / Rel
+        </button>
+
         <span className="badge mono">
           {filteredNodes.length} nodes · {filteredLinks.length} links
         </span>
+        {lensInfo && <span className="badge badge-violet">{lensInfo}</span>}
       </div>
+
+      {composerOpen && (
+        <div className="glass-panel" style={{ position: "absolute", top: 62, left: 14, width: 320, padding: 12, zIndex: 20, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span className="section-label">Create Node / Relation</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setComposerOpen(false)}><X size={12} /></button>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input className="input" style={{ flex: 1 }} placeholder="Node title…" value={newNodeTitle} onChange={(e) => setNewNodeTitle(e.target.value)} />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!newNodeTitle.trim()}
+              onClick={async () => {
+                await api.createNode({ title: newNodeTitle.trim(), content: newNodeTitle.trim(), scope: scope === "all" ? "shared" : scope }).catch(() => {});
+                setNewNodeTitle("");
+                onRefresh();
+              }}
+            >
+              Add
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <input className="input" placeholder="Subject" value={relSub} onChange={(e) => setRelSub(e.target.value)} />
+            <input className="input" placeholder="Predicate" value={relPred} onChange={(e) => setRelPred(e.target.value)} />
+            <input className="input" placeholder="Object" value={relObj} onChange={(e) => setRelObj(e.target.value)} />
+            <button
+              className="btn btn-sm"
+              disabled={!relSub.trim() || !relObj.trim()}
+              onClick={async () => {
+                await api.createRelation({ subject: relSub.trim(), predicate: relPred.trim() || "relates_to", object: relObj.trim() }).catch(() => {});
+                setRelSub("");
+                setRelObj("");
+                onRefresh();
+              }}
+            >
+              Add Relation
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main canvas or accessible table fallback */}
       {!listMode ? (
@@ -485,16 +570,51 @@ export function Graph3DView({
               <button className="btn btn-sm" onClick={onOpenTimeline}>
                 <Clock size={12} /> View in Timeline
               </button>
+              <button
+                className="btn btn-sm"
+                onClick={async () => {
+                  const res = await api.tmsJustification(selectedNode.id).catch((e) => ({ error: String(e) }));
+                  setNodeActionResult(JSON.stringify(res, null, 2).slice(0, 500));
+                }}
+              >
+                JTMS Justify
+              </button>
+              <button
+                className="btn btn-sm"
+                onClick={async () => {
+                  const res = await api.causalTrace({ mode: "root_cause", target_id: selectedNode.id, max_depth: 5 }).catch((e) => ({ error: String(e) }));
+                  setNodeActionResult(JSON.stringify(res, null, 2).slice(0, 500));
+                }}
+              >
+                Causal Trace
+              </button>
               {(selectedNode.node_kind === "memory" || selectedNode.is_telemetry) && (
-                <button
-                  className="btn btn-sm btn-danger"
-                  disabled={busyDelete}
-                  onClick={() => handleForget(selectedNode.id)}
-                >
-                  <Trash2 size={12} /> Forget
-                </button>
+                <>
+                  <button
+                    className="btn btn-sm"
+                    onClick={async () => {
+                      const res = await api.tmsInvalidate(selectedNode.id).catch((e) => ({ error: String(e) }));
+                      setNodeActionResult(JSON.stringify(res, null, 2).slice(0, 400));
+                      onRefresh();
+                    }}
+                  >
+                    Invalidate
+                  </button>
+                  <button
+                    className="btn btn-sm btn-danger"
+                    disabled={busyDelete}
+                    onClick={() => handleForget(selectedNode.id)}
+                  >
+                    <Trash2 size={12} /> Forget
+                  </button>
+                </>
               )}
             </div>
+            {nodeActionResult && (
+              <pre className="mono panel" style={{ margin: 0, padding: 8, fontSize: 10.5, maxHeight: 160, overflowY: "auto" }}>
+                {nodeActionResult}
+              </pre>
+            )}
           </div>
         </aside>
       )}

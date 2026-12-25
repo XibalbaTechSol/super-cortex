@@ -25,6 +25,9 @@ export function TimelineView({ scope, onOpenNodeInGraph, onOpenTrace }: Props) {
     created_at?: string;
   }>>([]);
   const [proofResult, setProofResult] = useState<Record<string, unknown> | null>(null);
+  const [actionsList, setActionsList] = useState<Array<Record<string, unknown>>>([]);
+  const [showActions, setShowActions] = useState(false);
+  const [sessionMsg, setSessionMsg] = useState<string | null>(null);
 
   const pctToIso = useCallback(
     (pct: number): string | undefined => {
@@ -106,11 +109,45 @@ export function TimelineView({ scope, onOpenNodeInGraph, onOpenTrace }: Props) {
           <button className="btn btn-sm" onClick={() => { setBrushPct(100); setTxPct(100); setTxEnabled(false); setPlaying(false); }}>
             Jump to Now
           </button>
+          <button
+            className="btn btn-sm"
+            onClick={async () => {
+              const next = !showActions;
+              setShowActions(next);
+              if (next) {
+                const res = await api.actions({ limit: 80 }).catch(() => ({ action_count: 0, actions: [] }));
+                setActionsList(res.actions || []);
+              }
+            }}
+          >
+            {showActions ? "Hide Actions" : "Actions Log"}
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={async () => {
+              const res = await api.importLocalSessions().catch((e) => ({ error: String(e) }));
+              setSessionMsg(`Import: ${JSON.stringify(res).slice(0, 140)}`);
+              load();
+            }}
+          >
+            Import Local
+          </button>
           <button className="btn btn-sm" onClick={load}>
             <RefreshCw size={12} />
           </button>
         </div>
       </div>
+      {sessionMsg && <div className="badge badge-info" style={{ width: "fit-content" }}>{sessionMsg}</div>}
+      {showActions && (
+        <div className="panel" style={{ padding: 12, maxHeight: 200, overflowY: "auto" }}>
+          <div className="section-label" style={{ marginBottom: 6 }}>Chronological Actions ({actionsList.length})</div>
+          {actionsList.slice(0, 25).map((a, idx) => (
+            <div key={idx} className="mono" style={{ fontSize: 11, borderBottom: "1px solid rgba(148,163,184,0.08)", padding: "3px 0" }}>
+              {String(a.tool_name || a.name || a.action || "action")} · {String(a.session_id || "")} · {String(a.created_at || "")}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Density Brush + Dual Bitemporal Scrubbers */}
       <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -253,7 +290,7 @@ export function TimelineView({ scope, onOpenNodeInGraph, onOpenTrace }: Props) {
                 <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
                   agent: {s.agent_id || "—"}
                 </div>
-                <div style={{ marginTop: 6, display: "flex", gap: 6 }}>
+                <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 6 }}>
                   <button
                     className="btn btn-sm"
                     onClick={(e) => {
@@ -262,6 +299,26 @@ export function TimelineView({ scope, onOpenNodeInGraph, onOpenTrace }: Props) {
                     }}
                   >
                     <ShieldCheck size={12} /> Verify Merkle Proof
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      const res = await api.sessionRebuild(s.session_id).catch((err) => ({ error: String(err) }));
+                      setProofResult(res);
+                    }}
+                  >
+                    Rebuild
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      const res = await api.sessionCausal(s.session_id).catch((err) => ({ error: String(err) }));
+                      setProofResult(res);
+                    }}
+                  >
+                    Causal
                   </button>
                 </div>
               </div>

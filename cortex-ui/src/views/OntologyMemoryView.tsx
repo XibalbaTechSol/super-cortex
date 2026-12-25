@@ -23,11 +23,22 @@ interface Props {
 }
 
 export function OntologyMemoryView({ graphData, onRefresh, onOpenNodeInGraph, onOpenCreate }: Props) {
-  const [tab, setTab] = useState<"agents" | "ledger" | "matrix">("agents");
+  const [tab, setTab] = useState<"agents" | "ledger" | "matrix" | "profile">("agents");
   const [overview, setOverview] = useState<OntologyOverviewResponse | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string>("all");
   const [agentSubTab, setAgentSubTab] = useState<"memories" | "thoughts">("memories");
-  const [contradictions, setContradictions] = useState<number>(0);
+  const [contradictions, setContradictions] = useState<number | null>(null);
+  const [contraList, setContraList] = useState<Array<Record<string, unknown>>>([]);
+  const [scanningContra, setScanningContra] = useState(false);
+  const [profileData, setProfileData] = useState<Record<string, unknown> | null>(null);
+  const [showRegister, setShowRegister] = useState(false);
+  const [regAgentId, setRegAgentId] = useState("");
+  const [regName, setRegName] = useState("");
+  const [regDid, setRegDid] = useState("");
+  const [newScopeId, setNewScopeId] = useState("");
+  const [newScopeName, setNewScopeName] = useState("");
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Ledger filters
   const [q, setQ] = useState("");
@@ -38,21 +49,39 @@ export function OntologyMemoryView({ graphData, onRefresh, onOpenNodeInGraph, on
   const [paraFilter, setParaFilter] = useState("");
 
   const load = useCallback(async () => {
+    setLoadingOverview(true);
     try {
-      const [ov, ct] = await Promise.all([
-        api.ontologyOverview(),
-        api.contradictions().catch(() => ({ count: 0, status: "unknown", contradictions: [] })),
-      ]);
+      const ov = await api.ontologyOverview();
       setOverview(ov);
-      setContradictions(ct.count || 0);
     } catch {
       // handled by shell
+    } finally {
+      setLoadingOverview(false);
     }
   }, []);
+
+  const scanContradictions = async () => {
+    setScanningContra(true);
+    try {
+      const ct = await api.contradictions();
+      setContradictions(ct.count || 0);
+      setContraList(ct.contradictions || []);
+    } catch {
+      setContradictions(0);
+    } finally {
+      setScanningContra(false);
+    }
+  };
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (tab === "profile" && !profileData) {
+      api.profile().then((p) => setProfileData(p)).catch(() => setProfileData({}));
+    }
+  }, [tab, profileData]);
 
   const agents: FleetAgent[] = overview?.identity.agents || graphData?.agents || [];
 
@@ -141,7 +170,16 @@ export function OntologyMemoryView({ graphData, onRefresh, onOpenNodeInGraph, on
             <button className={`tab-btn ${tab === "matrix" ? "active" : ""}`} onClick={() => setTab("matrix")}>
               Containment &amp; Axes
             </button>
+            <button className={`tab-btn ${tab === "profile" ? "active" : ""}`} onClick={() => setTab("profile")}>
+              Profile
+            </button>
           </div>
+          <button className="btn btn-sm" onClick={() => setShowRegister((v) => !v)}>
+            + Agent / Scope
+          </button>
+          <button className="btn btn-sm" disabled={scanningContra} onClick={scanContradictions}>
+            {scanningContra ? "Scanning…" : "Scan Contradictions"}
+          </button>
           <button className="btn btn-sm" onClick={() => onOpenCreate("thought")}>
             <Plus size={12} /> Thought
           </button>
@@ -185,9 +223,71 @@ export function OntologyMemoryView({ graphData, onRefresh, onOpenNodeInGraph, on
         </div>
       </div>
 
-      {contradictions > 0 && (
-        <div className="badge badge-err" style={{ width: "fit-content", padding: "6px 12px" }}>
-          <AlertTriangle size={13} /> {contradictions} active contradiction(s) detected across memories
+      {loadingOverview && (
+        <div className="badge badge-info" style={{ width: "fit-content" }}>Loading v0.7 ontology metrics from MongoDB…</div>
+      )}
+      {statusMsg && (
+        <div className="badge badge-ok" style={{ width: "fit-content" }}>{statusMsg}</div>
+      )}
+      {showRegister && (
+        <div className="panel" style={{ padding: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="section-label">Register v0.7 Agent</span>
+            <input className="input" placeholder="agent_id" value={regAgentId} onChange={(e) => setRegAgentId(e.target.value)} />
+            <input className="input" placeholder="Display Name" value={regName} onChange={(e) => setRegName(e.target.value)} />
+            <input className="input mono" placeholder="DID (did:integrity:agent:...)" value={regDid} onChange={(e) => setRegDid(e.target.value)} />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!regAgentId.trim() || !regName.trim()}
+              onClick={async () => {
+                const res = await api.registerAgent({ agent_id: regAgentId.trim(), name: regName.trim(), did: regDid.trim() || undefined }).catch((e) => ({ error: String(e) }));
+                setStatusMsg(`Register agent: ${JSON.stringify(res).slice(0, 140)}`);
+                setRegAgentId(""); setRegName(""); setRegDid("");
+                load(); onRefresh();
+              }}
+            >
+              Register Agent
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="section-label">Create Namespace / Scope</span>
+            <input className="input" placeholder="scope_id (e.g. project:alpha)" value={newScopeId} onChange={(e) => setNewScopeId(e.target.value)} />
+            <input className="input" placeholder="Scope Name" value={newScopeName} onChange={(e) => setNewScopeName(e.target.value)} />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!newScopeId.trim() || !newScopeName.trim()}
+              onClick={async () => {
+                const res = await api.createScope({ scope_id: newScopeId.trim(), name: newScopeName.trim() }).catch((e) => ({ error: String(e) }));
+                setStatusMsg(`Create scope: ${JSON.stringify(res).slice(0, 140)}`);
+                setNewScopeId(""); setNewScopeName("");
+                load(); onRefresh();
+              }}
+            >
+              Create Scope
+            </button>
+          </div>
+        </div>
+      )}
+
+      {contradictions !== null && contradictions > 0 && (
+        <div className="panel" style={{ padding: 10, borderColor: "rgba(239,68,68,0.4)", display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="badge badge-err" style={{ width: "fit-content" }}>
+            <AlertTriangle size={13} /> {contradictions} active contradiction(s) detected across memories
+          </div>
+          {contraList.slice(0, 3).map((c, idx) => (
+            <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 11 }}>
+              <span className="mono">{JSON.stringify(c).slice(0, 120)}</span>
+              <button
+                className="btn btn-sm"
+                onClick={async () => {
+                  await api.resolveContradiction({ action: "keep_winner", winner_id: c.memory_a_id || c.winner_id, loser_id: c.memory_b_id || c.loser_id }).catch(() => {});
+                  scanContradictions();
+                }}
+              >
+                Resolve
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -470,6 +570,15 @@ export function OntologyMemoryView({ graphData, onRefresh, onOpenNodeInGraph, on
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {tab === "profile" && (
+        <div className="panel" style={{ padding: 14 }}>
+          <div className="section-label" style={{ marginBottom: 8 }}>Synthesized Cognitive Profile (/api/profile)</div>
+          <pre className="mono" style={{ margin: 0, fontSize: 11, maxHeight: 420, overflowY: "auto" }}>
+            {JSON.stringify(profileData || { status: "loading" }, null, 2)}
+          </pre>
         </div>
       )}
     </div>

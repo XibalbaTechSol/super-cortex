@@ -6,8 +6,11 @@ import {
   Clock,
   ExternalLink,
   LogOut,
+  Plug,
   Plus,
   Search,
+  Settings,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { api, AuthRequiredError } from "./lib/api";
@@ -21,6 +24,9 @@ import { OtelView } from "./views/OtelView";
 import { TimelineView } from "./views/TimelineView";
 import { OntologyMemoryView } from "./views/OntologyMemoryView";
 import { InferenceView } from "./views/InferenceView";
+import { ConnectorsView } from "./views/ConnectorsView";
+import { GovernanceView } from "./views/GovernanceView";
+import { SettingsView } from "./views/SettingsView";
 
 function readHashView(): AppView {
   const h = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
@@ -28,6 +34,9 @@ function readHashView(): AppView {
   if (h === "timeline") return "timeline";
   if (h === "ontology" || h === "agents" || h === "memories") return "ontology";
   if (h === "inference" || h === "sop" || h === "para") return "inference";
+  if (h === "connectors" || h === "ingest") return "connectors";
+  if (h === "governance" || h === "audit" || h === "workflows" || h === "analytics") return "governance";
+  if (h === "settings" || h === "mcp" || h === "keys") return "settings";
   return "graph";
 }
 
@@ -45,6 +54,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<"memory" | "thought">("memory");
+  const [syncing, setSyncing] = useState(false);
 
   const navigate = useCallback((next: AppView) => {
     setView(next);
@@ -72,6 +82,7 @@ export function App() {
   }, []);
 
   const loadAll = useCallback(async () => {
+    setSyncing(true);
     try {
       const [meRes, stRes, gRes, trRes] = await Promise.all([
         api.me().catch(() => null),
@@ -93,6 +104,8 @@ export function App() {
       if (err instanceof AuthRequiredError) {
         setAuthRequired(true);
       }
+    } finally {
+      setSyncing(false);
     }
   }, [scope]);
 
@@ -127,6 +140,9 @@ export function App() {
             { id: "timeline", label: "Timeline", icon: Clock },
             { id: "ontology", label: "Ontology", icon: Bot },
             { id: "inference", label: "Inference", icon: Sparkles },
+            { id: "connectors", label: "Ingest", icon: Plug },
+            { id: "governance", label: "Govern", icon: ShieldCheck },
+            { id: "settings", label: "Settings", icon: Settings },
           ] as const
         ).map((item) => (
           <button
@@ -183,6 +199,7 @@ export function App() {
         </div>
 
         <div className="topbar-right">
+          {syncing && <span className="badge badge-info">Syncing…</span>}
           <button
             className="btn btn-sm"
             onClick={() => setLiveEnabled((v) => !v)}
@@ -280,6 +297,15 @@ export function App() {
         )}
         {view === "inference" && (
           <InferenceView scope={scope} onGraphChanged={loadAll} />
+        )}
+        {view === "connectors" && (
+          <ConnectorsView scope={scope} onDataChanged={loadAll} />
+        )}
+        {view === "governance" && (
+          <GovernanceView scope={scope} />
+        )}
+        {view === "settings" && (
+          <SettingsView onDataChanged={loadAll} />
         )}
       </main>
 

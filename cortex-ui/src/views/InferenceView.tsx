@@ -34,6 +34,16 @@ export function InferenceView({ scope, onGraphChanged }: Props) {
   const [contextMd, setContextMd] = useState<string>("");
   const [contextStats, setContextStats] = useState<{ elapsed_ms: number; estimated_tokens: number; rules_count: number; triples_count: number } | null>(null);
 
+  // Parity: Add provider, Graph Agent Chat, Hierarchical GraphRAG & Path Governance
+  const [newProvName, setNewProvName] = useState("");
+  const [newProvType, setNewProvType] = useState("openai");
+  const [newProvModel, setNewProvModel] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [chatHistory, setChatHistory] = useState<Array<{ role: string; content: string }>>([]);
+  const [govAction, setGovAction] = useState("read_memory");
+  const [govResult, setGovResult] = useState<string>("");
+  const [spectralResult, setSpectralResult] = useState<string>("");
+
   const loadProviders = useCallback(async () => {
     try {
       const res = await api.providers();
@@ -232,6 +242,29 @@ export function InferenceView({ scope, onGraphChanged }: Props) {
             </div>
           ))}
         </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, paddingTop: 4 }}>
+          <input className="input" style={{ width: 170 }} placeholder="New provider name" value={newProvName} onChange={(e) => setNewProvName(e.target.value)} />
+          <select className="select" value={newProvType} onChange={(e) => setNewProvType(e.target.value)}>
+            <option value="openai">openai</option>
+            <option value="anthropic">anthropic</option>
+            <option value="gemini">gemini</option>
+            <option value="ollama">ollama</option>
+            <option value="groq">groq</option>
+            <option value="custom">custom</option>
+          </select>
+          <input className="input" style={{ width: 170 }} placeholder="Default model" value={newProvModel} onChange={(e) => setNewProvModel(e.target.value)} />
+          <button
+            className="btn btn-sm"
+            disabled={!newProvName.trim()}
+            onClick={async () => {
+              await api.saveProvider({ name: newProvName.trim(), provider_type: newProvType, default_model: newProvModel.trim() || undefined }).catch(() => {});
+              setNewProvName(""); setNewProvModel("");
+              loadProviders();
+            }}
+          >
+            + Add Provider
+          </button>
+        </div>
       </div>
 
       {backfillMsg && (
@@ -363,6 +396,77 @@ export function InferenceView({ scope, onGraphChanged }: Props) {
               </button>
             </>
           )}
+        </div>
+      </div>
+
+      {/* Graph AI Agent Chat + Spectral/Zep/Path Governance */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <span className="section-label">Graph AI Agent Chat</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 190, overflowY: "auto" }}>
+            {chatHistory.length === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Ask the Graph AI Agent about patterns, clusters, or memories.</div>
+            ) : (
+              chatHistory.map((m, i) => (
+                <div key={i} className="panel" style={{ padding: 7, fontSize: 11.5 }}>
+                  <strong style={{ color: m.role === "user" ? "var(--accent)" : "#6ee7b7" }}>{m.role}:</strong> {m.content}
+                </div>
+              ))
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input className="input" style={{ flex: 1 }} placeholder="Ask Graph AI Agent…" value={chatInput} onChange={(e) => setChatInput(e.target.value)} />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!chatInput.trim() || busy !== null}
+              onClick={async () => {
+                const msg = chatInput.trim();
+                setChatInput("");
+                setBusy("chat");
+                try {
+                  const res = await api.graphAgentChat(msg, scope, chatHistory);
+                  const reply = String(res.reply || res.response || res.answer || JSON.stringify(res));
+                  setChatHistory((prev) => [...prev, { role: "user", content: msg }, { role: "assistant", content: reply.slice(0, 600) }]);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              Send
+            </button>
+          </div>
+        </div>
+
+        <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <span className="section-label">Hierarchical GraphRAG, Spectral GSP &amp; Path Governance</span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <input className="input" style={{ flex: 1 }} value={govAction} onChange={(e) => setGovAction(e.target.value)} placeholder="Proposed action" />
+            <button
+              className="btn btn-sm"
+              onClick={async () => {
+                const res = await api.v3EvaluatePath({
+                  agent_id: "cortex-ui",
+                  scope: scope === "all" ? "shared" : scope,
+                  partial_path: [],
+                  proposed_action: { action: govAction },
+                }).catch((e) => ({ error: String(e) }));
+                setGovResult(JSON.stringify(res, null, 2));
+              }}
+            >
+              Evaluate Path
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={async () => {
+                const res = await api.v3SpectralReason(scope === "all" ? "shared" : scope).catch((e) => ({ error: String(e) }));
+                setSpectralResult(JSON.stringify(res, null, 2).slice(0, 600));
+              }}
+            >
+              Spectral Reason
+            </button>
+          </div>
+          {govResult && <pre className="mono panel" style={{ margin: 0, padding: 8, fontSize: 10.5, maxHeight: 110, overflowY: "auto" }}>{govResult}</pre>}
+          {spectralResult && <pre className="mono panel" style={{ margin: 0, padding: 8, fontSize: 10.5, maxHeight: 110, overflowY: "auto" }}>{spectralResult}</pre>}
         </div>
       </div>
     </div>

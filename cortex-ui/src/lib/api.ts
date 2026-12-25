@@ -363,4 +363,226 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  // --- Full Feature Parity Endpoints ---
+  // Graph nodes, relations, lenses, causal chains & JTMS
+  createNode: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/nodes", { method: "POST", body: JSON.stringify(body) }),
+  updateNode: (nodeId: string, body: Record<string, unknown>) =>
+    req<Record<string, unknown>>(`/api/nodes/${encodeURIComponent(nodeId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteNode: (nodeId: string) =>
+    req<Record<string, unknown>>(`/api/nodes/${encodeURIComponent(nodeId)}`, { method: "DELETE" }),
+  createRelation: (body: { subject: string; predicate: string; object: string; confidence?: number }) =>
+    req<Record<string, unknown>>("/api/relations", { method: "POST", body: JSON.stringify(body) }),
+  deleteRelation: (relationId: string) =>
+    req<Record<string, unknown>>(`/api/relations/${encodeURIComponent(relationId)}`, { method: "DELETE" }),
+  v3GraphLens: (lens: string, namespace = "shared", limit = 250) =>
+    req<Record<string, unknown>>(`/api/v3/graph/lens${qs({ lens, namespace, limit })}`),
+  causalChains: (limit = 12) =>
+    req<Record<string, unknown>>(`/api/causal/chains${qs({ limit })}`),
+  causalTrace: (body: { mode: string; source_id?: string; target_id?: string; max_depth?: number }) =>
+    req<Record<string, unknown>>("/api/causal/trace", { method: "POST", body: JSON.stringify(body) }),
+  tmsJustification: (memoryId: string) =>
+    req<Record<string, unknown>>(`/api/tms/justification${qs({ memory_id: memoryId })}`),
+  tmsInvalidate: (rootId: string, action = "contradicted", applyUpdates = false) =>
+    req<Record<string, unknown>>("/api/tms/invalidate", {
+      method: "POST",
+      body: JSON.stringify({ root_id: rootId, action, apply_updates: applyUpdates }),
+    }),
+
+  // Timeline & Sessions parity
+  actions: (params: { session_id?: string; scope_id?: string; limit?: number }) =>
+    req<{ action_count: number; actions: Array<Record<string, unknown>> }>(`/api/actions${qs(params)}`),
+  sessionRebuild: (sessionId: string) =>
+    req<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(sessionId)}/rebuild`),
+  sessionCausal: (sessionId: string) =>
+    req<Record<string, unknown>>(`/api/sessions/${encodeURIComponent(sessionId)}/causal`),
+  importLocalSessions: () =>
+    req<Record<string, unknown>>("/api/sessions/import", { method: "POST" }),
+
+  // Ontology, Agents, Scopes, Profile, Contradictions & Demo
+  registerAgent: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/agents", { method: "POST", body: JSON.stringify(body) }),
+  createScope: (body: { scope_id: string; name: string; scope_type?: string; agent_id?: string; description?: string }) =>
+    req<Record<string, unknown>>("/api/scopes", { method: "POST", body: JSON.stringify(body) }),
+  profile: (namespace?: string) =>
+    req<Record<string, unknown>>(`/api/profile${qs({ namespace })}`),
+  resolveContradiction: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/contradictions/resolve", { method: "POST", body: JSON.stringify(body) }),
+  demoSeed: () =>
+    req<Record<string, unknown>>("/api/demo/seed", { method: "POST" }),
+
+  // Providers, Chat, GraphRAG, Spectral, Zep & Path Governance
+  deleteProvider: (providerId: string) =>
+    req<Record<string, unknown>>(`/api/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" }),
+  chat: (message: string, scope = "all", history: Array<{ role: string; content: string }> = []) =>
+    req<Record<string, unknown>>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ message, scope, history }),
+    }),
+  graphAgentPatterns: (scope = "all", q = "") =>
+    req<Record<string, unknown>>(`/api/graph/agent/patterns${qs({ scope, q })}`),
+  graphragCommunities: () =>
+    req<Record<string, unknown>>("/api/graphrag/communities"),
+  graphragQuery: (query: string, scope = "all") =>
+    req<Record<string, unknown>>("/api/graphrag/query", {
+      method: "POST",
+      body: JSON.stringify({ query, scope }),
+    }),
+  v3SpectralReason: (namespace = "shared") =>
+    req<Record<string, unknown>>(`/api/v3/spectral/reason${qs({ namespace })}`),
+  v3ZepSearch: (query: string, namespace = "shared", top_k = 10) =>
+    req<Record<string, unknown>>("/api/v3/zep/search", {
+      method: "POST",
+      body: JSON.stringify({ query, namespace, top_k }),
+    }),
+  v3EvaluatePath: (body: { agent_id: string; partial_path: Array<Record<string, unknown>>; proposed_action: Record<string, unknown>; scope?: string }) =>
+    req<Record<string, unknown>>("/api/v3/governance/evaluate-path", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  // Connectors Hub
+  connectors: () => req<Record<string, unknown>>("/api/connectors"),
+  connectorsHistory: () => req<Record<string, unknown>>("/api/connectors/history"),
+  ingestUrl: (url: string, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/url", {
+      method: "POST",
+      body: JSON.stringify({ url, scope }),
+    }),
+  ingestCsv: (csv_text: string, scope = "shared", title = "CSV Import") =>
+    req<Record<string, unknown>>("/api/connectors/csv", {
+      method: "POST",
+      body: JSON.stringify({ csv_text, content: csv_text, scope, title }),
+    }),
+  ingestTriples: (triples_text: string, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/triples", {
+      method: "POST",
+      body: JSON.stringify({ text: triples_text, triples_text, scope }),
+    }),
+  ingestFhir: (bundle: Record<string, unknown>, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/fhir", {
+      method: "POST",
+      body: JSON.stringify({ bundle, scope }),
+    }),
+  ingestGitTree: (repo_path: string, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/git-tree", {
+      method: "POST",
+      body: JSON.stringify({ repo_path, scope }),
+    }),
+  githubRepos: () => req<Record<string, unknown>>("/api/connectors/github/repos"),
+  githubSync: (repo: string, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/github/repo", {
+      method: "POST",
+      body: JSON.stringify({ repo, scope }),
+    }),
+  googleFiles: (q = "") =>
+    req<Record<string, unknown>>(`/api/connectors/google-workspace/files${qs({ q })}`),
+  literatureSearch: (q: string) =>
+    req<Record<string, unknown>>(`/api/connectors/literature/search${qs({ q })}`),
+  literatureIngest: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/connectors/literature", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  publicDatasetsCatalog: () => req<Record<string, unknown>>("/api/connectors/public-datasets/catalog"),
+  publicDatasetsIngest: (dataset_id: string, scope = "shared") =>
+    req<Record<string, unknown>>("/api/connectors/public-datasets/ingest", {
+      method: "POST",
+      body: JSON.stringify({ dataset_id, scope }),
+    }),
+
+  // Governance, Mechanistic Workflows, Audit, Legal Holds, ZKP & Analytics
+  workflowsCatalog: () => req<Record<string, unknown>>("/api/workflows/catalog"),
+  workflowsRun: (workflow_id: string, scope = "all", params: Record<string, unknown> = {}) =>
+    req<Record<string, unknown>>("/api/workflows/run", {
+      method: "POST",
+      body: JSON.stringify({ workflow_id, scope, ...params }),
+    }),
+  workflowsAblate: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/workflows/ablate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  workflowsRuns: (scope?: string, limit = 30) =>
+    req<Record<string, unknown>>(`/api/workflows/runs${qs({ scope, limit })}`),
+  workflowsSaveDef: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/workflows/definitions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  workflowsDeleteDef: (workflowId: string) =>
+    req<Record<string, unknown>>(`/api/workflows/definitions/${encodeURIComponent(workflowId)}`, {
+      method: "DELETE",
+    }),
+  workflowsBind: (workflowId: string, bound_scopes: string[], enforcement_mode = "escalate") =>
+    req<Record<string, unknown>>(`/api/workflows/definitions/${encodeURIComponent(workflowId)}/bind`, {
+      method: "POST",
+      body: JSON.stringify({ bound_scopes, enforcement_mode }),
+    }),
+  submitHitlFeedback: (body: { run_id: string; verdict: string; reviewer: string; note: string }) =>
+    req<Record<string, unknown>>("/api/feedback", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  audit: () => req<Record<string, unknown>>("/api/audit"),
+  legalHolds: (namespace?: string) =>
+    req<Record<string, unknown>>(`/api/v2/legal-holds${qs({ namespace })}`),
+  createLegalHold: (body: { namespace: string; reason: string; actor?: string }) =>
+    req<Record<string, unknown>>("/api/v2/legal-holds", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  spotCheck: (body: { memory_id?: string; index?: number; nonce?: string; scope?: string }) =>
+    req<Record<string, unknown>>("/api/spot-check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  complianceExport: (scope?: string) =>
+    req<Record<string, unknown>>(`/api/compliance/export${qs({ scope })}`),
+  zkpCreateProof: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/zkp/proof", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  zkpVerifyProof: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/zkp/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  cryptoSuites: () => req<Record<string, unknown>>("/api/crypto/suites"),
+  analyticsSummary: () => req<Record<string, unknown>>("/api/analytics/summary"),
+  analyticsCommunities: () => req<Record<string, unknown>>("/api/analytics/communities"),
+  analyticsCentrality: () => req<Record<string, unknown>>("/api/analytics/centrality"),
+  analyticsSpectral: () => req<Record<string, unknown>>("/api/analytics/spectral"),
+
+  // Workspace, Tenant Keys, MCP, Settings & Pairing
+  mcpConfig: () => req<Record<string, unknown>>("/api/mcp-config"),
+  tenantKeys: () => req<Record<string, unknown>>("/api/tenants/keys"),
+  createTenantKey: (body: { label: string; scopes: string[]; rate_limit_rpm?: number }) =>
+    req<Record<string, unknown>>("/api/tenants/keys", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeTenantKey: (keyId: string) =>
+    req<Record<string, unknown>>(`/api/tenants/keys/${encodeURIComponent(keyId)}`, {
+      method: "DELETE",
+    }),
+  workspaceMembers: () => req<Record<string, unknown>>("/api/workspace/members"),
+  workspaceInvite: (email: string, role = "member") =>
+    req<Record<string, unknown>>("/api/workspace/invite", {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    }),
+  settings: () => req<Record<string, unknown>>("/api/settings"),
+  namespaces: () => req<Record<string, unknown>>("/api/namespaces"),
+  managedPlans: () => req<Record<string, unknown>>("/api/managed/plans"),
+  devicePairRequest: (body: { device_name?: string; client_type?: string }) =>
+    req<Record<string, unknown>>("/api/managed/device/pair/request", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

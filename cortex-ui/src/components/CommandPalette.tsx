@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Bot, Brain, Clock, Search, Sparkles, X } from "lucide-react";
+import { Activity, Bot, Brain, Clock, Plug, Search, Settings, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { FleetAgent, GraphNode, OtelTraceSummary } from "../lib/types";
 
-export type AppView = "graph" | "otel" | "timeline" | "ontology" | "inference";
+export type AppView = "graph" | "otel" | "timeline" | "ontology" | "inference" | "connectors" | "governance" | "settings";
 
 interface Props {
   open: boolean;
@@ -95,6 +95,9 @@ export function CommandPalette({
                 { id: "timeline" as const, label: "Bitemporal Timeline", icon: Clock },
                 { id: "ontology" as const, label: "Agents & v0.7 Ontology", icon: Bot },
                 { id: "inference" as const, label: "Inference Studio", icon: Sparkles },
+                { id: "connectors" as const, label: "Connectors Hub", icon: Plug },
+                { id: "governance" as const, label: "Governance & Audit", icon: ShieldCheck },
+                { id: "settings" as const, label: "Settings & MCP", icon: Settings },
               ].map((v) => (
                 <button
                   key={v.id}
