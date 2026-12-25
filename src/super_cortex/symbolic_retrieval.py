@@ -6,9 +6,9 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Sequence
 
-from .bitemporal_store import BitemporalLedger
+from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger
 from .crypto_v2 import canonical_json_bytes
-from .tiered_vector import TieredVectorIndex
+from .mongo.vector_index import MongoTieredVectorIndex as TieredVectorIndex
 
 HeuristicName = Literal["MRA", "MRU", "MFU"]
 

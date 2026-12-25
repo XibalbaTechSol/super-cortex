@@ -21,9 +21,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from .store import MEMORY_KINDS, EngineStore
+from ..memory_model import LEGACY_KINDS as MEMORY_KINDS
+if TYPE_CHECKING:
+    from ..mongo.engine_store import MongoEngineStore as EngineStore
 
 log = logging.getLogger(__name__)
 

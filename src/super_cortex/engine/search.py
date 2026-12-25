@@ -9,9 +9,10 @@ the rank and the relevance threshold has a meaning.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .store import EngineStore
+if TYPE_CHECKING:
+    from ..mongo.engine_store import MongoEngineStore as EngineStore
 
 RRF_K = 60
 SEARCH_MODES = ("hybrid", "lexical", "vector")

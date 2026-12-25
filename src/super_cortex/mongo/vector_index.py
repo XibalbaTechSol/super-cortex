@@ -13,14 +13,30 @@ ledger immediately hides the vector versions here.
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
 from contextlib import contextmanager
 from typing import Any, Iterator, Sequence
 
 from ..models import utc_now_iso
-from ..tiered_vector import _cosine_similarity
 from .bitemporal import _SessionScoped
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        norm_a += x * x
+        norm_b += y * y
+    denom = math.sqrt(norm_a) * math.sqrt(norm_b)
+    if denom <= 0.0:
+        return 0.0
+    return max(-1.0, min(1.0, dot / denom))
 from .schema import SCHEMA_VERSION
 
 
@@ -62,12 +78,20 @@ class MongoTieredVectorIndex:
             return
         try:
             session = self._client.start_session()
+            transaction = session.start_transaction()
+            transaction.__enter__()
         except NotImplementedError:
+            # Drivers without session support (mongomock) run without one;
+            # the contract tests still exercise every query and write.
             yield None
             return
-        with session:
-            with session.start_transaction():
-                yield session
+        try:
+            yield session
+        finally:
+            try:
+                transaction.__exit__(None, None, None)
+            finally:
+                session.close()
 
     def _scope(self, namespace: str) -> dict[str, Any]:
         return {"tenant_id": self._tenant_id, "namespace_id": namespace}

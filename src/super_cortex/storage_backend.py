@@ -1,17 +1,16 @@
 """One seam that decides which storage backend the runtime uses.
 
-SQLite stays the default so nothing changes unless MongoDB is configured::
+MongoDB (Atlas) is the only storage backend::
 
-    CORTEX_STORAGE_BACKEND=mongo   # or "sqlite"; default: mongo iff MONGODB_URI
     MONGODB_URI=mongodb://...
     MONGODB_DB_NAME=super_cortex
     CORTEX_TENANT_ID=default
     CORTEX_NAMESPACES=xibalba,xibalba-solutions
     CORTEX_DEFAULT_NAMESPACE=xibalba
 
-Every constructor of a storage plane goes through this module, so the runtime
-can move to Atlas without editing each call site. The MongoDB handles are
-cached per process: a client per request would exhaust connections.
+Every constructor of a storage plane goes through this module. The MongoDB
+handles are cached per process: a client per request would exhaust
+connections.
 """
 
 from __future__ import annotations
@@ -27,17 +26,15 @@ DEFAULT_TENANT = "default"
 
 
 def storage_backend() -> str:
-    """``"sqlite"`` or ``"mongo"``: explicit setting first, then MONGODB_URI."""
+    """``"mongo"``: the only backend. Requires ``MONGODB_URI``."""
     explicit = os.getenv("CORTEX_STORAGE_BACKEND", "").strip().lower()
-    if explicit:
-        if explicit in ("mongo", "mongodb"):
-            return "mongo"
-        if explicit == "sqlite":
-            return "sqlite"
+    if explicit and explicit not in ("mongo", "mongodb"):
         raise ValueError(
-            f"unsupported CORTEX_STORAGE_BACKEND {explicit!r}: use 'sqlite' or 'mongo'"
+            f"unsupported CORTEX_STORAGE_BACKEND {explicit!r}: use 'mongo'"
         )
-    return "mongo" if os.getenv("MONGODB_URI", "").strip() else "sqlite"
+    if not os.getenv("MONGODB_URI", "").strip():
+        raise ValueError("MONGODB_URI is required: MongoDB is the only storage backend")
+    return "mongo"
 
 
 def current_tenant_id() -> str:
@@ -81,11 +78,7 @@ def mongo_database() -> Any:
 
 
 def open_store(config: SuperCortexConfig) -> Any:
-    """The v1 provenance store for this install."""
-    if storage_backend() != "mongo":
-        from .store import ProvenanceStore
-
-        return ProvenanceStore(config.db_path)
+    """The v1 provenance store for this install (MongoDB)."""
     from .mongo.store import MongoStore
 
     _, default = namespaces(config)
@@ -93,21 +86,18 @@ def open_store(config: SuperCortexConfig) -> Any:
 
 
 def open_engine_store(
-    path: Path | str,
-    embedder: Any,
+    path: Path | str | None = None,
+    embedder: Any = None,
     *,
     max_chunk_chars: int = 800,
     config: SuperCortexConfig | None = None,
 ) -> Any:
-    """The engine store for this install: SQLite by default, MongoDB when selected.
+    """The engine store for this install (MongoDB).
 
-    ``path`` is only used by the SQLite store; the MongoDB store is scoped by a
-    ``TenantContext`` derived from ``config`` (or the environment defaults).
+    ``path`` is accepted for call-site compatibility and ignored: the MongoDB
+    store is scoped by a ``TenantContext`` derived from ``config`` (or the
+    environment defaults).
     """
-    if storage_backend() != "mongo":
-        from .engine.store import EngineStore
-
-        return EngineStore(path, embedder, max_chunk_chars=max_chunk_chars)
     from .mongo.engine_store import MongoEngineStore
 
     return MongoEngineStore(
@@ -119,17 +109,11 @@ def open_engine_store(
 
 
 def open_v2_ledger(
-    db_path: Path | str | None,
+    db_path: Path | str | None = None,
     *,
     tenant_id: str | None = None,
 ) -> Any:
-    """The v2 bitemporal ledger for this install."""
-    if storage_backend() != "mongo":
-        from .bitemporal_store import BitemporalLedger
-
-        if db_path is None:
-            raise ValueError("db_path is required for the SQLite ledger")
-        return BitemporalLedger(db_path)
+    """The v2 bitemporal ledger for this install (MongoDB)."""
     from .mongo.bitemporal import MongoBitemporalLedger
 
     return MongoBitemporalLedger(
@@ -138,18 +122,12 @@ def open_v2_ledger(
 
 
 def open_vector_index(
-    db_path: Path | str | None,
+    db_path: Path | str | None = None,
     *,
     tenant_id: str | None = None,
     tail_capacity: int = 512,
 ) -> Any:
-    """The tiered vector index for this install."""
-    if storage_backend() != "mongo":
-        from .tiered_vector import TieredVectorIndex
-
-        if db_path is None:
-            raise ValueError("db_path is required for the SQLite vector index")
-        return TieredVectorIndex(db_path, tail_capacity=tail_capacity)
+    """The tiered vector index for this install (MongoDB)."""
     from .mongo.vector_index import MongoTieredVectorIndex
 
     return MongoTieredVectorIndex(

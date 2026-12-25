@@ -86,7 +86,6 @@ from .models import ProviderRecord, ProviderType
 from xibalba_auth0 import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     OAuthFlowStore,
-    SnapshotSync,
     generate_pkce,
     sign_oauth_state,
     verify_oauth_state,
@@ -139,31 +138,6 @@ def _cors_origins() -> list[str]:
     return list(_DEFAULT_CORS_ORIGINS)
 
 
-def _start_snapshot_autobackup(
-    snapshot_sync: SnapshotSync,
-    targets: list[tuple[Path, str]],
-    interval_seconds: int,
-) -> None:
-    """Periodically persist working SQLite files to MongoDB GridFS.
-
-    Render instances are ephemeral, so the SQLite files are a working cache and
-    MongoDB Atlas holds the durable copy. A short interval bounds data loss.
-    """
-    import threading
-
-    def _loop() -> None:
-        while True:
-            time.sleep(interval_seconds)
-            for path, snapshot_key in targets:
-                try:
-                    if Path(path).exists():
-                        snapshot_sync.backup_database(Path(path), snapshot_key)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Snapshot autobackup failed for %s: %s", snapshot_key, exc)
-
-    threading.Thread(target=_loop, name="cortex-snapshot-autobackup", daemon=True).start()
-
-
 def create_app(
     config: SuperCortexConfig | None = None,
     managed_config: ManagedConfig | None = None,
@@ -172,65 +146,8 @@ def create_app(
 ) -> Starlette:
     cfg = config or SuperCortexConfig()
     m_cfg = managed_config or ManagedConfig.from_env(default_home=cfg.db_path.parent)
-    # Durable snapshots live in MongoDB GridFS. On an ephemeral Render instance
-    # the SQLite working files are absent after a deploy, so restore before the
-    # stores are opened. A missing snapshot is not fatal: a fresh DB is created.
-    snapshot_sync = SnapshotSync(hosted=bool(m_cfg.require_auth))
-    managed_db_path = m_cfg.home / "managed_control.sqlite3"
-    if snapshot_sync.enabled:
-        for target_path, snapshot_key in (
-            (cfg.db_path, "provenance.db"),
-            (managed_db_path, "managed_control.sqlite3"),
-        ):
-            if target_path.exists():
-                continue
-            try:
-                restored = snapshot_sync.restore_database(target_path, snapshot_key)
-                logger.info(
-                    "Snapshot restore on boot (%s): %s",
-                    snapshot_key,
-                    "restored" if restored.get("restored") else restored.get("reason"),
-                )
-            except SecretKeyMissing:
-                logger.warning("Snapshot restore skipped: SUPER_CORTEX_SNAPSHOT_KEY is not set")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Snapshot restore on boot failed for %s: %s", snapshot_key, exc)
     cortex = SuperCortex(cfg)
-    # P1#5: pin secrets-at-rest hosted mode to the real auth mode; hosted
-    # with legacy plaintext provider keys and no SUPER_CORTEX_SECRET_KEY
-    # fails startup instead of serving with plaintext keys at rest.
-    cortex.store.hosted = bool(m_cfg.require_auth)
-    cortex.store.migrate_plaintext_provider_keys()
     managed = ManagedControl(m_cfg, stripe=stripe_gateway, store=cortex.store)
-    from .mongo_mirror import managed_mirror_enabled
-
-    if snapshot_sync.enabled and managed_mirror_enabled():
-        try:
-            import sqlite3
-
-            from .mongo_mirror import mirror_sqlite_to_mongo as _mirror_managed
-            from .mongo_mirror import start_mirror_loop as _start_managed_mirror
-
-            _mconn = sqlite3.connect(str(managed.db_path), timeout=30.0)
-            _mconn.row_factory = sqlite3.Row
-            try:
-                _mirror_managed(_mconn)
-            finally:
-                _mconn.close()
-            if os.getenv("RENDER"):
-                _start_managed_mirror(str(managed.db_path))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Managed control mirror unavailable: %s", exc)
-    if (
-        snapshot_sync.enabled
-        and os.getenv("RENDER")
-        and os.getenv("SUPER_CORTEX_SNAPSHOT_AUTOBACKUP", "1") != "0"
-    ):
-        _start_snapshot_autobackup(
-            snapshot_sync,
-            [(cfg.db_path, "provenance.db"), (managed.db_path, "managed_control.sqlite3")],
-            max(30, int(os.getenv("SUPER_CORTEX_SNAPSHOT_INTERVAL_SECONDS", "300"))),
-        )
     # Tenant-scoped broadcast registry (P1#7): tenant_id -> subscriber queues.
     # Local mode (require_auth=False) uses the None key, preserving the old
     # single-operator fan-out. Hosted events with no tenant are dropped.
@@ -5388,30 +5305,6 @@ em {{ color: #94a3b8; }}
         res = migrate_legacy_cortex_databases(cortex.store, max_memories_per_db=max_per_db)
         return JSONResponse(res)
 
-    async def api_storage_snapshot(request: Request) -> JSONResponse:
-        # P0#3: whole-DB backup/restore is operator-only in hosted mode
-        # (SUPER_CORTEX_OPERATOR_TENANT_IDS / SUPER_CORTEX_OPERATOR_EMAILS).
-        if not is_operator_identity(_identity(request), require_auth=bool(m_cfg.require_auth)):
-            return JSONResponse({"error": "Snapshot backup/restore is operator-only"},
-                                status_code=403)
-        action = request.query_params.get("action", "backup")
-        if request.method == "POST":
-            try:
-                body = await request.json()
-                action = str(body.get("action") or action)
-            except Exception:
-                pass
-        try:
-            if action == "restore":
-                res = snapshot_sync.restore_database(cortex.store.db_path, "provenance.db")
-            else:
-                res = snapshot_sync.backup_database(cortex.store.db_path, "provenance.db")
-        except SecretKeyMissing:
-            return JSONResponse(
-                {"error": "SUPER_CORTEX_SNAPSHOT_KEY is required for snapshots in hosted mode"},
-                status_code=503)
-        return JSONResponse(res)
-
     async def api_spot_check(request: Request) -> JSONResponse:
         try:
             body = await request.json()
@@ -6566,7 +6459,6 @@ em {{ color: #94a3b8; }}
         Route("/v1/logs", api_otlp_logs, methods=["POST"]),
         Route("/api/otel/ingest", api_otlp_traces, methods=["POST"]),
         Route("/api/migrations/legacy-cortex", api_migrate_legacy_cortex, methods=["POST"]),
-        Route("/api/managed/storage/snapshot", api_storage_snapshot, methods=["GET", "POST"]),
         Route("/api/spot-check", api_spot_check, methods=["POST"]),
         Route("/api/managed/spot-check", api_spot_check, methods=["POST"]),
         Route("/api/purge", api_hard_purge, methods=["POST"]),

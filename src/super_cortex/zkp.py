@@ -19,7 +19,8 @@ import secrets
 from typing import Any
 
 from .models import utc_now_iso
-from .store import compute_merkle_proof, compute_merkle_root, sha256_hex
+from .merkle import compute_merkle_proof, compute_merkle_root
+from .mongo.provenance import sha256_hex
 
 SUPPORTED_ZKP_PREDICATES: frozenset[str] = frozenset({
     "risk_limit_le_5",

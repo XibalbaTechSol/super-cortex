@@ -14,7 +14,7 @@ import httpx
 from .models import ProviderRecord, ProviderType
 from .ssrf_guard import hosted_mode_from_env, validate_provider_base_url, validate_url
 from .pii_redactor import DeterministicPiiPhiRedactor
-from .store import SuperCortexStore
+from .mongo.store import MongoStore as SuperCortexStore
 
 logger = logging.getLogger(__name__)
 

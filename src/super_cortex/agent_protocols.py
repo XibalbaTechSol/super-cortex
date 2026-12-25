@@ -52,7 +52,7 @@ from .crypto_agility import (
 from .models import utc_now_iso
 from .redaction_and_otlp import ingest_otlp_traces, redact_secrets
 from .secrets_at_rest import SECRET_KEY_ENV, SecretKeyMissing, parse_key_material, resolve_key
-from .store import canonical_json, sha256_hex
+from .mongo.provenance import canonical_json, sha256_hex
 
 MCP_PROTOCOL_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25")
 RECEIPT_DOMAIN = b"super-cortex.receipt.v1\x00"

@@ -4,9 +4,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from .bitemporal_store import BitemporalLedger
+from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger
 from .crypto_v2 import compute_fact_id
-from .store import ProvenanceStore
+from .mongo.store import MongoStore as ProvenanceStore
 
 if TYPE_CHECKING:
     from .mongo.bitemporal import MongoBitemporalLedger
@@ -42,10 +42,9 @@ def migrate_v1_to_v2(
     across (for example SQLite v1 rows into an Atlas v2 ledger).
     """
     if ledger is None:
-        db_path = getattr(store, "db_path", None)
-        if db_path is None:
-            raise ValueError("ledger is required when the store has no SQLite db_path")
-        ledger = BitemporalLedger(db_path)
+        from .storage_backend import current_tenant_id, mongo_database
+
+        ledger = BitemporalLedger(mongo_database(), tenant_id=current_tenant_id())
 
     memories_migrated = 0
     memories_skipped = 0

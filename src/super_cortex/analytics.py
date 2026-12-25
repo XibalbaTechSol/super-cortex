@@ -14,7 +14,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 from super_cortex.data_science import extract_graph_components
-from super_cortex.store import SuperCortexStore
+from super_cortex.mongo.store import MongoStore as SuperCortexStore
 
 logger = logging.getLogger("super_cortex.analytics")
 

@@ -14,7 +14,7 @@ import json
 import logging
 from typing import Any
 
-from super_cortex.store import SuperCortexStore
+from super_cortex.mongo.store import MongoStore as SuperCortexStore
 
 logger = logging.getLogger("super_cortex.trajectories")
 

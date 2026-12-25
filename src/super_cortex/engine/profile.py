@@ -16,9 +16,10 @@ candidate and forgotten ones never do. Every item keeps its provenance (it is me
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .store import EngineStore
+if TYPE_CHECKING:
+    from ..mongo.engine_store import MongoEngineStore as EngineStore
 
 BUCKET_KINDS: dict[str, tuple[str, ...]] = {
     "preferences": ("preference",),
@@ -34,37 +35,61 @@ DYNAMIC_LIMIT = 100
 BUCKET_LIMIT = 50
 
 
+import re as _re
+
+_DATE_PREFIX = _re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _latest_memories(store: EngineStore, namespace: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        res = store.list_memories(namespace, status="latest", page=page, limit=100)
+        out.extend(res["memories"])
+        if page >= res["pagination"]["totalPages"]:
+            return out
+        page += 1
+
+
 def _ids(store: EngineStore, namespace: str, kinds: tuple[str, ...] | None, limit: int) -> list[str]:
-    where, args = "namespace = ? AND status = 'latest'", [namespace]
+    rows = _latest_memories(store, namespace)
     if kinds:
-        where += f" AND kind IN ({','.join('?' for _ in kinds)})"
-        args += list(kinds)
-    with store._lock:
-        return [r["id"] for r in store._conn.execute(
-            f"SELECT id FROM memories WHERE {where} ORDER BY created_at DESC, id LIMIT ?", (*args, limit))]
+        rows = [r for r in rows if r.get("kind") in kinds]
+    rows.sort(key=lambda r: r["id"])
+    rows.sort(key=lambda r: r.get("createdAt") or "", reverse=True)
+    return [r["id"] for r in rows[:limit]]
 
 
-_DATE = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*"
-# A client-supplied record time counts only if it looks like a date; anything else falls back to
-# when the engine received the document, so free text in metadata cannot reorder the profile.
-_SOURCE_TIME = f"""CASE
-    WHEN json_extract(d.metadata_json, '$.recordCreatedAt') GLOB '{_DATE}' THEN json_extract(d.metadata_json, '$.recordCreatedAt')
-    WHEN json_extract(d.metadata_json, '$.createdAt') GLOB '{_DATE}' THEN json_extract(d.metadata_json, '$.createdAt')
-    ELSE d.created_at END"""
+def _source_time(doc: dict[str, Any] | None) -> str | None:
+    """A source document's record time: client date metadata if date-looking, else arrival."""
+    if not doc:
+        return None
+    metadata = doc.get("metadata") or {}
+    for key in ("recordCreatedAt", "createdAt"):
+        value = metadata.get(key)
+        if isinstance(value, str) and _DATE_PREFIX.match(value):
+            return value
+    return doc.get("createdAt")
 
 
 def _observed(store: EngineStore, namespace: str, limit: int) -> list[tuple[str, str]]:
     """Current memories newest-first by their newest attached source's record time."""
-    with store._lock:
-        rows = store._conn.execute(
-            f"""SELECT m.id, COALESCE(MAX({_SOURCE_TIME}), m.created_at) AS observed
-                FROM memories m
-                LEFT JOIN memory_sources s ON s.memory_id = m.id AND s.detached_at IS NULL
-                LEFT JOIN documents d ON d.namespace = s.namespace AND d.id = s.doc_id
-                WHERE m.namespace = ? AND m.status = 'latest'
-                GROUP BY m.id ORDER BY observed DESC, m.id LIMIT ?""",
-            (namespace, limit)).fetchall()
-    return [(r["id"], r["observed"]) for r in rows]
+    rows = _latest_memories(store, namespace)
+    docs: dict[str, dict[str, Any] | None] = {}
+    observed: list[tuple[str, str]] = []
+    for memory in rows:
+        times = []
+        for source in memory.get("sources") or []:
+            doc_id = source.get("documentId")
+            if doc_id not in docs:
+                docs[doc_id] = store.get_document(namespace, doc_id)
+            moment = _source_time(docs[doc_id])
+            if moment:
+                times.append(moment)
+        observed.append((memory["id"], max(times) if times else memory.get("createdAt")))
+    observed.sort(key=lambda kv: kv[0])
+    observed.sort(key=lambda kv: kv[1] or "", reverse=True)
+    return observed[:limit]
 
 
 def _items(store: EngineStore, ids: list[str], observed: dict[str, str] | None = None) -> list[dict[str, Any]]:

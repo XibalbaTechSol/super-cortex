@@ -6,19 +6,15 @@ import json
 from typing import Any
 
 from .models import LifecycleStatus, utc_now_iso
-from .store import (
-    ProvenanceStore,
-    compute_merkle_proof,
-    compute_merkle_root,
-    sha256_hex,
-    verify_merkle_proof,
-)
+from .merkle import compute_merkle_proof, compute_merkle_root, verify_merkle_proof
+from .mongo.provenance import sha256_hex
+from .mongo.store import MongoStore
 
 PURGED_SENTINEL = "[PURGED_BY_RETENTION_POLICY]"
 
 
 def spot_check_memory(
-    store: ProvenanceStore,
+    store: MongoStore,
     *,
     nonce: str,
     index: int | None = None,
@@ -116,7 +112,7 @@ def spot_check_memory(
 
 
 def hard_purge_memories(
-    store: ProvenanceStore,
+    store: MongoStore,
     *,
     scope: str | None = None,
     memory_id: str | None = None,
@@ -176,10 +172,11 @@ def hard_purge_memories(
 
 
 def export_compliance_bundle(
-    store: ProvenanceStore,
+    store: MongoStore,
     *,
     scope: str | None = None,
     actor_did: str = "",
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Generate a Gate B-local / B7 compliance export separating observed evidence, policy authority, Merkle proofs, OCSF 6003, and Vanta controls."""
     chain = store.verify_chain()
@@ -296,7 +293,7 @@ def export_compliance_bundle(
     from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    v2_ledger = open_v2_ledger(getattr(store, "db_path", None))
+    v2_ledger = ledger if ledger is not None else open_v2_ledger(getattr(store, "db_path", None))
     v2_gov = CortexGovernanceEngine(v2_ledger)
     strata = v2_ledger.strata_rows()
     ns_rows = strata["namespaces"]

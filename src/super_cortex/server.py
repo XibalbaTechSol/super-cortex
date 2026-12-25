@@ -656,12 +656,11 @@ def create_server(config: SuperCortexConfig | None = None) -> MCPServer:
     ) -> str:
         """Execute Truth-Before-Popularity bitemporal query with MRA/MRU/MFU hybrid scoring."""
         namespace = _scope(namespace).namespace
-        from .storage_backend import open_v2_ledger
+        from .storage_backend import open_v2_ledger, open_vector_index
         from .symbolic_retrieval import SymbolicMemoryEngine
-        from .tiered_vector import TieredVectorIndex
 
         ledger = open_v2_ledger(cfg.db_path)
-        vec_idx = TieredVectorIndex(cfg.db_path)
+        vec_idx = open_vector_index(None)
         engine = SymbolicMemoryEngine(ledger, vec_idx)
         res = engine.query_truth(
             namespace,

@@ -17,7 +17,7 @@ from super_cortex.deterministic import (
     detect_contradictions,
     detect_cycles,
 )
-from super_cortex.store import SuperCortexStore
+from super_cortex.mongo.store import MongoStore as SuperCortexStore
 
 logger = logging.getLogger("super_cortex.graph_agent")
 

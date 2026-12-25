@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .dreaming import (
     RELATED_SIMILARITY,
@@ -33,7 +33,8 @@ from .dreaming import (
     flatten_response,
     related_memories,
 )
-from .store import EngineStore
+if TYPE_CHECKING:
+    from ..mongo.engine_store import MongoEngineStore as EngineStore
 
 DEFAULT_LEASE_SECONDS = 900
 MAX_CLAIM_DOCUMENTS = 10

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from typing import Any, Protocol
 
 DOMAIN_SMT_LEAF = b"\x00"
@@ -125,64 +124,11 @@ class SMTNodeStore(Protocol):
     def flush(self) -> None: ...
 
 
-class SqliteSMTNodeStore:
-    """``SMTNodeStore`` over the ``cortex_smt_nodes`` SQLite table."""
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn = conn
-
-    def get(self, namespace: str, depth: int, prefix_hex: str) -> bytes | None:
-        row = self._conn.execute(
-            "SELECT node_hash FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
-            (namespace, depth, prefix_hex),
-        ).fetchone()
-        if row is None:
-            return None
-        value = row[0] if isinstance(row, tuple) else row["node_hash"]
-        return bytes.fromhex(value)
-
-    def set(self, namespace: str, depth: int, prefix_hex: str, digest: bytes | None) -> None:
-        if digest is None:
-            self._conn.execute(
-                "DELETE FROM cortex_smt_nodes WHERE namespace = ? AND depth = ? AND prefix_hex = ?",
-                (namespace, depth, prefix_hex),
-            )
-        else:
-            self._conn.execute(
-                """INSERT INTO cortex_smt_nodes (namespace, depth, prefix_hex, node_hash)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(namespace, depth, prefix_hex)
-                   DO UPDATE SET node_hash = excluded.node_hash""",
-                (namespace, depth, prefix_hex, digest.hex()),
-            )
-
-    def all_nodes(self, namespace: str) -> dict[tuple[int, str], bytes]:
-        rows = self._conn.execute(
-            "SELECT depth, prefix_hex, node_hash FROM cortex_smt_nodes WHERE namespace = ?",
-            (namespace,),
-        ).fetchall()
-        out: dict[tuple[int, str], bytes] = {}
-        for r in rows:
-            depth = r[0] if isinstance(r, tuple) else r["depth"]
-            prefix = r[1] if isinstance(r, tuple) else r["prefix_hex"]
-            value = r[2] if isinstance(r, tuple) else r["node_hash"]
-            out[(int(depth), str(prefix))] = bytes.fromhex(str(value))
-        return out
-
-    def prefetch(self, namespace: str, fact_id: str) -> None:
-        return None  # local reads are already cheap
-
-    def flush(self) -> None:  # SQLite writes are immediate
-        return None
-
-
 class IncrementalStateSMT:
     """256-bit Sparse Merkle Tree persisted in `cortex_smt_nodes`.
 
-    The algorithm is backend-neutral: the ``*_from`` methods take an
-    :class:`SMTNodeStore`, and the original connection-based methods delegate
-    to them through :class:`SqliteSMTNodeStore` so existing callers are
-    unchanged.
+    The algorithm is backend-neutral: methods take an
+    :class:`SMTNodeStore` (see ``super_cortex.mongo.smt.MongoSMTNodeStore``).
     """
 
     @staticmethod
@@ -195,10 +141,6 @@ class IncrementalStateSMT:
     def get_root_from(cls, nodes: SMTNodeStore, namespace: str) -> str:
         root = nodes.get(namespace, 0, "")
         return (root or EMPTY_HASHES[0]).hex()
-
-    @classmethod
-    def get_root(cls, conn: sqlite3.Connection, namespace: str) -> str:
-        return cls.get_root_from(SqliteSMTNodeStore(conn), namespace)
 
     @classmethod
     def update_leaf_from(
@@ -231,16 +173,6 @@ class IncrementalStateSMT:
 
         nodes.flush()
         return curr_digest.hex()
-
-    @classmethod
-    def update_leaf(
-        cls,
-        conn: sqlite3.Connection,
-        namespace: str,
-        fact_id: str,
-        leaf_data: dict[str, Any] | None,
-    ) -> str:
-        return cls.update_leaf_from(SqliteSMTNodeStore(conn), namespace, fact_id, leaf_data)
 
     @classmethod
     def get_inclusion_proof_from(
@@ -277,15 +209,6 @@ class IncrementalStateSMT:
             "merkle_state_root": root_hex,
             "non_empty_siblings": non_empty_siblings,
         }
-
-    @classmethod
-    def get_inclusion_proof(
-        cls,
-        conn: sqlite3.Connection,
-        namespace: str,
-        fact_id: str,
-    ) -> dict[str, Any]:
-        return cls.get_inclusion_proof_from(SqliteSMTNodeStore(conn), namespace, fact_id)
 
     @classmethod
     def verify_inclusion_proof(

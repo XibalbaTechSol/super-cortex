@@ -30,7 +30,7 @@ import json
 import logging
 import os
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -48,7 +48,8 @@ from .principals import (
 from .profile import DYNAMIC_LIMIT, build_profile
 from .search import combined_search, hybrid_search, memory_search
 from .session_extraction import DEFAULT_LEASE_SECONDS, claim, release, submit
-from .store import EngineStore
+if TYPE_CHECKING:
+    from ..mongo.engine_store import MongoEngineStore as EngineStore
 
 # The one namespace name a caller may invent: the engine resolves it from the principal.
 SELF_NAMESPACE = "self"

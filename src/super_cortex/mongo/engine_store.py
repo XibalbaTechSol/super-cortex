@@ -476,14 +476,20 @@ class MongoEngineStore:
             return
         try:
             session = self._client.start_session()
+            transaction = session.start_transaction()
+            transaction.__enter__()
         except NotImplementedError:
-            # Drivers without session support (mongomock) run without one; the
-            # contract tests still exercise every query and write.
+            # Drivers without session support (mongomock) run without one;
+            # the contract tests still exercise every query and write.
             yield None
             return
-        with session:
-            with session.start_transaction():
-                yield session
+        try:
+            yield session
+        finally:
+            try:
+                transaction.__exit__(None, None, None)
+            finally:
+                session.close()
 
     def _namespace(self, namespace: str) -> str:
         return self._ctx.require_namespace(namespace)
