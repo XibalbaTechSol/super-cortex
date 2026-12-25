@@ -1,0 +1,24 @@
+{
+  "name": "super-cortex-studio-prototype",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Prototype-only next Studio UI for Super-Cortex. Fixture data only; does not replace viewer/.",
+  "scripts": {
+    "dev": "vite --port 5174 --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --port 5174 --host 127.0.0.1",
+    "typecheck": "tsc -b --noEmit"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.3",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10"
+  }
+}
