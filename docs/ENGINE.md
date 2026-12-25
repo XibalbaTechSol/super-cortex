@@ -2,7 +2,7 @@
 
 The SuperCortex engine (`super_cortex.engine`) is Super-Cortex's own optional HTTP memory backend.
 It is **not** the default: clients default to `native_local` (in-process `LocalCortexClient` over
-`provenance.db`, no URL needed). Setting `SUPERMEMORY_URL` (or
+MongoDB Atlas; `MONGODB_URI` is required — see [MONGODB_DEPLOYMENT.md](MONGODB_DEPLOYMENT.md)). Setting `SUPERMEMORY_URL` (or
 `SUPER_CORTEX_ENGINE_MODE=external_http`) switches the MCP server, studio and CLI to an HTTP
 backend — this engine or Supermemory Local, which serve the same HTTP API. Session extraction
 requires the HTTP backend.
@@ -11,9 +11,9 @@ requires the HTTP backend.
 |---|---|---|
 | Default address | `127.0.0.1:6767` | `127.0.0.1:6768` (`SUPER_CORTEX_ENGINE_PORT`) |
 | API | `/namespaces`, `/ns/{ns}/document`, `/ns/{ns}/search`, `/ns/{ns}/profile`, … | Same paths and payloads, plus the additions below |
-| Search | Vector | Hybrid (FTS5 + sqlite-vec), or `memories`, `combined`, `lexical`, `vector` |
+| Search | Vector | Hybrid (BM25 + vector), or `memories`, `combined`, `lexical`, `vector` |
 | Learned memories | Opaque | Extracted by "dreaming", every memory grounded in a verbatim quote |
-| Extraction model | Hosted | Gemini free tier, or the calling agent's own model (session extraction) |
+| Extraction model | Hosted | AMD TokenLab (`DeepSeek-V4.1-Flash`), or the calling agent's own model (session extraction) |
 | Retention | Fixed | Per-namespace policy: `audit`, `standard`, `research` |
 
 ## Running it
@@ -29,12 +29,12 @@ python -c "from super_cortex.engine.app import main; main()"
 | `SUPER_CORTEX_ENGINE_API_KEY` | (required unless a principals file exists) | Legacy single-key bearer key |
 | `SUPER_CORTEX_ENGINE_PRINCIPALS` | `~/.super-cortex/principals.json` | Per-namespace principal definitions; presence switches the engine to scoped authorization |
 | `SUPER_CORTEX_ENGINE_ACCESS_LOG` | `~/.super-cortex/engine-access.log` | One JSON line per authorization decision |
-| `SUPER_CORTEX_ENGINE_DB` | `~/.super-cortex/engine.db` | SQLite database |
+| `SUPER_CORTEX_ENGINE_DB` | `~/.super-cortex/engine.db` | Ignored (MongoDB backend); retained for compatibility |
 | `SUPER_CORTEX_ENGINE_HOST` / `_PORT` | `127.0.0.1` / `6768` | Bind address |
 | `SUPER_CORTEX_EMBEDDER` / `SUPER_CORTEX_EMBED_MODEL` | – / `BAAI/bge-small-en-v1.5` | `fastembed` for local embeddings |
 | `SUPER_CORTEX_DEFAULT_RETENTION` | `standard` | Preset for namespaces without a policy |
 | `SUPER_CORTEX_DREAMING` | `off` | `on` starts the extraction worker |
-| `SUPER_CORTEX_DREAM_MODEL` | `gemini-3.5-flash-lite` | Extractor model (Gemini free tier; key in `GEMINI_API_KEY`) |
+| `SUPER_CORTEX_DREAM_MODEL` | `DeepSeek-V4.1-Flash` | Extractor model (AMD TokenLab; key in `AMD_TOKENLAB_API_KEY`) |
 | `SUPER_CORTEX_DREAM_INTERVAL` | `300` | Seconds between passes |
 | `SUPER_CORTEX_DREAM_RPM` / `_DAILY_BUDGET` / `_MAX_REQUESTS_PER_PASS` | `12` / `200` / `30` | Extractor rate limits |
 
@@ -188,9 +188,9 @@ date months-old facts to the day it ran.
 
 In HTTP mode the client reads `SUPERMEMORY_URL` and `SUPERMEMORY_API_KEY` (unset = native_local default). Moving a client to the engine means pointing both at it:
 
-1. Run the engine alongside Supermemory, and mirror existing memories into it (for example from
-   `provenance.db`, keeping each memory's `id` as the document id so later direct writes upsert
-   the same document).
+1. Run the engine alongside Supermemory, and mirror existing memories into it (for example by
+   re-ingesting documents from the MongoDB v1 store, keeping each memory's `id` as the document
+   id so later direct writes upsert the same document).
 2. Set `dreaming: off` on every namespace that must never reach the extractor (see above).
 3. In each client's environment (MCP server entries in agent configs, the studio service), set
    `SUPERMEMORY_URL=http://127.0.0.1:<engine port>` and `SUPERMEMORY_API_KEY=<engine key>`.

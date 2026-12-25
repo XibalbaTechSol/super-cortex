@@ -19,7 +19,7 @@ services:
         value: mongodb
       - key: CORTEX_MANAGED_IDENTITY_BACKEND
         value: auth0
-      # Durable SQLite snapshot storage (MongoDB Atlas GridFS) and restore on boot.
+      # Retired 2026-12-24: SQLite GridFS snapshots replaced by the direct MongoDB backend (vars below are inert).
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB_NAME
