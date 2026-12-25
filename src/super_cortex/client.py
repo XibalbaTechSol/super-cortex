@@ -278,7 +278,9 @@ class SupermemoryClient:
             payload["filter"] = filter_expr
 
         url = f"{self.base_url}/ns/{namespace}/search"
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        # Engine hybrid search embeds on CPU and takes ~12s on provisioned corpora;
+        # a 15s client timeout truncated those calls into silent empty results.
+        async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(url, json=payload, headers=self._headers())
             if resp.status_code != 200:
                 raise SupermemoryClientError(

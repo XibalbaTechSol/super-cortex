@@ -67,3 +67,41 @@ async def test_hybrid_retrieve_anchors_by_document_id(captured, tmp_path, monkey
     assert looked_up == ["mem_0", "mem_1", "mem_2"]
     assert [r["id"] for r in out["results"]] == ["mem_0", "mem_1", "mem_2"]
     assert out["results"][0]["chunk_id"] == "chunk0"
+    assert "search_error" not in out
+
+
+async def test_search_timeout_allows_slow_engine_hybrid_search(tmp_path, monkeypatch):
+    """Engine hybrid search embeds on CPU (~12s observed): the client's 15s timeout
+    truncated live MCP retrievals into silent empty results. Pin a generous bound."""
+    seen: dict = {}
+    real = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": []})
+
+    def factory(*args, **kwargs):
+        seen.update(kwargs)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client_module.httpx, "AsyncClient", factory)
+    cfg = SuperCortexConfig(supermemory_url="http://sm.test", supermemory_api_key="k", db_path=tmp_path / "p.db")
+    await SupermemoryClient(cfg).search(namespace="ns", query="q", limit=3)
+    timeout = seen.get("timeout")
+    seconds = timeout if isinstance(timeout, (int, float)) else httpx.Timeout(timeout).read
+    assert seconds >= 60
+
+
+async def test_hybrid_retrieve_surfaces_search_error_instead_of_empty(tmp_path, monkeypatch):
+    from super_cortex.memory import SuperCortex
+
+    cfg = SuperCortexConfig(supermemory_url="http://sm.test", supermemory_api_key="k", db_path=tmp_path / "p.db")
+    cortex = SuperCortex(cfg)
+
+    async def boom(**_kwargs):
+        raise RuntimeError("engine unreachable")
+
+    monkeypatch.setattr(cortex.client, "search", boom)
+    out = await cortex.hybrid_retrieve("q", namespace="ns", limit=3)
+    assert out["count"] == 0 and out["results"] == []
+    assert "engine unreachable" in out["search_error"]
