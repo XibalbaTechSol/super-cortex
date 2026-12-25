@@ -39,11 +39,13 @@ def _controls(tmp_path, monkeypatch):
     """A ManagedControl on each backend, with its mongomock database when mongo."""
     controls = {}
 
-    monkeypatch.setenv("CORTEX_STORAGE_BACKEND", "sqlite")
     sqlite_cfg = ManagedConfig(
         home=tmp_path / "sqlite", public_url="http://localhost:4174", require_auth=False
     )
-    controls["sqlite"] = (ManagedControl(sqlite_cfg, stripe=_NoNetworkStripe(sqlite_cfg)), None)
+    controls["sqlite"] = (
+        ManagedControl(sqlite_cfg, stripe=_NoNetworkStripe(sqlite_cfg), mongo_db=_mongo_database()),
+        None,
+    )
 
     db = _mongo_database()
     monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: db)
@@ -282,11 +284,7 @@ def _inquiry_facts(ctrl: ManagedControl, db) -> dict:
     result = ctrl.save_contact_inquiry(
         name=" Ada ", email="ADA@Example.com", organization=" Org ", message=" Hello "
     )
-    if ctrl.repo is not None:
-        row = db["contact_inquiries"].find_one({})
-    else:
-        with ctrl.db() as conn:
-            row = dict(conn.execute("SELECT * FROM contact_inquiries").fetchone())
+    row = ctrl.repo._inquiries.find_one({})
     with pytest.raises(ValueError):
         ctrl.save_contact_inquiry(name="Ada", email="not-an-email", message="Hi")
     return {

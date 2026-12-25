@@ -392,42 +392,18 @@ def migrate_legacy(
 
 @app.command("migrate-v2")
 def migrate_v2(
-    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+    db: Optional[str] = typer.Option(None, "--db", help="Ignored (MongoDB backend); kept for compatibility"),
 ) -> None:
     """Idempotently backfill v1 memories and relations into the v2 Dual-Plane Bitemporal Ledger & StateSMT."""
     from pathlib import Path
+    from .config import SuperCortexConfig
     from .migration_v2 import migrate_v1_to_v2
-    from .storage_backend import open_v2_ledger
-    from .store import ProvenanceStore
+    from .storage_backend import open_store, open_v2_ledger
 
-    store = ProvenanceStore(Path(db)) if db else SuperCortex().store
-    ledger = open_v2_ledger(getattr(store, "db_path", None))
+    store = open_store(SuperCortexConfig(db_path=Path(db))) if db else SuperCortex().store
+    ledger = open_v2_ledger(None)
     res = migrate_v1_to_v2(store, ledger)
     console.print(json.dumps(res, indent=2))
-
-
-@app.command("migrate-namespaces")
-def migrate_namespaces(
-    mapping: list[str] = typer.Option(..., "--map", help="OLD=NEW namespace mapping, repeatable"),
-    db: str = typer.Option("both", "--db", help="engine | provenance | both"),
-    apply: bool = typer.Option(False, "--apply", help="Write the change (default: dry run)"),
-    backup_dir: Optional[str] = typer.Option(None, "--backup-dir", help="Where the pre-change backups go"),
-) -> None:
-    """Rewrite namespace spellings to one canonical form across the engine and provenance stores."""
-    from .namespace_migration import DEFAULT_DB_PATHS, NamespaceMigrationError, migrate, parse_mapping
-
-    try:
-        parsed = parse_mapping(mapping)
-        if db not in ("engine", "provenance", "both"):
-            raise NamespaceMigrationError(f"--db must be engine, provenance or both, got {db!r}")
-        selected = DEFAULT_DB_PATHS.items() if db == "both" else [(db, DEFAULT_DB_PATHS[db])]
-        reports = [migrate(path, parsed, apply=apply, backup_dir=backup_dir) for _, path in selected]
-    except NamespaceMigrationError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1)
-    console.print(json.dumps(reports, indent=2))
-    if not apply:
-        console.print("dry run: nothing written; re-run with --apply")
 
 
 @app.command("mongo-init")
@@ -443,12 +419,6 @@ def mongo_init(
     from .mongo.schema import ensure_schema
     from .storage_backend import mongo_database, storage_backend
 
-    if storage_backend() != "mongo":
-        console.print(
-            "Storage backend is SQLite; nothing to initialize. "
-            "Set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first."
-        )
-        return
     result = ensure_schema(
         mongo_database(), update_validators=update_validators, with_validators=True
     )
@@ -459,88 +429,20 @@ def mongo_init(
     console.print(json.dumps(result, indent=2))
 
 
-@app.command("migrate-mongo")
-def migrate_mongo(
-    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
-    batch_size: int = typer.Option(1000, "--batch-size", help="Writes per bulk round trip"),
-) -> None:
-    """Copy the v1 data plane (memories, relations, entities, scopes, agents) into MongoDB."""
-    import sqlite3
-    from pathlib import Path
-
-    from .config import SuperCortexConfig
-    from .mongo import MongoStore, TenantContext
-    from .sqlite_to_mongo import migrate_sqlite_to_mongo
-    from .storage_backend import current_tenant_id, mongo_database, storage_backend
-
-    if storage_backend() != "mongo":
-        console.print("Storage backend is SQLite; set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first.")
-        raise typer.Exit(code=1)
-
-    config = SuperCortexConfig()
-    source = Path(db) if db else config.db_path
-    if not source.exists():
-        console.print(f"No SQLite database at {source}")
-        raise typer.Exit(code=1)
-
-    conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
-    try:
-        found = {
-            row[0]
-            for row in conn.execute(
-                "SELECT DISTINCT namespace FROM memories WHERE namespace IS NOT NULL AND namespace != ''"
-            )
-        }
-    finally:
-        conn.close()
-    scope = frozenset(found) | {config.default_namespace, config.shared_namespace}
-    target = MongoStore(
-        mongo_database(),
-        TenantContext(tenant_id=current_tenant_id(), namespace_ids=scope),
-        namespace_id=config.default_namespace,
-    )
-    summary = migrate_sqlite_to_mongo(source, target, batch_size=batch_size)
-    console.print(json.dumps(summary, indent=2))
-
-
-@app.command("migrate-ledger")
-def migrate_ledger(
-    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
-    batch_size: int = typer.Option(1000, "--batch-size", help="Writes per bulk round trip"),
-    verify: bool = typer.Option(True, "--verify/--no-verify", help="Verify every copied chain"),
-) -> None:
-    """Copy the existing v2 bitemporal ledger from SQLite into MongoDB verbatim."""
-    from pathlib import Path
-
-    from .bitemporal_to_mongo import migrate_v2_ledger_to_mongo, verify_migrated_ledger
-    from .config import SuperCortexConfig
-    from .storage_backend import open_v2_ledger, storage_backend
-
-    if storage_backend() != "mongo":
-        console.print("Storage backend is SQLite; set MONGODB_URI (or CORTEX_STORAGE_BACKEND=mongo) first.")
-        raise typer.Exit(code=1)
-    source = Path(db) if db else SuperCortexConfig().db_path
-    ledger = open_v2_ledger(source)
-    summary = migrate_v2_ledger_to_mongo(source, ledger, batch_size=batch_size)
-    if verify:
-        summary["verification"] = verify_migrated_ledger(ledger)
-    console.print(json.dumps(summary, indent=2, default=str))
-
-
 @app.command("verify-replay")
 def verify_replay(
     namespace: str = typer.Option(..., "--namespace", "-n", help="Namespace to verify"),
     trajectory: str = typer.Option(..., "--trajectory", "-t", help="Trajectory ID"),
     step: int = typer.Option(0, "--step", help="Reasoning step index"),
     seq: int = typer.Option(..., "--seq", help="Event sequence number in cortex_event_log"),
-    db: Optional[str] = typer.Option(None, "--db", help="Optional path to provenance.db"),
+    db: Optional[str] = typer.Option(None, "--db", help="Ignored (MongoDB backend); kept for compatibility"),
 ) -> None:
     """Deterministically verify a v2 reasoning step against the event hash chain and 256-bit StateSMT."""
     from pathlib import Path
     from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    db_path = Path(db) if db else SuperCortex().store.db_path
+    db_path = Path(db) if db else None
     gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     verdict = gov.verify_reasoning_step(namespace, trajectory_id=trajectory, step_index=step, event_seq=seq)
     console.print(json.dumps(verdict, indent=2))
@@ -566,7 +468,7 @@ def legal_hold_place(
     from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    db_path = Path(db) if db else SuperCortex().store.db_path
+    db_path = Path(db) if db else None
     gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.place_legal_hold(
         namespace,
@@ -589,7 +491,7 @@ def legal_hold_release(
     from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    db_path = Path(db) if db else SuperCortex().store.db_path
+    db_path = Path(db) if db else None
     gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     res = gov.release_legal_hold(hold_id, tx_time=tx_time or int(_time.time() * 1000))
     console.print(json.dumps(res, indent=2))
@@ -606,7 +508,7 @@ def legal_hold_list(
     from .storage_backend import open_v2_ledger
     from .governance import CortexGovernanceEngine
 
-    db_path = Path(db) if db else SuperCortex().store.db_path
+    db_path = Path(db) if db else None
     gov = CortexGovernanceEngine(open_v2_ledger(db_path))
     holds = gov.list_legal_holds(namespace, active_only=active_only)
     console.print(json.dumps(holds, indent=2))

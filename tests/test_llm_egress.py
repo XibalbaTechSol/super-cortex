@@ -26,8 +26,9 @@ from super_cortex.inference import (
 )
 from super_cortex.managed import ManagedConfig
 from super_cortex.models import ProviderRecord, ProviderType
-from super_cortex.store import SuperCortexStore
 from xibalba_auth0 import Auth0Verifier
+from super_cortex.mongo.store import MongoStore
+from support_mongo import make_store
 
 GEMINI_KEY = "gemini-test-key-0123456789abcdef"
 FAKE_SECRETS = [
@@ -41,78 +42,79 @@ FAKE_SECRETS = [
 ]
 
 
-def _insert_memory(conn, mem_id, text, *, tenant=None, scope="shared",
+def _insert_memory(store, mem_id, text, *, tenant=None, scope="shared",
                    epistemic="fact", created="2026-01-01T00:00:00+00:00"):
     meta = {"scope": scope}
     if tenant:
         meta["tenant_id"] = tenant
-    conn.execute(
-        "INSERT INTO memories (id, source_id, text, epistemic_class, lifecycle_status,"
-        " content_hash, namespace, metadata_json, created_at, updated_at)"
-        " VALUES (?, NULL, ?, ?, 'active', ?, 'ns', ?, ?, ?)",
-        (mem_id, text, epistemic, f"hash-{mem_id}", json.dumps(meta), created, created),
-    )
+    store._db["memories"].insert_one({
+        "memory_id": mem_id, "tenant_id": "default", "namespace_id": "ns",
+        "source_id": None, "text": text, "epistemic_class": epistemic,
+        "memory_type": "semantic", "lifecycle_status": "active",
+        "content_hash": f"hash-{mem_id}", "metadata": meta,
+        "visibility": "private", "schema_version": 1,
+        "created_at": created, "updated_at": created,
+    })
 
 
-def _insert_exchange(conn, exchange_id, session_id, scope_id, thinking):
-    conn.execute(
-        "INSERT INTO exchanges (exchange_id, session_id, prompt_text, prompt_hash,"
-        " response_text, response_hash, thinking_text, tool_calls_json,"
-        " context_hashes_json, turn_hash, parent_hash, created_at, scope_id, agent_id)"
-        " VALUES (?, ?, 'p', 'h', 'r', 'h', ?, '[]', '[]', 't', 'p',"
-        " '2026-01-01T00:00:00+00:00', ?, 'agent-a')",
-        (exchange_id, session_id, thinking, scope_id),
-    )
+def _insert_exchange(store, exchange_id, session_id, scope_id, thinking):
+    store._db["exchanges"].insert_one({
+        "exchange_id": exchange_id, "session_id": session_id, "seq": 1,
+        "prompt_text": "p", "prompt_hash": "h", "response_text": "r", "response_hash": "h",
+        "thinking_text": thinking, "tool_calls": [], "context_hashes": [],
+        "turn_hash": "t", "parent_hash": "p",
+        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+        "scope_id": scope_id, "agent_id": "agent-a",
+        "tenant_id": "default", "namespace_id": "shared", "schema_version": 1,
+    })
 
 
 @pytest.fixture()
-def seeded_store(tmp_path: Path) -> SuperCortexStore:
-    store = SuperCortexStore(tmp_path / "egress.db")
+def seeded_store(tmp_path: Path) -> MongoStore:
+    store = make_store()
     # MRN value only appears labeled (redactor keys off the label).
     secret_text = " ".join(FAKE_SECRETS[:-1])
-    with store._get_conn() as conn:
-        _insert_memory(
-            conn, "mem_aaaaaaaaaaaa",
-            f"AlphaWidgets roadmap. Contact {secret_text} MRN: ABC12345",
-            tenant="tenant-a", scope="tenant:tenant-a:shared", epistemic="rule",
-        )
-        _insert_memory(
-            conn, "mem_aaaaaaaaaaab", "AlphaWidgets private agent note",
-            tenant="tenant-a", scope="tenant:tenant-a:agent:x",
-            created="2026-01-02T00:00:00+00:00",
-        )
-        _insert_memory(
-            conn, "mem_bbbbbbbbbbbb", "BetaSecretThing acquisition plan",
-            tenant="tenant-b", scope="tenant:tenant-b:shared",
-        )
-        _insert_memory(conn, "mem_cccccccccccc", "LegacyThing pre-auth note", scope="shared")
-        for rel_id, sub, obj, evidence in [
-            ("rel_a", "AlphaWidgets", "Alice Liddell", ["mem_aaaaaaaaaaaa"]),
-            ("rel_b", "BetaSecretThing", "Bob Builder", ["mem_bbbbbbbbbbbb"]),
-            ("rel_x", "UnattributedThing", "MysteryEntity", ["ai_discovery"]),
-        ]:
-            conn.execute(
-                "INSERT INTO relations (relation_id, subject, predicate, object,"
-                " confidence, evidence_links_json, created_at) VALUES (?, ?, 'uses', ?, 0.9, ?,"
-                " '2026-01-01T00:00:00+00:00')",
-                (rel_id, sub, obj, json.dumps(evidence)),
-            )
-        for ent_id, label, evidence in [
-            ("ent_a", "AlphaWidgets", ["mem_aaaaaaaaaaaa"]),
-            ("ent_b", "BetaSecretThing", ["mem_bbbbbbbbbbbb"]),
-            ("ent_x", "OrphanEntity", []),
-        ]:
-            conn.execute(
-                "INSERT INTO entities (entity_id, label, aliases_json, evidence_links_json,"
-                " created_at) VALUES (?, ?, '[]', ?, '2026-01-01T00:00:00+00:00')",
-                (ent_id, label, json.dumps(evidence)),
-            )
-        _insert_exchange(conn, "ex_a", "tenant:tenant-a:s1", "tenant:tenant-a:shared",
-                         "alpha thought alice@example.com")
-        _insert_exchange(conn, "ex_b", "tenant:tenant-b:s1", "tenant:tenant-b:shared",
-                         "beta thought secret")
-        _insert_exchange(conn, "ex_local", "local-session", "shared", "local thought")
-        conn.commit()
+    _insert_memory(
+        store, "mem_aaaaaaaaaaaa",
+        f"AlphaWidgets roadmap. Contact {secret_text} MRN: ABC12345",
+        tenant="tenant-a", scope="tenant:tenant-a:shared", epistemic="rule",
+    )
+    _insert_memory(
+        store, "mem_aaaaaaaaaaab", "AlphaWidgets private agent note",
+        tenant="tenant-a", scope="tenant:tenant-a:agent:x",
+        created="2026-01-02T00:00:00+00:00",
+    )
+    _insert_memory(
+        store, "mem_bbbbbbbbbbbb", "BetaSecretThing acquisition plan",
+        tenant="tenant-b", scope="tenant:tenant-b:shared",
+    )
+    _insert_memory(store, "mem_cccccccccccc", "LegacyThing pre-auth note", scope="shared")
+    for rel_id, sub, obj, evidence in [
+        ("rel_a", "AlphaWidgets", "Alice Liddell", ["mem_aaaaaaaaaaaa"]),
+        ("rel_b", "BetaSecretThing", "Bob Builder", ["mem_bbbbbbbbbbbb"]),
+        ("rel_x", "UnattributedThing", "MysteryEntity", ["ai_discovery"]),
+    ]:
+        store._db["relations"].insert_one({
+            "relation_id": rel_id, "subject": sub, "predicate": "uses", "object": obj,
+            "confidence": 0.9, "evidence_links": evidence,
+            "tenant_id": "default", "namespace_id": "shared", "schema_version": 1,
+            "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+        })
+    for ent_id, label, evidence in [
+        ("ent_a", "AlphaWidgets", ["mem_aaaaaaaaaaaa"]),
+        ("ent_b", "BetaSecretThing", ["mem_bbbbbbbbbbbb"]),
+        ("ent_x", "OrphanEntity", []),
+    ]:
+        store._db["entities"].insert_one({
+            "entity_id": ent_id, "label": label, "aliases": [], "evidence_links": evidence,
+            "tenant_id": "default", "namespace_id": "shared", "schema_version": 1,
+            "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+        })
+    _insert_exchange(store, "ex_a", "tenant:tenant-a:s1", "tenant:tenant-a:shared",
+                     "alpha thought alice@example.com")
+    _insert_exchange(store, "ex_b", "tenant:tenant-b:s1", "tenant:tenant-b:shared",
+                     "beta thought secret")
+    _insert_exchange(store, "ex_local", "local-session", "shared", "local thought")
     return store
 
 
@@ -186,14 +188,12 @@ def test_local_mode_unchanged_unfiltered(seeded_store):
 
 
 def test_context_minimized_retrieval_relevant_first(seeded_store):
-    with seeded_store._get_conn() as conn:
-        for i in range(120):
-            _insert_memory(
-                conn, f"mem_filler{i:06d}", f"filler note {i}",
-                tenant="tenant-a", scope="tenant:tenant-a:shared",
-                created=f"2026-02-{(i % 28) + 1:02d}T00:00:00+00:00",
-            )
-        conn.commit()
+    for i in range(120):
+        _insert_memory(
+            seeded_store, f"mem_filler{i:06d}", f"filler note {i}",
+            tenant="tenant-a", scope="tenant:tenant-a:shared",
+            created=f"2026-02-{(i % 28) + 1:02d}T00:00:00+00:00",
+        )
     ctx = assemble_full_graph_context(
         seeded_store, scope="all", tenant_id="tenant-a", query="AlphaWidgets roadmap")
     assert len(ctx["memories"]) == inference.MAX_CONTEXT_MEMORIES

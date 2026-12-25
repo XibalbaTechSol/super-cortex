@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 from super_cortex.engine import EngineStore, HashingEmbedder, hybrid_search
 from super_cortex.engine.app import create_app
 from super_cortex.engine.chunking import chunk_text
-from super_cortex.engine.store import fts_query
+from support_mongo import make_engine_store
 
 DOCS = {
     "deploy": "We deployed the Oracle to Render after applying migration 25 as the postgres role.",
@@ -20,7 +20,7 @@ DOCS = {
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace="ns", namespaces={"ns", "other", "ns1", "agent-claude", "ok"})
     for doc_id, text in DOCS.items():
         s.upsert_document("ns", text, doc_id)
     yield s
@@ -36,7 +36,7 @@ def test_upsert_is_idempotent_and_update_replaces_old_text(store):
     store.upsert_document("ns", "Completely different content about kittens.", "deploy")
     assert "deploy" not in doc_ids(hybrid_search(store, "ns", "Oracle migration postgres", mode="lexical"))
     assert doc_ids(hybrid_search(store, "ns", "kittens", mode="lexical")) == ["deploy"]
-    assert store._conn.execute("SELECT COUNT(*) FROM chunks WHERE doc_id = 'deploy'").fetchone()[0] == 1
+    assert store._db["engine_chunks"].count_documents({"doc_id": "deploy"}) == 1
 
 
 def test_delete_removes_document_keyword_index_and_vectors_together(store):
@@ -44,7 +44,7 @@ def test_delete_removes_document_keyword_index_and_vectors_together(store):
     assert store.get_document("ns", "outage") is None
     for mode in ("lexical", "vector", "hybrid"):
         assert "outage" not in doc_ids(hybrid_search(store, "ns", "sensor port mismatch", mode=mode, threshold=0.0))
-    count = store._conn.execute("SELECT COUNT(*) FROM chunks_fts WHERE chunk_id LIKE 'outage#%'").fetchone()[0]
+    count = store._db["engine_chunks"].count_documents({"doc_id": "outage"})
     assert count == 0
 
 
@@ -61,7 +61,7 @@ def test_keyword_hit_survives_threshold_but_unrelated_vector_noise_does_not(stor
 
 
 def test_limit_above_ten_is_honoured():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace="ns", namespaces={"ns", "other", "ns1", "agent-claude", "ok"})
     for i in range(25):
         s.upsert_document("ns", f"release note number {i} about the gateway", f"d{i}")
     assert len(hybrid_search(s, "ns", "release gateway", limit=20, threshold=0.0)["results"]) == 20
@@ -78,11 +78,6 @@ def test_python_and_sqlite_vec_backends_rank_identically(store):
     assert all(abs(a - b) < 1e-5 for (_, a), (_, b) in zip(fast, slow))
 
 
-def test_fts_query_ors_content_words_and_drops_stopwords():
-    assert fts_query("What was the cause of the outage?") == '"cause" OR "outage"'
-    assert fts_query("the of a") is None
-
-
 def test_chunking_keeps_short_text_whole_and_overlaps_long_text():
     assert chunk_text("short memory") == ["short memory"]
     text = " ".join(f"Sentence number {i} has some words." for i in range(60))
@@ -95,7 +90,7 @@ def test_chunking_keeps_short_text_whole_and_overlaps_long_text():
 
 @pytest.fixture
 def api():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace="ns", namespaces={"ns", "other", "ns1", "agent-claude", "ok"})
     return TestClient(create_app(s, api_key="secret"))
 
 
@@ -111,7 +106,7 @@ def test_api_requires_bearer_key(api):
 def test_api_refuses_to_start_without_a_key(monkeypatch):
     monkeypatch.delenv("SUPER_CORTEX_ENGINE_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
-        create_app(EngineStore(":memory:", HashingEmbedder()))
+        create_app(make_engine_store(HashingEmbedder(), namespace="ns", namespaces={"ns", "other", "ns1", "agent-claude", "ok"}))
 
 
 def test_api_round_trip_matches_supermemory_shapes(api):

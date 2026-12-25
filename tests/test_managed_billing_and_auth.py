@@ -8,7 +8,7 @@ import pytest
 
 from super_cortex.managed import LimitExceeded, ManagedConfig, ManagedControl
 from super_cortex.plans import PLANS
-from super_cortex.store import ProvenanceStore
+from support_mongo import make_store
 from super_cortex.stripe_gateway import BillingUnavailable, StripeConfig, StripeGateway
 
 
@@ -93,9 +93,9 @@ def test_stripe_webhook_signature_verification():
 
 
 def test_user_account_lifecycle_via_auth0_identity(tmp_path):
-    store = ProvenanceStore(tmp_path / "prov.db")
+    store = make_store()
     cfg = ManagedConfig(home=tmp_path / "managed")
-    ctrl = ManagedControl(cfg, store=store)
+    ctrl = ManagedControl(cfg, store=store, mongo_db=store._db)
 
     # Auth0 is the only identity broker: a verified identity creates the
     # account and opens a managed session.
@@ -129,9 +129,9 @@ def test_user_account_lifecycle_via_auth0_identity(tmp_path):
 
 
 def test_agent_device_pairing_flow(tmp_path):
-    store = ProvenanceStore(tmp_path / "prov.db")
+    store = make_store()
     cfg = ManagedConfig(home=tmp_path / "managed")
-    ctrl = ManagedControl(cfg, store=store)
+    ctrl = ManagedControl(cfg, store=store, mongo_db=store._db)
 
     account, tenant, _ = ctrl.default_operator_context()
     agent_did = "did:integrity:b1a72980e8e45e97c7b92982a89b1963e470b45fa955c9bd245f046e1e32e39a"
@@ -166,7 +166,7 @@ def test_agent_device_pairing_flow(tmp_path):
 
 
 def test_stripe_subscription_checkout_webhook_and_quotas(tmp_path):
-    store = ProvenanceStore(tmp_path / "prov.db")
+    store = make_store()
     cfg = ManagedConfig(
         home=tmp_path / "managed",
         public_url="https://cortex-managed-pilot.onrender.com",
@@ -176,7 +176,7 @@ def test_stripe_subscription_checkout_webhook_and_quotas(tmp_path):
         team_price_id="price_team_monthly_149",
     )
     fake_stripe = FakeStripeGateway(cfg)
-    ctrl = ManagedControl(cfg, stripe=fake_stripe, store=store)
+    ctrl = ManagedControl(cfg, stripe=fake_stripe, store=store, mongo_db=store._db)
 
     reg = ctrl.oauth_login_or_register(
         provider="auth0", provider_user_id="auth0|bob-1",

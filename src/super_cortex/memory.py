@@ -20,7 +20,8 @@ from .models import (
     ScopeType,
     utc_now_iso,
 )
-from .store import ProvenanceStore, sha256_hex
+from .mongo.provenance import sha256_hex
+from .mongo.store import MongoStore as ProvenanceStore
 from .storage_backend import open_store
 
 logger = logging.getLogger(__name__)

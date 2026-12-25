@@ -23,6 +23,7 @@ from super_cortex.engine.principals import (
     token_digest,
 )
 from super_cortex.scope import subject_namespace
+from support_mongo import make_engine_store
 
 SUBJECT_A = "did:integrity:agent:aaaaaaaaaaaaaaaaaaaaaaaaaa"
 SUBJECT_B = "did:integrity:agent:bbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -51,7 +52,7 @@ def principals_file(tmp_path):
             {"id": "alpha", "role": "agent", "subject": SUBJECT_A,
              "token_sha256": token_digest(TOKEN_A), "namespaces": ["agent-alpha", "shared"]},
             {"id": "beta", "role": "agent", "subject": SUBJECT_B,
-             "token_sha256": token_digest(TOKEN_B), "namespaces": ["agent-beta", "shared"]},
+             "token_sha256": token_digest(TOKEN_B), "namespaces": ["agent-beta", "shared", "memories-only"]},
             {"id": "operator", "role": "operator", "token_sha256": token_digest(TOKEN_OP),
              "namespaces": ["*"]},
         ],
@@ -61,7 +62,7 @@ def principals_file(tmp_path):
 
 @pytest.fixture
 def store():
-    s = EngineStore(":memory:", HashingEmbedder())
+    s = make_engine_store(HashingEmbedder(), namespace="agent-alpha", namespaces={"agent-alpha", "agent-beta", "shared", "memories-only", subject_namespace(SUBJECT_A), subject_namespace(SUBJECT_B)})
     s.upsert_document("agent-alpha", "the alpha corpus holds the deployment note", "a1")
     s.upsert_document("agent-beta", "the beta corpus holds the billing note", "b1")
     yield s
@@ -266,7 +267,7 @@ def test_a_declared_shared_namespace_may_be_listed_by_several_agents(tmp_path):
         {"id": "a", "role": "agent", "subject": SUBJECT_A, "token_sha256": token_digest("a"),
          "namespaces": ["agent-alpha", "shared"]},
         {"id": "b", "role": "agent", "subject": SUBJECT_B, "token_sha256": token_digest("b"),
-         "namespaces": ["agent-beta", "shared"]},
+         "namespaces": ["agent-beta", "shared", "memories-only"]},
         {"id": "op", "role": "operator", "token_sha256": token_digest("o"), "namespaces": ["*"]},
     ]
     write_principals(path, entries, shared=["shared"])
@@ -316,13 +317,12 @@ def test_list_namespaces_includes_a_namespace_that_only_has_memories(store):
     produces memories (extraction) without documents was invisible to /namespaces --
     including to an operator auditing what exists.
     """
-    with store._lock:  # noqa: SLF001 - the schema is exactly what this test is about
-        store._conn.execute(  # noqa: SLF001
-            "INSERT INTO memories(id, namespace, content, status, is_inference, confidence, kind,"
-            " supersedes_id, extractor, model_key, embedding, created_at, updated_at)"
-            " VALUES ('m_only', 'memories-only', 'an isolated fact', 'latest', 0, 0.9, 'fact',"
-            " NULL, 'test', 'test-model', X'00000000', '2026-01-01T00:00:00+00:00',"
-            " '2026-01-01T00:00:00+00:00')"
-        )
-        store._conn.commit()  # noqa: SLF001
+    store._db["engine_memories"].insert_one({
+        "memory_id": "m_only", "namespace_id": "memories-only", "tenant_id": "default",
+        "content": "an isolated fact", "status": "latest", "is_inference": False,
+        "confidence": 0.9, "kind": "fact", "supersedes_id": None, "extractor": "test",
+        "model_key": "test-model", "embedding": [0.0] * 256,
+        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+        "schema_version": 1,
+    })
     assert "memories-only" in store.list_namespaces()

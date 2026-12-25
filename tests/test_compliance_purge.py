@@ -9,7 +9,6 @@ from super_cortex.compliance_and_spotcheck import PURGED_SENTINEL, hard_purge_me
 from super_cortex.models import MemoryRecord
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
-from super_cortex.store import ProvenanceStore
 
 NS = "ns1"
 
@@ -25,7 +24,7 @@ def _ctx() -> TenantContext:
 
 
 def _stores(tmp_path):
-    return ProvenanceStore(tmp_path / "provenance.db", hosted=False), MongoStore(
+    return MongoStore(_db(), _ctx()), MongoStore(
         _db(), _ctx()
     )
 

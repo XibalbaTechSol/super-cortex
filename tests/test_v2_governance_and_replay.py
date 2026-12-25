@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.cli import app as cli_app
 from super_cortex.compliance_and_spotcheck import export_compliance_bundle
 from super_cortex.governance import (
@@ -16,11 +14,13 @@ from super_cortex.governance import (
     LegalHoldViolationError,
     PromotionPolicyError,
 )
-from super_cortex.store import ProvenanceStore
+from super_cortex.mongo.store import MongoStore
+from super_cortex.mongo.tenancy import TenantContext
+from support_mongo import make_ledger, make_store
 
 
 def test_promotion_gates_enforce_thresholds_and_human_signoff(tmp_path: Path) -> None:
-    ledger = BitemporalLedger(tmp_path / "promo.db")
+    ledger = make_ledger()
     gov = CortexGovernanceEngine(ledger)
     ns = "shared"
 
@@ -68,7 +68,7 @@ def test_promotion_gates_enforce_thresholds_and_human_signoff(tmp_path: Path) ->
 
 def test_legal_hold_blocks_tombstone_then_erasure_preserves_audit_chain(tmp_path: Path) -> None:
     db_path = tmp_path / "erasure.db"
-    ledger = BitemporalLedger(db_path)
+    ledger = make_ledger()
     gov = CortexGovernanceEngine(ledger)
     ns = "hipaa_vault"
 
@@ -101,17 +101,15 @@ def test_legal_hold_blocks_tombstone_then_erasure_preserves_audit_chain(tmp_path
     erased = gov.tombstone_claim(ns, fact_id, tx_time=250, redaction_reason="GDPR Art 17 erasure")
     assert erased["status"] == "TOMBSTONED"
 
-    # Verify claim_json & salt_hex are NULL in SQLite while payload_commitment + chain + SMT remain 100% valid
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT claim_json, salt_hex, status, payload_commitment FROM cortex_facts WHERE fact_id = ?", (fact_id,)).fetchone()
+    # Verify claim_json & salt_hex are NULL while payload_commitment + chain + SMT remain 100% valid
+    row = ledger._db["ledger_facts"].find_one({"fact_id": fact_id}, {"_id": 0})
     assert row["claim_json"] is None
     assert row["salt_hex"] is None
     assert row["status"] == "TOMBSTONED"
     assert row["payload_commitment"] == erased["payload_commitment_preserved"]
 
-    tb = conn.execute("SELECT purge_all_versions FROM cortex_vector_tombstones WHERE fact_id = ?", (fact_id,)).fetchone()
-    assert tb["purge_all_versions"] == 1
+    tb = ledger._db["ledger_vector_tombstones"].find_one({"fact_id": fact_id}, {"_id": 0})
+    assert tb["purge_all_versions"] in (1, True)
 
     assert ledger.verify_namespace_chain(ns)["valid"] is True
     verdict = gov.verify_reasoning_step(ns, trajectory_id="traj:1", step_index=0, event_seq=erased["event_seq"])
@@ -121,10 +119,10 @@ def test_legal_hold_blocks_tombstone_then_erasure_preserves_audit_chain(tmp_path
     assert verdict["payload_commitment_valid"] is True
 
 
-def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path) -> None:
+def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "cli_v2.db"
-    store = ProvenanceStore(db_path)
-    ledger = BitemporalLedger(db_path)
+    ledger = make_ledger()
+    store = MongoStore(ledger._db, TenantContext(tenant_id="default", namespace_ids=frozenset({"shared"})), namespace_id="shared")
     gov = CortexGovernanceEngine(ledger)
 
     rec = ledger.insert_fact(
@@ -139,12 +137,13 @@ def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path) -> None:
     )
     gov.place_legal_hold("shared", reason="SOC2 evidence retention", tx_time=15)
 
-    bundle = export_compliance_bundle(store)
+    bundle = export_compliance_bundle(store, ledger=ledger)
     assert "v2_governance" in bundle
     assert len(bundle["v2_governance"]["namespaces"]) == 1
     assert bundle["v2_governance"]["namespaces"][0]["chain_verified"] is True
     assert len(bundle["v2_governance"]["active_legal_holds"]) == 1
 
+    monkeypatch.setattr("super_cortex.storage_backend.mongo_database", lambda: ledger._db)
     runner = CliRunner()
     res = runner.invoke(
         cli_app,
@@ -168,8 +167,8 @@ def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path) -> None:
 
 def test_compliance_bundle_counts_tombstoned_facts(tmp_path: Path) -> None:
     db_path = tmp_path / "cli_v2.db"
-    store = ProvenanceStore(db_path)
-    ledger = BitemporalLedger(db_path)
+    ledger = make_ledger()
+    store = MongoStore(ledger._db, TenantContext(tenant_id="default", namespace_ids=frozenset({"shared"})), namespace_id="shared")
     gov = CortexGovernanceEngine(ledger)
 
     rec = ledger.insert_fact(
@@ -184,7 +183,7 @@ def test_compliance_bundle_counts_tombstoned_facts(tmp_path: Path) -> None:
     )
     gov.tombstone_claim("shared", rec["fact_id"], tx_time=20, redaction_reason="retention")
 
-    bundle = export_compliance_bundle(store)
+    bundle = export_compliance_bundle(store, ledger=ledger)
     assert bundle["v2_governance"]["tombstoned_fact_count"] == 1
     assert [ns["namespace"] for ns in bundle["v2_governance"]["namespaces"]] == ["shared"]
     assert bundle["v2_governance"]["namespaces"][0]["chain_verified"] is True

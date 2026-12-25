@@ -33,7 +33,7 @@ flowchart LR
 
     subgraph Ledger["3. Cryptographic Dual-Plane Storage"]
         SM["Native LocalCortexClient (default, lexical search)<br/>or optional Engine/Supermemory HTTP backend (FTS5 + vector)"]
-        DB["Provenance Ledger (~/.super-cortex/provenance.db)<br/>Bitemporal Facts · SHA-256 Chain · 256-bit StateSMT"]
+        DB["Provenance Ledger (MongoDB Atlas)<br/>Bitemporal Facts · SHA-256 Chain · 256-bit StateSMT"]
         MECH --> DB
         POP --> DB
         ZEP --> SM
@@ -186,7 +186,7 @@ super-cortex/
 
 ### Prerequisites
 - Python 3.12+ with `uv`
-- No memory backend required by default: `native_local` mode runs in-process against `~/.super-cortex/provenance.db`. Optional HTTP backend: set `SUPERMEMORY_URL` + `SUPERMEMORY_API_KEY` to point at the SuperCortex engine ([docs/ENGINE.md](docs/ENGINE.md), `127.0.0.1:6768`) or Supermemory Local (`127.0.0.1:6767`); session extraction requires this HTTP backend.
+- MongoDB Atlas is the only backend: set `MONGODB_URI` (see [docs/MONGODB_DEPLOYMENT.md](docs/MONGODB_DEPLOYMENT.md)); `native_local` mode then runs in-process against MongoDB. Optional HTTP backend: set `SUPERMEMORY_URL` + `SUPERMEMORY_API_KEY` to point at the SuperCortex engine ([docs/ENGINE.md](docs/ENGINE.md), `127.0.0.1:6768`) or Supermemory Local (`127.0.0.1:6767`); session extraction requires this HTTP backend.
 
 ### Diagnostic Doctor
 Verify daemon connectivity, API key authorization, and database chain integrity:

@@ -13,7 +13,7 @@ import logging
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from super_cortex.store import SuperCortexStore
+from super_cortex.mongo.store import MongoStore as SuperCortexStore
 
 logger = logging.getLogger("super_cortex.data_science")
 

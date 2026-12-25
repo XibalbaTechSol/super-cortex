@@ -12,7 +12,7 @@ from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.crypto_agility import generate_test_keypair, sign_with_suite
 from super_cortex.managed import ManagedConfig
-from super_cortex.store import canonical_json
+from super_cortex.mongo.provenance import canonical_json
 from xibalba_auth0 import Auth0Verifier
 
 BASE = "https://cortex-managed-pilot.onrender.com"

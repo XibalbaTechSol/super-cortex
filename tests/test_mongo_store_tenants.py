@@ -8,7 +8,6 @@ import pytest
 from super_cortex.models import TenantRecord
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
-from super_cortex.store import ProvenanceStore
 
 NS = "ns1"
 STAMP = "2026-01-01T00:00:00+00:00"
@@ -25,7 +24,7 @@ def _ctx(tenant: str = "tenant_test_one") -> TenantContext:
 
 
 def _stores(tmp_path):
-    return ProvenanceStore(tmp_path / "provenance.db", hosted=False), MongoStore(
+    return MongoStore(_db(), _ctx()), MongoStore(
         _db(), _ctx(), hosted=False
     )
 

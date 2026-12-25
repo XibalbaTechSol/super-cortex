@@ -75,6 +75,7 @@ class ControlPlaneRepository:
         self._usage = db["managed_usage"]
         self._operations = db["managed_operations"]
         self._inquiries = db["contact_inquiries"]
+        self._stripe_events = db["stripe_events"]
 
     # -- accounts ---------------------------------------------------------------------------
 
@@ -127,6 +128,63 @@ class ControlPlaneRepository:
     def account_by_subject(self, auth0_sub: str) -> dict[str, Any] | None:
         identity = self._identities.find_one({"auth0_sub": (auth0_sub or "").strip()})
         return self.account(identity["account_id"]) if identity else None
+
+    def account_by_email(self, email: str) -> dict[str, Any] | None:
+        norm = _normalize_email(email or "")
+        if not norm:
+            return None
+        return self._accounts.find_one({"email": norm}, {"_id": 0})
+
+    def first_account(self) -> dict[str, Any] | None:
+        return self._accounts.find_one({}, {"_id": 0}, sort=[("created_at", 1)])
+
+    def account_with_principal(self, tenant_id: str) -> bool:
+        return self._accounts.find_one({"principal_id": tenant_id}, {"_id": 0}) is not None
+
+    def set_account_fields(self, account_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+        update = dict(fields)
+        update["updated_at"] = _now()
+        self._accounts.update_one({"account_id": account_id}, {"$set": update})
+        return self.account(account_id)
+
+    def set_account_password(self, account_id: str, password_hash: str, password_salt: str) -> None:
+        self._accounts.update_one(
+            {"account_id": account_id},
+            {"$set": {"password_hash": password_hash, "password_salt": password_salt, "updated_at": _now()}},
+        )
+
+    def rename_tenant(self, *, old_id: str, new_id: str, account_id: str) -> None:
+        """Move an owned tenant (and its memberships/sessions/account) to a new id."""
+        now = _now()
+        self._tenants.update_one(
+            {"tenant_id": old_id, "owner_account_id": account_id},
+            {"$set": {"tenant_id": new_id, "updated_at": now}},
+        )
+        self._workspace_memberships.update_many(
+            {"tenant_id": old_id, "account_id": account_id},
+            {"$set": {"tenant_id": new_id, "updated_at": now}},
+        )
+        self._sessions.update_many(
+            {"tenant_id": old_id, "account_id": account_id},
+            {"$set": {"tenant_id": new_id}},
+        )
+        self._accounts.update_one(
+            {"account_id": account_id},
+            {"$set": {"principal_id": new_id, "updated_at": now}},
+        )
+
+    def stripe_event_seen(self, event_id: str) -> bool:
+        if not (event_id or "").strip():
+            return False
+        return self._stripe_events.find_one({"event_id": event_id}, {"_id": 0}) is not None
+
+    def record_stripe_event(self, event_id: str) -> None:
+        if (event_id or "").strip():
+            self._stripe_events.update_one(
+                {"event_id": event_id},
+                {"$setOnInsert": {"event_id": event_id, "created_at": _now()}},
+                upsert=True,
+            )
 
     def ensure_account(
         self,

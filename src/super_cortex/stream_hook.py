@@ -7,7 +7,7 @@ from collections.abc import AsyncIterable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .bitemporal_store import BitemporalLedger
+from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger
 from .classifier import extract_triples
 from .pii_redactor import DeterministicPiiPhiRedactor
 from .staging_ring import BoundedStagingRing, EvictionReport

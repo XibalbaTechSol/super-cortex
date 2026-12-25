@@ -738,7 +738,7 @@ async def ingest_otlp_traces(
                             evaluate_scope_bound_workflows,
                         )
 
-                        db_path = getattr(getattr(cortex, "store", None), "db_path", None)
+                        db_path = getattr(getattr(cortex, "store", None), "db_path", None) or "mongo"
                         org_state = enrich_org_state_with_legal_holds(db_path, scope, {})
                         pg_verdict = PathGovernanceEngine().evaluate(
                             service_name,

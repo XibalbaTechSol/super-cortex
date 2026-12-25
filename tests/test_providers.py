@@ -7,13 +7,13 @@ from starlette.testclient import TestClient
 from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.models import ProviderRecord, ProviderType
-from super_cortex.store import SuperCortexStore
+from support_mongo import make_store
 
 
 @pytest.fixture
 def temp_store(tmp_path: Path) -> SuperCortexStore:
     db_file = tmp_path / "test_providers.db"
-    return SuperCortexStore(db_file)
+    return make_store()
 
 
 def test_default_providers_seeded(temp_store: SuperCortexStore):

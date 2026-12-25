@@ -19,7 +19,8 @@ TENANT = "jacob-v-universe-org"
 
 
 @pytest.fixture
-def cortex(tmp_path: Path) -> SuperCortex:
+def cortex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SuperCortex:
+    monkeypatch.setenv("CORTEX_TENANT_ID", TENANT)
     return SuperCortex(config=SuperCortexConfig(db_path=tmp_path / "provenance.db"))
 
 
@@ -56,6 +57,7 @@ def test_register_agent_without_identity_keeps_legacy_rows_unclaimed(cortex: Sup
 
 def _hosted_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("CORTEX_TENANT_ID", TENANT)
     app = create_app(
         config=SuperCortexConfig(db_path=tmp_path / "provenance.db"),
         managed_config=ManagedConfig(

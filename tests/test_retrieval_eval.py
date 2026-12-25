@@ -17,6 +17,7 @@ from super_cortex.retrieval_eval.dataset import (
 from super_cortex.retrieval_eval.metrics import paired_difference_ci, per_query_scores, reciprocal_rank
 from super_cortex.retrieval_eval.runner import compare, control_check, evaluate, render_markdown
 from super_cortex.retrieval_eval.targets import RandomTarget, dedupe, document_id
+from support_mongo import make_engine_store
 
 TOPICS = ["oracle", "stripe", "sensor", "embedding", "worktree", "billing", "pilot", "ledger",
           "merkle", "gateway", "telemetry", "policy", "quarantine", "spool", "registry", "anvil",
@@ -46,7 +47,7 @@ class ConstantTarget:
 
 @pytest.fixture(scope="module")
 def corpus():
-    store = EngineStore(":memory:", HashingEmbedder())
+    store = make_engine_store(HashingEmbedder(), namespace="ns")
     ids = []
     for i, topic in enumerate(TOPICS):
         doc_id = f"d{i}"

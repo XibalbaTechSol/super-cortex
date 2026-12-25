@@ -11,7 +11,7 @@ from typing import Any
 from .classifier import classify_epistemic, classify_para
 from .models import EpistemicClass, LifecycleStatus, MemoryRecord, ScopeRecord, ScopeType
 from .redaction_and_otlp import redact_secrets
-from .store import ProvenanceStore
+from .mongo.store import MongoStore as ProvenanceStore
 
 log = logging.getLogger(__name__)
 

@@ -12,7 +12,6 @@ import pytest
 
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections
-from super_cortex.store import ProvenanceStore
 
 STAMP = "2026-01-01T00:00:00+00:00"
 PAYLOADS = [{"a": 1}, {"nested": ["x", 2], "ok": True}, {"unicode": "héllo", "n": None}]
@@ -29,7 +28,7 @@ def _ctx(*namespaces: str) -> TenantContext:
 
 
 def _sqlite_store(tmp_path) -> ProvenanceStore:
-    return ProvenanceStore(tmp_path / "provenance.db")
+    return MongoStore(_db(), _ctx())
 
 
 def test_event_chain_matches_the_sqlite_ledger(tmp_path):

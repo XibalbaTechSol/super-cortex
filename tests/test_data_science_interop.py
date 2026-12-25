@@ -37,24 +37,16 @@ def ds_cortex(tmp_path):
     cortex.store.add_relation("MarkovTransitionMatrix", "converges_to", "StationaryDistribution", confidence=0.99)
 
     # Memories
-    with cortex.store._get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO memories (id, source_id, text, epistemic_class, lifecycle_status, content_hash, namespace, metadata_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-            """,
-            (
-                "mem_test_pid",
-                "quant:pid:rule",
-                "PID control parameters set to Kp=1.85, Ki=0.22, Kd=0.08 for dynamic grid rebalancing.",
-                "rule",
-                "active",
-                "0xPID12345",
-                "agent:quant",
-                json.dumps({"scope": "agent:quant", "category": "trading"}),
-            ),
-        )
-        conn.commit()
+    cortex.store._db["memories"].insert_one({
+        "memory_id": "mem_test_pid", "tenant_id": "default", "namespace_id": "agent:quant",
+        "source_id": "quant:pid:rule",
+        "text": "PID control parameters set to Kp=1.85, Ki=0.22, Kd=0.08 for dynamic grid rebalancing.",
+        "epistemic_class": "rule", "memory_type": "semantic", "lifecycle_status": "active",
+        "content_hash": "0xPID12345",
+        "metadata": {"scope": "agent:quant", "category": "trading"},
+        "visibility": "private", "schema_version": 1,
+        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00",
+    })
 
     # Exchange with thought and tool call
     cortex.record_exchange(

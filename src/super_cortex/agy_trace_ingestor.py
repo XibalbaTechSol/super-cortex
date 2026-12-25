@@ -11,7 +11,8 @@ from typing import Any
 from .models import EpistemicClass, LifecycleStatus, MemoryRecord, utc_now_iso
 from .path_governance import PathGovernanceEngine, PathStep
 from .pii_redactor import DeterministicPiiPhiRedactor
-from .store import ProvenanceStore
+from .config import SuperCortexConfig
+from .storage_backend import open_store
 from .zep_memory import ZepTemporalMemory
 
 _USER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
@@ -84,7 +85,7 @@ def ingest_all_agy_traces(
     brain_dir = Path(brain_root) if brain_root else (Path.home() / ".gemini" / "antigravity-cli" / "brain")
     db = Path(db_path)
 
-    store = ProvenanceStore(db)
+    store = open_store(SuperCortexConfig(db_path=db))
     zep = ZepTemporalMemory(db)
     path_gov = PathGovernanceEngine()
     redactor = DeterministicPiiPhiRedactor(master_salt=str(db).encode("utf-8"))

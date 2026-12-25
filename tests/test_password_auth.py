@@ -4,12 +4,12 @@ from __future__ import annotations
 import pytest
 
 from super_cortex.managed import ManagedConfig, ManagedControl
-from super_cortex.store import ProvenanceStore
+from support_mongo import make_store
 
 
 def _ctrl(tmp_path) -> ManagedControl:
-    store = ProvenanceStore(tmp_path / "prov.db")
-    return ManagedControl(ManagedConfig(home=tmp_path / "managed"), store=store)
+    store = make_store()
+    return ManagedControl(ManagedConfig(home=tmp_path / "managed"), store=store, mongo_db=store._db)
 
 
 def test_register_then_login_opens_a_real_session(tmp_path) -> None:

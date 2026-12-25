@@ -4,14 +4,13 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
-from super_cortex.bitemporal_store import BitemporalLedger
 from super_cortex.symbolic_retrieval import CortexPolicySelector, SymbolicMemoryEngine
-from super_cortex.tiered_vector import TieredVectorIndex
+from support_mongo import make_ledger, make_vector_index
 
 
 def test_immediate_read_after_write_visibility_zero_sealing(tmp_path: Path) -> None:
     db_path = tmp_path / "raw_tail.db"
-    vec_idx = TieredVectorIndex(db_path, tail_capacity=64)
+    vec_idx = make_vector_index(tail_capacity=64)
     vec_idx.upsert_vector("shared", "fact_001", [1.0, 0.0, 0.0, 0.0], vector_version=1, auto_seal=False)
 
     hits = vec_idx.search("shared", [1.0, 0.0, 0.0, 0.0], candidate_fact_ids={"fact_001"}, top_k=5)
@@ -22,7 +21,7 @@ def test_immediate_read_after_write_visibility_zero_sealing(tmp_path: Path) -> N
 
 def test_anti_leakage_churn_stress_zero_stale_hits(tmp_path: Path) -> None:
     db_path = tmp_path / "churn.db"
-    vec_idx = TieredVectorIndex(db_path, tail_capacity=10)
+    vec_idx = make_vector_index(tail_capacity=10)
     rng = random.Random(42)
     ns = "stress"
 
@@ -76,8 +75,8 @@ def test_anti_leakage_churn_stress_zero_stale_hits(tmp_path: Path) -> None:
 
 def test_truth_before_popularity_excludes_superseded_high_mfu_fact(tmp_path: Path) -> None:
     db_path = tmp_path / "truth_first.db"
-    ledger = BitemporalLedger(db_path)
-    vec_idx = TieredVectorIndex(db_path, tail_capacity=32)
+    ledger = make_ledger()
+    vec_idx = make_vector_index(tail_capacity=32)
     engine = SymbolicMemoryEngine(ledger, vec_idx)
     ns = "governance"
 
@@ -93,12 +92,9 @@ def test_truth_before_popularity_excludes_superseded_high_mfu_fact(tmp_path: Pat
         tier="EPISODIC",
     )
     vec_idx.upsert_vector(ns, f_old["fact_id"], [1.0, 0.0, 0.0], vector_version=1)
-    with ledger._get_conn() as conn:
-        conn.execute(
-            "UPDATE cortex_fact_telemetry SET num_recalled = 9999 WHERE fact_id = ?",
-            (f_old["fact_id"],),
-        )
-        conn.commit()
+    ledger._db["ledger_fact_telemetry"].update_one(
+        {"fact_id": f_old["fact_id"]}, {"$set": {"num_recalled": 9999}}
+    )
 
     # Supersede with fact B (num_recalled = 1)
     f_new = ledger.supersede_fact(

@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any
 
-from .bitemporal_store import BitemporalLedger, _smt_leaf_payload
+from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger, _smt_leaf_payload
 from .ledger_policy import (
     PROMOTION_POLICY_VERSION as _PROMOTION_POLICY_VERSION,
     LedgerPolicyError,

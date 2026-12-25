@@ -1,8 +1,7 @@
 """MongoDB-backed implementation of the ``ProvenanceStore`` surface.
 
-The SQLite ``ProvenanceStore`` is still the runtime while this class grows one
-method group at a time. Every group lands here as a parity-tested port, and the
-SQLite implementation is deleted once the surface is complete. Nothing in this
+The SQLite ``ProvenanceStore`` was deleted in the 2026-12 cutover; this class
+is the only v1 store, covering the full parity-tested surface. Nothing in this
 module imports ``sqlite3``.
 
 The first group is the provenance event chain: ``append_event`` and
@@ -22,6 +21,7 @@ namespace and read across the context's namespaces.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 import uuid
@@ -48,6 +48,8 @@ from ..models import (
     ProviderType,
     RelationRecord,
     ScopeRecord,
+    ScopeType,
+    TenantPlan,
     TenantRecord,
     utc_now_iso,
 )
@@ -125,6 +127,108 @@ class MongoStore:
         # Same startup migration as the SQLite store: encrypt legacy plaintext
         # provider keys (fail-closed in hosted mode when no key is configured).
         self.migrate_plaintext_provider_keys()
+        self._seed_defaults()
+
+    def _seed_defaults(self) -> None:
+        """Seed default providers/tenants on a fresh install (SQLite parity)."""
+        now = utc_now_iso()
+        if self._providers.count_documents({}) == 0:
+            gemini_env = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+            anthropic_env = os.getenv("ANTHROPIC_API_KEY") or ""
+            has_gemini = bool(gemini_env)
+            defaults = [
+                ("gemini", "Google Gemini", ProviderType.GEMINI.value,
+                 "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash",
+                 1 if has_gemini else 0,
+                 {"description": "Google Gemini 2.5 Flash / Pro Multimodal Engine", "rpm_limit": 60}),
+                ("anthropic", "Anthropic Claude", ProviderType.ANTHROPIC.value,
+                 "https://api.anthropic.com/v1", "claude-3-7-sonnet-20250219",
+                 1 if (not has_gemini and anthropic_env) else 0,
+                 {"description": "Anthropic Claude 3.7 / 3.5 Sonnet Deep Reasoning", "max_tokens": 1500}),
+                ("openai", "OpenAI", ProviderType.OPENAI.value,
+                 "https://api.openai.com/v1", "gpt-4o", 0,
+                 {"description": "OpenAI GPT-4o / GPT-4o-mini", "max_tokens": 1500}),
+                ("groq", "Groq LPU", ProviderType.GROQ.value,
+                 "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", 0,
+                 {"description": "Groq Ultra-Fast LPU Inference"}),
+                ("ollama", "Ollama Local", ProviderType.OLLAMA.value,
+                 "http://localhost:11434/v1", "llama3.2", 0,
+                 {"description": "Local Offline Ollama Endpoint"}),
+            ]
+            for pid, name, ptype, url, model, active, settings in defaults:
+                self._providers.insert_one({
+                    "provider_id": pid, "name": name, "provider_type": ptype, "api_key": "",
+                    "base_url": url, "default_model": model, "is_active": bool(active),
+                    "settings": settings, "tenant_id": self._ctx.tenant_id,
+                    "namespace_id": self._default_namespace, "schema_version": SCHEMA_VERSION,
+                    "created_at": now, "updated_at": now,
+                })
+        if self._scopes.count_documents({}) == 0:
+            for scope in [
+                ScopeRecord(scope_id="shared", name="Xibalba Solutions",
+                            scope_type=ScopeType.SHARED.value,
+                            description="Company-wide memory shared by every Xibalba Solutions agent"),
+                ScopeRecord(scope_id="agent:xibalba", name="Xibalba Executive Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="xibalba",
+                            description="Isolated operational memory enclave for Xibalba orchestrator"),
+                ScopeRecord(scope_id="agent:hermes", name="Hermes Agent Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="hermes",
+                            description="Private operational memory for Hermes agent"),
+                ScopeRecord(scope_id="agent:agy", name="Antigravity Agent Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="agy",
+                            description="Autonomous workspace orchestration and swarm execution memory"),
+                ScopeRecord(scope_id="agent:claude", name="Claude Code Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="claude",
+                            description="Private operational memory for Claude Code CLI sessions"),
+                ScopeRecord(scope_id="agent:cortex", name="Xibalba Cortex Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="cortex",
+                            description="Graph Laplacian & Epistemic verification memory engine"),
+                ScopeRecord(scope_id="agent:cursor", name="Cursor IDE Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="cursor",
+                            description="Composer agent code synthesis and editor workspace memory"),
+                ScopeRecord(scope_id="agent:shield", name="Xibalba Shield Scope",
+                            scope_type=ScopeType.SINGLE_AGENT.value, agent_id="shield",
+                            description="Private operational memory for Xibalba Shield defensive monitoring"),
+            ]:
+                self.save_scope(scope)
+        if self._agents.count_documents({}) == 0:
+            for agent_id, name, scope_id, client_type in [
+                ("xibalba", "Xibalba Orchestrator", "shared", "antigravity"),
+                ("hermes", "Hermes Prime", "agent:hermes", "hermes"),
+                ("agy", "Antigravity Controller", "agent:agy", "antigravity"),
+                ("claude", "Claude Code CLI", "agent:claude", "claude_code"),
+                ("cortex", "Xibalba Cortex", "agent:cortex", "cortex"),
+                ("cursor", "Cursor IDE Composer", "agent:cursor", "cursor"),
+                ("shield", "Xibalba Shield", "agent:shield", "shield"),
+            ]:
+                self.save_agent(AgentRecord(
+                    agent_id=agent_id, name=name, default_scope_id=scope_id,
+                    client_type=client_type,
+                ))
+        if self._tenants.count_documents({}) == 0:
+            for rec in [
+                TenantRecord(
+                    id="tenant_xibalba_core", name="Xibalba Enterprise Cluster",
+                    plan=TenantPlan.ENTERPRISE.value, rate_limit_rpm=1200,
+                    daily_quota_requests=100000,
+                    metadata={"company": "Xibalba Solutions LLC",
+                              "tier": "Enterprise Multi-Agent Orchestration",
+                              "contact": "engineering@xibalba.io"},
+                ),
+                TenantRecord(
+                    id="tenant_agent_collective", name="Autonomous Agent Swarm Network",
+                    plan=TenantPlan.SCALE.value, rate_limit_rpm=300,
+                    daily_quota_requests=25000,
+                    metadata={"description": "Distributed Agent Swarms & Consensus Engine"},
+                ),
+                TenantRecord(
+                    id="tenant_dev_sandbox", name="Developer Pro Sandbox",
+                    plan=TenantPlan.PRO.value, rate_limit_rpm=120,
+                    daily_quota_requests=10000,
+                    metadata={"description": "Individual Developer & Researcher Tier"},
+                ),
+            ]:
+                self.save_tenant(rec)
 
     @property
     def default_namespace_id(self) -> str:
@@ -948,8 +1052,14 @@ class MongoStore:
         )
 
     def list_agents(self) -> list[AgentRecord]:
-        """List agents in the caller's scope, oldest first."""
-        cursor = self._agents.find(self._ctx.scope_filter(), {"_id": 0}).sort("created_at", 1)
+        """List agents in the caller's scope, oldest first.
+
+        Legacy seeded agents carry no tenant (they predate tenancy) and stay
+        visible to every caller, matching the SQLite listing.
+        """
+        query = self._ctx.scope_filter()
+        query["tenant_id"] = {"$in": [self._ctx.tenant_id, None]}
+        cursor = self._agents.find(query, {"_id": 0}).sort("created_at", 1)
         return [self._to_agent_record(document) for document in cursor]
 
     def get_agent(self, agent_id: str) -> AgentRecord | None:
