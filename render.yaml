@@ -24,6 +24,17 @@ services:
         sync: false
       - key: MONGODB_DB_NAME
         value: super_cortex
+      # Memory-plane tenancy: the migrated corpus lives under tenant "default"
+      # with no metadata.tenant_id stamp; the managed workspace below is the
+      # legacy-claim tenant that may read those unstamped rows. Without these
+      # the store context collapses to {xibalba, xibalba-solutions} and the
+      # hosted viewer renders an empty console for the workspace owner.
+      - key: CORTEX_TENANT_ID
+        value: default
+      - key: CORTEX_NAMESPACES
+        value: agent-agy,agent-claude,agent-claude_audit,agent-codex,agent-cortex,agent-cursor,agent-hermes,agent-hermes_quant,agent-nurse-rachel,agent-openhands_swe,agent-quant,agent-shield,agent-shield.cloud,agent-shield.local,agent-shield_guard,agent-tau_ops,agent:agy,agent:xibalba,cortex-core,cortex-security,cortex-ui,default,reconciled,shared,subject-95a28047d0237715256f3295ff643b8c,test-agent-flow,workspace-quant-control,xibalba,xibalba-solutions,xibalba-sovereign,xibalba.fleet,zz-byom-probe,zz-probe
+      - key: SUPER_CORTEX_ACTOR_DID
+        value: did:integrity:agent:55bw323gvoq7upjob4adw4ts7u
       - key: SUPER_CORTEX_SNAPSHOT_BUCKET
         value: snapshots
       # Auth0 Universal Login (Google + GitHub), tenant shared with Shield.
@@ -44,7 +55,7 @@ services:
       - key: SUPER_CORTEX_REQUIRE_AUTH
         value: "1"
       - key: CORTEX_LEGACY_TENANT_ID
-        sync: false
+        value: jacob-v-universe-org
       - key: SUPER_CORTEX_INGEST_RATE_LIMIT_RPM
         value: "120"
       # Secrets at rest (fail-closed hosted): set in dashboard, never commit.
