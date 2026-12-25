@@ -628,7 +628,8 @@ class SuperCortex:
         result = []
         for s in scopes:
             d = s.model_dump()
-            d["memory_count"] = counts.get(s.scope_id, 0)
+            # Counts are tenant-normalized (see MongoStore._plain_scope).
+            d["memory_count"] = counts.get(_strip_tenant_prefix(s.scope_id), 0)
             result.append(d)
         return result
 

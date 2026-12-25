@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
@@ -214,6 +215,10 @@ def create_app(
             return raw
         prefix = f"tenant:{identity['tenant_id']}:"
         return raw if raw.startswith(prefix) else prefix + raw
+
+    def _plain_scope_id(value: Any) -> str:
+        """Scope id without its hosted-API ``tenant:<id>:`` prefix."""
+        return re.sub(r"^tenant:[^:]+:", "", str(value or ""), count=1)
 
     def _stamp_tenant(identity: dict[str, Any] | None, metadata: Any) -> dict[str, Any]:
         meta = dict(metadata) if isinstance(metadata, dict) else {}
@@ -498,13 +503,20 @@ def create_app(
         workspace_id = str(identity["tenant_id"]) if identity else "tenant_xibalba_core"
         if request.method == "GET":
             raw_agents = cortex.list_agents()
-            mems = cortex.store.list_memories(limit=5000)
             sessions = cortex.get_session_distribution()
-            mem_counts: dict[str, int] = {}
-            for m in mems:
-                aid = str((m.get("metadata") or {}).get("agent_id") or "")
-                if aid:
-                    mem_counts[aid] = mem_counts.get(aid, 0) + 1
+            # Per-agent counts over the full collection. The previous
+            # list_memories(limit=5000) slice read metadata.agent_id off
+            # summary rows (which flatten agent_id and carry no metadata
+            # dict), so every agent counted zero.
+            _count_by_agent = getattr(cortex.store, "count_memories_by_agent", None)
+            if callable(_count_by_agent):
+                mem_counts: dict[str, int] = _count_by_agent()
+            else:
+                mem_counts = {}
+                for m in cortex.store.list_memories(limit=5000):
+                    aid = str(m.get("agent_id") or (m.get("metadata") or {}).get("agent_id") or "")
+                    if aid:
+                        mem_counts[aid] = mem_counts.get(aid, 0) + 1
             sess_counts: dict[str, int] = {}
             for s in sessions:
                 aid = str(s.get("agent_id") or "")
@@ -591,12 +603,21 @@ def create_app(
                     (c for c in erc8004_list if c["binding_state"] == "BindingVerified"),
                     erc8004_list[0] if erc8004_list else None,
                 )
+                # Memories are stamped with whichever identity the writer had
+                # (handle, DID, or actor DID); count every spelling this row
+                # answers to so the console total is not spelling-dependent.
+                agent_memory_keys = {
+                    aid, did_str,
+                    str(a.get("handle") or ""), str(a.get("agent_did") or ""),
+                    str(a.get("actor_did") or ""), str(a.get("id") or ""),
+                }
+                agent_memories = sum(mem_counts.get(k, 0) for k in agent_memory_keys if k)
                 enriched.append({
                     **a,
                     "tenant_id": row_tenant or workspace_id,
                     "store_id": a.get("default_scope_id", "shared"),
                     "profile_id": workspace_id,
-                    "memories": mem_counts.get(aid, 0),
+                    "memories": agent_memories,
                     "sessions": sess_counts.get(aid, 0),
                     "last_seen_at": a.get("last_active_at"),
                     "writable": True,
@@ -1088,8 +1109,10 @@ def create_app(
             para_cat = meta.get("category") or (para.get("category", "area") if isinstance(para, dict) else "area")
             triples = meta.get("triples", [])
 
-            # Filter if a specific scope is requested
-            if selected_scope and selected_scope != "all" and mem_scope != selected_scope:
+            # Filter if a specific scope is requested (tenant-prefix normalized
+            # on both sides so tenant and plain spellings of a scope match).
+            if selected_scope and selected_scope != "all" \
+                    and _plain_scope_id(mem_scope) != _plain_scope_id(selected_scope):
                 continue
 
             n_type = meta.get("node_type") or meta.get("type") or f"memory_{ep_class}"
