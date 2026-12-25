@@ -24,6 +24,7 @@ npm run preview    # serve the production build
 | Overview | Memory/span/error/cost indicators, live ingest feed, cost-by-model, tool concentration |
 | Graph Memory | 2D force graph (canvas) with pan/zoom/minimap, lens switcher (`hub · waves · neurology · policy · alt_route · layers`), bitemporal "valid at" scrubber, node inspector (provenance quote, validity timeline, linked spans, raw JSON). `alt_route` lens is the Fiedler 3D action-manifold projection — drag to orbit. "Stress ×6" loads ~540 nodes. "List view" is the accessible text alternative to the canvas |
 | Traces | OTLP trace search/filter, waterfall with GenAI span kinds (agent/LLM/tool/retrieval), span drawer with attributes, tokens, cost, linked memories |
+| Timeline | Temporal Command Deck: one time brush (drag or play) driving three synced lanes — bitemporal graph validity at the brush date, session playback, and hash-chain ledger replay — over a per-month asserted-facts density strip |
 | Logs & Metrics | Log stream correlated by `trace_id` into waterfalls; metric charts (throughput, p95, error rate, tokens, cost, tool calls) |
 | Sessions | Turn timelines linked to spans and memories, Merkle proof affordance |
 | OTEL Ingester | Endpoint cards (`/v1/traces`, `/v1/logs`, `/v1/metrics`, `/api/otel/ingest`), SDK snippets (Python/TypeScript/Go) + Collector YAML, auth-header builder, payload redaction inspector, recent-ingest outcomes, simulated live feed |

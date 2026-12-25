@@ -3,18 +3,20 @@ import { buildDataset } from './data';
 import Overview from './views/Overview';
 import GraphView from './views/GraphView';
 import TracesView from './views/TracesView';
+import TimelineView from './views/TimelineView';
 import ObserveView from './views/ObserveView';
 import SessionsView from './views/SessionsView';
 import IngestView from './views/IngestView';
 import AuditView from './views/AuditView';
 import './styles.css';
 
-export type ViewKey = 'overview' | 'graph' | 'traces' | 'observe' | 'sessions' | 'ingest' | 'audit';
+export type ViewKey = 'overview' | 'graph' | 'traces' | 'timeline' | 'observe' | 'sessions' | 'ingest' | 'audit';
 
 const NAV: Array<{ key: ViewKey; label: string; icon: string }> = [
   { key: 'overview', label: 'Overview', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
   { key: 'graph', label: 'Graph Memory', icon: 'M6 6h.01M18 6h.01M12 12h.01M6 18h.01M18 18h.01M7.5 7.5l3 3M16.5 7.5l-3 3M7.5 16.5l3-3M16.5 16.5l-3-3' },
   { key: 'traces', label: 'Traces', icon: 'M3 12h4l3 8 4-16 3 8h4' },
+  { key: 'timeline', label: 'Timeline', icon: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM12 7v5l3 2' },
   { key: 'observe', label: 'Logs & Metrics', icon: 'M5 20V10M12 20V4M19 20v-7' },
   { key: 'sessions', label: 'Sessions', icon: 'M4 6h16M4 12h16M4 18h10' },
   { key: 'ingest', label: 'OTEL Ingester', icon: 'M12 3v10M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2' },
@@ -25,6 +27,7 @@ const TITLES: Record<ViewKey, string> = {
   overview: 'Overview',
   graph: 'Graph Memory',
   traces: 'Traces',
+  timeline: 'Timeline',
   observe: 'Logs & Metrics',
   sessions: 'Sessions',
   ingest: 'OTEL Ingester',
@@ -142,6 +145,7 @@ export default function App() {
   const counts: Partial<Record<ViewKey, string>> = {
     graph: String(data.nodes.length),
     traces: String(data.traces.length),
+    timeline: '24mo',
     sessions: String(data.sessions.length),
     audit: `${data.auditEvents.filter((e) => e.verified).length}/${data.auditEvents.length}`,
   };
@@ -199,6 +203,7 @@ export default function App() {
           {view === 'overview' && <Overview data={data} live={live} feed={feed} onNavigate={navigate} onOpenTrace={openTrace} />}
           {view === 'graph' && <GraphView data={data} onOpenTrace={openTrace} />}
           {view === 'traces' && <TracesView data={data} selectedTraceId={selectedTraceId} onSelectTrace={setSelectedTraceId} />}
+          {view === 'timeline' && <TimelineView data={data} />}
           {view === 'observe' && <ObserveView data={data} onOpenTrace={openTrace} />}
           {view === 'sessions' && <SessionsView data={data} onOpenTrace={openTrace} />}
           {view === 'ingest' && <IngestView live={live} onTestTrace={testTrace} onNavigate={navigate} />}
