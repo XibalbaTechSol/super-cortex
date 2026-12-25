@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..fleet_model import Account, FleetAgent, FleetContext, FleetMembership, Operator
+from .schema import SCHEMA_VERSION
 
 
 def _now() -> str:
@@ -36,7 +37,7 @@ class FleetRepository:
         self._operators.update_one(
             {"operator_id": operator.operator_id},
             {"$set": {"operator_id": operator.operator_id, "display_name": operator.display_name,
-                      "updated_at": _now()}, "$setOnInsert": {"created_at": _now()}},
+                      "updated_at": _now()}, "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": _now()}},
             upsert=True,
         )
         return operator.operator_id
@@ -45,7 +46,7 @@ class FleetRepository:
         self._accounts.update_one(
             {"account_id": account.account_id},
             {"$set": {"account_id": account.account_id, "operator_id": account.operator_id,
-                      "updated_at": _now()}, "$setOnInsert": {"created_at": _now()}},
+                      "updated_at": _now()}, "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": _now()}},
             upsert=True,
         )
         for tenant_id in sorted(account.tenant_ids):
@@ -53,7 +54,7 @@ class FleetRepository:
                 {"account_id": account.account_id, "tenant_id": tenant_id},
                 {"$set": {"account_id": account.account_id, "tenant_id": tenant_id,
                           "role": "owner", "state": "active", "updated_at": _now()},
-                 "$setOnInsert": {"created_at": _now()}},
+                 "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": _now()}},
                 upsert=True,
             )
         return account.account_id
@@ -75,7 +76,7 @@ class FleetRepository:
                 "controlled_by_operator_id": agent.controlled_by_operator_id,
                 "asserted_by": agent.asserted_by.value,
                 "updated_at": _now(),
-            }, "$setOnInsert": {"created_at": _now()}},
+            }, "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": _now()}},
             upsert=True,
         )
         return agent.agent_id
@@ -111,22 +112,24 @@ class FleetRepository:
                 state=membership.registration_state.value,
                 asserted_by=membership.asserted_by.value,
             )
+        fields = {
+            "agent_id": membership.agent_id,
+            "tenant_id": membership.tenant_id,
+            "asserted_by": membership.asserted_by.value,
+            "registration_state": membership.registration_state.value,
+            "liveness_state": membership.liveness_state.value,
+            "enrolled_at": _dt(membership.enrolled_at),
+            "last_seen_at": _dt(membership.last_seen_at),
+            "observed_on": membership.observed_on,
+            "updated_at": _now(),
+        }
+        # An unstated scope stays unset rather than null: validators deployed
+        # before the nullable enum reject null here.
+        if membership.deployment_scope is not None:
+            fields["deployment_scope"] = membership.deployment_scope.value
         self._memberships.update_one(
             {"agent_id": membership.agent_id, "tenant_id": membership.tenant_id},
-            {"$set": {
-                "agent_id": membership.agent_id,
-                "tenant_id": membership.tenant_id,
-                "asserted_by": membership.asserted_by.value,
-                "registration_state": membership.registration_state.value,
-                "liveness_state": membership.liveness_state.value,
-                "deployment_scope": (
-                    membership.deployment_scope.value if membership.deployment_scope else None
-                ),
-                "enrolled_at": _dt(membership.enrolled_at),
-                "last_seen_at": _dt(membership.last_seen_at),
-                "observed_on": membership.observed_on,
-                "updated_at": _now(),
-            }, "$setOnInsert": {"created_at": _now()}},
+            {"$set": fields, "$setOnInsert": {"schema_version": SCHEMA_VERSION, "created_at": _now()}},
             upsert=True,
         )
         return membership.key

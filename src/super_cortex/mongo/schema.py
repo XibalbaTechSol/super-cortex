@@ -607,7 +607,8 @@ COLLECTIONS: dict[str, CollectionSpec] = {
                 "asserted_by": {"enum": [a.value for a in AssertionSource]},
                 "registration_state": {"enum": [s.value for s in RegistrationState]},
                 "liveness_state": {"enum": [s.value for s in LivenessState]},
-                "deployment_scope": {"enum": [s.value for s in DeploymentScope]},
+                # Optional on the model: an unstated scope is stored as null.
+                "deployment_scope": {"enum": [s.value for s in DeploymentScope] + [None]},
                 "enrolled_at": {"bsonType": ["string", "null"]},
                 "last_seen_at": {"bsonType": ["string", "null"]},
                 "observed_on": {"bsonType": ["string", "null"]},
