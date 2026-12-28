@@ -6,13 +6,17 @@ WORKDIR /app/super-cortex
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Pin integrity-core to exact SHA so Docker layer cache invalidates on pin bump
+# Pin integrity-core to the integrity-sdk-v0.2.0 tag (standards round-4);
+# changing .ref busts the Docker layer cache. The fetched commit is
+# verified against the remote annotated-tag target before install.
 COPY deploy/integrity-core.ref /tmp/integrity-core.ref
 RUN ref=$(tr -d '[:space:]' < /tmp/integrity-core.ref) \
+    && expected=$(git ls-remote https://github.com/XibalbaTechSol/integrity-core.git "refs/tags/${ref}^{}" | cut -f1) \
+    && test -n "$expected" \
     && git init -q /app/integrity-core \
     && git -C /app/integrity-core fetch -q --depth 1 https://github.com/XibalbaTechSol/integrity-core.git "$ref" \
     && git -C /app/integrity-core checkout -q FETCH_HEAD \
-    && test "$(git -C /app/integrity-core rev-parse HEAD)" = "$ref" \
+    && test "$(git -C /app/integrity-core rev-parse HEAD)" = "$expected" \
     && uv pip install --system --no-cache /app/integrity-core/integrity-sdk "requests>=2.31.0"
 
 COPY pyproject.toml README.md ./
