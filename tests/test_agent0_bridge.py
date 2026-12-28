@@ -14,7 +14,6 @@ from super_cortex.agent0_bridge import (
     BASE_SEPOLIA_CHAIN_ID,
     BASE_SEPOLIA_ERC8004_REGISTRY,
     build_agent0_passport_card,
-    caip10_registry,
 )
 from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig

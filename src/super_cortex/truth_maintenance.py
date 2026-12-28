@@ -14,7 +14,7 @@ import collections
 import logging
 from typing import Any
 
-from .models import LifecycleStatus, utc_now_iso
+from .models import utc_now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ def propagate_invalidation(
     downstream = dag["downstream"]
 
     mem_by_id = {str(m.get("id")): m for m in memories if m.get("id")}
-    root_mem = mem_by_id.get(root_id)
+    mem_by_id.get(root_id)
 
     affected: list[dict[str, Any]] = []
     visited: set[str] = {root_id}

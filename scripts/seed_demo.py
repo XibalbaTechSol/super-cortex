@@ -11,22 +11,22 @@ async def seed_data():
     cortex = SuperCortex(config)
 
     print("Seeding memories...")
-    mem1 = await cortex.remember(
+    await cortex.remember(
         text="Super-Cortex integrates Supermemory Local vector embeddings with SHA-256 tamper-evident hash chaining.",
         epistemic_class=EpistemicClass.FACT.value,
         namespace="cortex-core"
     )
-    mem2 = await cortex.remember(
+    await cortex.remember(
         text="Interactive Timeline view distributes agent execution sessions across hours and days with Merkle audit roots.",
         epistemic_class=EpistemicClass.FACT.value,
         namespace="cortex-ui"
     )
-    mem3 = await cortex.remember(
+    await cortex.remember(
         text="Thin margins enable multi-window docking with code editors, debuggers, and chat panels.",
         epistemic_class=EpistemicClass.FACT.value,
         namespace="cortex-ui"
     )
-    mem4 = await cortex.remember(
+    await cortex.remember(
         text="Cryptographic Merkle proofs verify that turn T_i was executed in session S without ledger tampering.",
         epistemic_class=EpistemicClass.INFERENCE.value,
         namespace="cortex-security"

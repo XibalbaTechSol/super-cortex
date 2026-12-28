@@ -11,7 +11,7 @@ from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.governance import CortexGovernanceEngine
 from super_cortex.mongo.store import MongoStore
-from support_mongo import _PermissiveContext, compat_db, make_ledger, make_store
+from support_mongo import _PermissiveContext, compat_db, make_ledger
 
 
 def _pb_varint(n: int) -> bytes:

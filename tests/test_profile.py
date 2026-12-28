@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from starlette.testclient import TestClient
 
-from super_cortex.engine import EngineStore, HashingEmbedder
+from super_cortex.engine import HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.dreaming import RESPONSE_SCHEMA, DreamStats, apply_proposals
 from super_cortex.engine.profile import BUCKET_KINDS, build_profile

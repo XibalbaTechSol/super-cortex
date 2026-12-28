@@ -45,7 +45,6 @@ from super_cortex.ssrf_guard import (
     hosted_mode_from_env,
     is_secret_path,
     read_workspace_file,
-    resolve_workspace_file,
     safe_request,
 )
 
@@ -2349,7 +2348,7 @@ class SuperCortexConnectors:
 
     def get_github_tree(self, repo: str, branch: str = "", tenant_id: str | None = None):
         """Get repository file tree either from local checkout or GitHub API."""
-        import subprocess, json
+        import subprocess
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
@@ -2507,7 +2506,8 @@ class SuperCortexConnectors:
 
     def get_github_commits(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch recent commit lineage for a repository."""
-        import subprocess, json
+        import subprocess
+        import json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
@@ -2587,7 +2587,8 @@ class SuperCortexConnectors:
 
     def get_github_prs(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch pull requests with status and details."""
-        import subprocess, json
+        import subprocess
+        import json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
@@ -2631,7 +2632,8 @@ class SuperCortexConnectors:
 
     def get_github_issues(self, repo: str, limit: int = 30, tenant_id: str | None = None):
         """Fetch issues for a repository."""
-        import subprocess, json
+        import subprocess
+        import json
         clean_repo = repo.strip()
         if "/" not in clean_repo and not clean_repo.startswith("http"):
             clean_repo = f"XibalbaTechSol/{clean_repo}"
@@ -2663,7 +2665,7 @@ class SuperCortexConnectors:
                             "state": item.get("state", ""),
                             "author": (item.get("user") or {}).get("login", "Unknown"),
                             "url": item.get("html_url", ""),
-                            "labels": [l.get("name") for l in item.get("labels", []) if isinstance(l, dict) and "name" in l],
+                            "labels": [entry.get("name") for entry in item.get("labels", []) if isinstance(entry, dict) and "name" in entry],
                         }
                         for item in raw
                         if "pull_request" not in item
@@ -3915,7 +3917,6 @@ class SuperCortexConnectors:
         into the 3D Knowledge Graph as first-class relational entities and memories.
         """
         import json
-        import os
         import re
         import subprocess
 

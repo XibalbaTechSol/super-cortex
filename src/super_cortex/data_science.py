@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import logging
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -31,7 +30,7 @@ def extract_graph_components(
     node_ids: set[str] = set()
 
     # 1. Scopes & Hubs
-    scopes = [
+    [
         {"scope_id": s.scope_id, "name": s.name, "scope_type": s.scope_type}
         for s in store.list_scopes()
     ]

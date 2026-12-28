@@ -4,7 +4,6 @@ Verifies pure-Python spectral graph Laplacian, Fiedler algebraic connectivity,
 LPA / modularity community detection, PageRank, Brandes betweenness, and analytics API endpoints.
 """
 
-import json
 import math
 import pytest
 from starlette.testclient import TestClient
@@ -12,9 +11,7 @@ from starlette.testclient import TestClient
 from super_cortex.analytics import (
     compute_betweenness_centrality,
     compute_clustering_coefficients,
-    compute_connected_components,
     compute_degree_centrality,
-    compute_full_graph_scorecard,
     compute_pagerank,
     compute_spectral_properties,
     detect_communities_lpa,

@@ -217,7 +217,6 @@ def test_can_act_rejects_expired_and_revoked_grants(db, repo):
 
 
 def test_active_identity_is_the_newest_unrevoked(db, repo):
-    from super_cortex.scope_model import AgentIdentity
 
     def add(identity_id: str, *, valid_from: datetime, revoked_at=None) -> None:
         db.agent_identities.insert_one(

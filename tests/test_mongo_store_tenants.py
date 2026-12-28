@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import mongomock
-import pytest
 
 from super_cortex.models import TenantRecord
 from super_cortex.mongo import MongoStore, TenantContext

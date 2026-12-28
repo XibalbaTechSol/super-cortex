@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from super_cortex.engine import EngineStore, HashingEmbedder, hybrid_search
+from super_cortex.engine import HashingEmbedder, hybrid_search
 from super_cortex.mongo.tenancy import TenantContext
 from super_cortex.retrieval_eval.dataset import (
     generate_queries,

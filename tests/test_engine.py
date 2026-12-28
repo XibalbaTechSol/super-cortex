@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from starlette.testclient import TestClient
 
-from super_cortex.engine import EngineStore, HashingEmbedder, hybrid_search
+from super_cortex.engine import HashingEmbedder, hybrid_search
 from super_cortex.engine.app import create_app
 from super_cortex.engine.chunking import chunk_text
 from support_mongo import make_engine_store

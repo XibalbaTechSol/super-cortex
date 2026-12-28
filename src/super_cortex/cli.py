@@ -227,7 +227,7 @@ def context(
         return
 
     lines = [
-        f"<!-- SUPER-CORTEX DETERMINISTIC CONTEXT INJECTION (Zero-Inference) -->",
+        "<!-- SUPER-CORTEX DETERMINISTIC CONTEXT INJECTION (Zero-Inference) -->",
         f"<SUPER_CORTEX_MEMORY_FABRIC scope='{scope.upper()}'>",
         f"## Active Scope Enclave: {scope.upper()}",
         "",
@@ -417,7 +417,7 @@ def mongo_init(
 ) -> None:
     """Create the MongoDB collections, validators and indexes for the configured backend."""
     from .mongo.schema import ensure_schema
-    from .storage_backend import mongo_database, storage_backend
+    from .storage_backend import mongo_database
 
     result = ensure_schema(
         mongo_database(), update_validators=update_validators, with_validators=True

@@ -13,14 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import secrets
 from typing import Any
 
 from .models import utc_now_iso
-from .merkle import compute_merkle_proof, compute_merkle_root
-from .mongo.provenance import sha256_hex
 
 SUPPORTED_ZKP_PREDICATES: frozenset[str] = frozenset({
     "risk_limit_le_5",
@@ -91,20 +88,18 @@ def create_zkp_invariant_proof(
 
     # Invariant evaluation (prover checks truthfulness locally)
     passed = False
-    evidence: dict[str, Any] = {}
     if invariant_predicate == "risk_limit_le_5":
         import re
         nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)%", payload)]
         passed = all(n <= 5.0 for n in nums) if nums else True
-        evidence = {"max_observed_risk_pct": max(nums) if nums else 0.0}
+        {"max_observed_risk_pct": max(nums) if nums else 0.0}
     elif invariant_predicate == "no_phi_detected":
         import re
         has_ssn = bool(re.search(r"\b\d{3}-\d{2}-\d{4}\b", payload))
         passed = not has_ssn
-        evidence = {"ssn_found": has_ssn}
     elif invariant_predicate == "payload_non_empty":
         passed = len(payload.strip()) > 0
-        evidence = {"char_count": len(payload)}
+        {"char_count": len(payload)}
 
     if not passed:
         raise ValueError(f"Prover failed invariant check: {invariant_predicate}")

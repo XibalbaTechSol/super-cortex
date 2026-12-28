@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 import pytest
 from starlette.testclient import TestClient
 
@@ -9,14 +10,17 @@ from super_cortex.config import SuperCortexConfig
 from super_cortex.models import ProviderRecord, ProviderType
 from support_mongo import make_store
 
+if TYPE_CHECKING:
+    from super_cortex.mongo.store import MongoStore
+
 
 @pytest.fixture
-def temp_store(tmp_path: Path) -> SuperCortexStore:
-    db_file = tmp_path / "test_providers.db"
+def temp_store(tmp_path: Path) -> MongoStore:
+    tmp_path / "test_providers.db"
     return make_store()
 
 
-def test_default_providers_seeded(temp_store: SuperCortexStore):
+def test_default_providers_seeded(temp_store: MongoStore):
     providers = temp_store.list_providers()
     assert len(providers) >= 5
     provider_ids = {p.id for p in providers}
@@ -27,7 +31,7 @@ def test_default_providers_seeded(temp_store: SuperCortexStore):
     assert "ollama" in provider_ids
 
 
-def test_save_and_activate_provider(temp_store: SuperCortexStore):
+def test_save_and_activate_provider(temp_store: MongoStore):
     claude = ProviderRecord(
         id="anthropic",
         name="Anthropic Claude",

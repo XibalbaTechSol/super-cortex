@@ -10,13 +10,9 @@ from .config import SuperCortexConfig
 from .redaction_and_otlp import redact_secrets
 from .models import (
     AgentRecord,
-    EntityRecord,
     EpistemicClass,
-    EventRecord,
-    ExchangeRecord,
     LifecycleStatus,
     MemoryRecord,
-    RelationRecord,
     ScopeRecord,
     ScopeType,
     utc_now_iso,

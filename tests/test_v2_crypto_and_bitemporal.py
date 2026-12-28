@@ -1,7 +1,6 @@
 """Phase 1 tests: Domain-separated crypto_v2, IncrementalStateSMT, Dual-Plane BitemporalLedger, and V1->V2 migration."""
 from __future__ import annotations
 
-import secrets
 from support_mongo import make_ledger, make_store
 from pathlib import Path
 
@@ -35,7 +34,7 @@ def test_domain_separation_prefixes_prevent_cross_domain_collisions() -> None:
 
 def test_incremental_state_smt_insert_update_delete_and_tamper_rejection(tmp_path: Path) -> None:
     from super_cortex.mongo.smt import MongoSMTNodeStore
-    from support_mongo import BulkCompatCollection, mongo_db, make_ledger, make_store
+    from support_mongo import BulkCompatCollection, mongo_db
 
     store = MongoSMTNodeStore(BulkCompatCollection(mongo_db()["smt_nodes"]), tenant_id="t1")
 
@@ -161,7 +160,7 @@ def test_bitemporal_point_in_time_replay(tmp_path: Path) -> None:
 def test_v1_to_v2_migration_is_idempotent(tmp_path: Path) -> None:
     from super_cortex.models import EpistemicClass, LifecycleStatus, MemoryRecord, utc_now_iso
 
-    db_path = tmp_path / "provenance.db"
+    tmp_path / "provenance.db"
     store = make_store()
 
     now = utc_now_iso()

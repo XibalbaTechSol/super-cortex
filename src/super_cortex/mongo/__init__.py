@@ -37,6 +37,7 @@ __all__ = [
     "SessionRepository",
     "TenantContext",
     "VectorIndex",
+    "ensure_atlas_indexes",
     "ensure_collections",
     "ensure_indexes",
 ]

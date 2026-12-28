@@ -16,6 +16,7 @@ candidate and forgotten ones never do. Every item keeps its provenance (it is me
 
 from __future__ import annotations
 
+import re as _re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -34,8 +35,6 @@ DEFAULT_BUCKETS = ("preferences",)
 DYNAMIC_LIMIT = 100
 BUCKET_LIMIT = 50
 
-
-import re as _re
 
 _DATE_PREFIX = _re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
