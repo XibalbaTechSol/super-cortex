@@ -25,6 +25,66 @@ make viewer     # 3D Studio UI on http://127.0.0.1:4174
 
 Full guide: [Quickstart](#quickstart) below · Spec: [SPECIFICATION.md](SPECIFICATION.md) · Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Security: [SECURITY.md](SECURITY.md)
 
+## Abstract
+
+Super-Cortex is the memory and evidence plane for AI agents in the Integrity
+ecosystem: a cryptographic bitemporal knowledge-graph engine that ingests agent
+traces and documents, extracts provenance-bound memories that must quote their
+source verbatim, and serves them over MCP/REST and a 3D studio — by default
+in-process (`native_local`) against MongoDB, with extraction powered by your
+own agent's model (bring-your-own-model). It stores, indexes, and serves
+replay; it is never a second verifier — AIS and verification authority remain
+with the integrity-core oracle.
+
+## Features
+
+### Implemented (complete)
+
+- **Standalone native engine (Phase 1):** in-process `LocalCortexClient` over
+  the provenance store; no external daemon required. MongoDB Atlas is the only
+  storage backend (SQLite deleted in the 2026-12 cutover; see
+  `docs/MONGODB_DEPLOYMENT.md`).
+- **Neuro-symbolic five-paper pipeline (Phase 2):** bitemporal SOP graph with
+  temporal contradiction invalidation (Zep/Graphiti), TopK sparse autoencoders,
+  spectral graph signal processing (Fiedler communities, rule grounding),
+  mechanistic-interpretability circuit attribution, and Policies-on-Paths
+  gating (`ALLOW` / `ESCALATE` / `BLOCK` + hash).
+- **3D Studio (Phase 3):** six switchable graph lenses, audit panel, JSON/CSV
+  audit export, plain/tech vocabulary and domain-lens pickers.
+- **Identity & security hardening (Phase 4):** shared Auth0 tenant
+  (`dev-17fzdbemoh2eupfy.us.auth0.com`) with multi-audience support, fail-closed
+  path gating, scope-isolated snapshots, deterministic PII/PHI redactor.
+- **MCP server + session extraction:** traces from AGY/Claude/Hermes/Codex via
+  MCP/CLI/watcher with redact-before-commit; connected agents extract memories
+  with their own model subject to verbatim-quote enforcement (see
+  [Bring your own model](#bring-your-own-model-session-extraction)).
+
+### In progress
+
+- **Phase 5 — Autonomous model-agnostic extraction:** self-guided background
+  worker for claiming pending notes, automated verbatim-quote rejection, and
+  IntegritySDK telemetry anchoring on Base L2 (see `IMPLEMENTATION_PLAN.md`).
+
+### Planned
+
+- [ ] Phase 6: MongoDB query/index optimization, in-memory sparse-matrix
+  caching, multi-tenant scope partitioning.
+- [ ] Fold `docs/design/engine-principals.md` into spec/plan once
+  `feat/engine-principals` lands.
+
+## Configuration
+
+Key environment variables (full guide: `docs/MONGODB_DEPLOYMENT.md`,
+`docs/ENGINE.md`):
+
+| Variable | Purpose |
+|---|---|
+| `MONGODB_URI` | **Required** — MongoDB Atlas connection string; the process refuses to start without it |
+| `MONGODB_DB_NAME` | Database name (default `super_cortex`) |
+| `CORTEX_TENANT_ID` / `CORTEX_NAMESPACES` / `CORTEX_DEFAULT_NAMESPACE` | Tenant identity this install writes as |
+| `SUPERMEMORY_URL` / `SUPERMEMORY_API_KEY` | Optional HTTP backend (SuperCortex engine or Supermemory Local) |
+| `SUPER_CORTEX_ENGINE_MODE=external_http` | Switch from native in-process to the HTTP engine backend |
+
 ## Architecture Overview (v3 Unified Five-Paper Pipeline)
 
 Super-Cortex v3 unifies five research architectures over a **bitemporal Subject–Predicate–Object (SOP) Knowledge Graph** anchored to a **256-bit Sparse Merkle Tree (StateSMT)** and an append-only SHA-256 event log:
@@ -454,6 +514,10 @@ uv run pytest -v
 Tests cover store operations, cryptographic chain integrity, MCP server endpoints and the engine (retention policy, dreaming, certainty floors, profile dating). Engine-only tests need the `engine-local` extra: `uv run --extra engine-local pytest`.
 
 ---
+
+## License
+
+MIT — see [LICENSE](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Security: [SECURITY.md](SECURITY.md) · Spec: [SPECIFICATION.md](SPECIFICATION.md) · Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
 
 ## Organization & Executive Inquiries
 
