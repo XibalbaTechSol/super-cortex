@@ -620,14 +620,14 @@ def create_app(
                     "agent_name": a.get("name"),
                     "device_name": a.get("client_type"),
                     "did_class": did_class_for(did_str) if did_str else None,
-                    "ontology_version": "0.7.0",
+                    "ontology_version": "0.8.0",
                     "erc8004_identities": erc8004_list,
                     "erc8004": primary_erc8004,
                 })
             return JSONResponse({
                 "agents": enriched,
                 "tenant_id": workspace_id,
-                "ontology_version": "0.7.0",
+                "ontology_version": "0.8.0",
                 "oracle_reachable": bool(oracle_erc8004) or not dids_to_lookup,
                 "primary_profile_id": workspace_id,
             })
@@ -670,7 +670,7 @@ def create_app(
             if validated_erc:
                 res["erc8004_identities"] = validated_erc
                 res["erc8004"] = validated_erc[0]
-            res["ontology_version"] = "0.7.0"
+            res["ontology_version"] = "0.8.0"
             res["did_class"] = did_class_for(did) if did else None
             await broadcast_event("agent_registered", res)
             return JSONResponse(res)
