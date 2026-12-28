@@ -27,7 +27,7 @@ This document tracks completed architectural milestones and upcoming development
 - [x] Plain/Tech vocabulary switcher and Domain Lens Picker (Medical Research, Software Engineering, Quantitative Finance).
 
 ### Phase 4: Identity & Security Hardening [MERGED - PRs #219, #229]
-- [x] Unified Auth0 `dev-xibalba-solutions` tenant with multi-audience support and clean session logout.
+- [x] Unified Auth0 shared tenant (`dev-17fzdbemoh2eupfy.us.auth0.com`) with multi-audience support and clean session logout.
 - [x] Non-forgeable ZKP attestation tags and fail-closed path gating.
 - [x] Scope-isolated workflow snapshots and deterministic PII/PHI redactor.
 
@@ -41,6 +41,9 @@ This document tracks completed architectural milestones and upcoming development
 - [ ] Integration with `IntegritySDK` telemetry pipeline for automatic memory anchoring on Base L2.
 
 ### Phase 6: Sub-50ms Graph Query Optimization [PLANNED]
-- [ ] Pre-compiled SQLite queries with WAL mode and custom FTS5 tokenizers.
+- [ ] MongoDB query/index optimization (compound indexes, projection trimming) — replaces the former SQLite/FTS5 item; the SQLite stores were deleted in the 2026-12 cutover and MongoDB Atlas is the only backend.
 - [ ] In-memory sparse matrix caching for spectral graph decompositions.
 - [ ] Multi-tenant scope partitioning for institutional clusters.
+
+### Consolidation follow-up
+- [ ] Fold `docs/design/engine-principals.md` into this plan and `SPECIFICATION.md` once `feat/engine-principals` lands, then archive the design doc.

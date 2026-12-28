@@ -1,5 +1,7 @@
 # Super-Cortex Specification (v3.0)
 
+> **Ecosystem authority:** cross-product boundaries are defined in [integrity-core's ecosystem authority](https://github.com/XibalbaTechSol/integrity-core/blob/main/docs/ecosystem/ECOSYSTEM.md). This file is Super-Cortex's single spec; `IMPLEMENTATION_PLAN.md` is the single plan.
+
 ## 1. System Architecture & Dual-Plane Storage
 
 Super-Cortex is a cryptographic bitemporal Knowledge Graph memory engine, **Five-Paper Neuro-Symbolic Reasoning Core**, and spectral-causal action operator manifold for the Xibalba autonomous agent ecosystem. It operates across two tightly coupled storage planes:
@@ -26,16 +28,16 @@ Super-Cortex is a cryptographic bitemporal Knowledge Graph memory engine, **Five
 |   | - 256-bit Sparse Merkle    |           | - Lexical search (native) |   |
 |   |   Tree (StateSMT)          |           | - Verbatim Source Quotes  |   |
 |   | - Bitemporal SOP Facts     |           | - Zero External Daemons   |   |
-|   | - SQLite Engine            |           |   Required                |   |
+|   | - MongoDB-backed stores    |           |   Required                |   |
 |   +----------------------------+           +---------------------------+   |
 +----------------------------------------------------------------------------+
                  |                                         |
                  v                                         v
-    ~/.super-cortex/provenance.db (on-disk)   Same provenance.db (native_local)
-                                              Optional engine: ~/.super-cortex/engine.db (FTS5 + sqlite-vec)
+    MongoDB Atlas (only backend)              Same deployment (native_local)
+                                              Engine service: same MongoDB backend
 ```
 
-Super-Cortex runs standalone by default (`native_local`) via in-process `LocalCortexClient` backed by on-disk `ProvenanceStore` (`~/.super-cortex/provenance.db`), with lexical search and no external daemon. Setting `SUPERMEMORY_URL` / `SUPER_CORTEX_ENGINE_MODE=external_http` instead uses the separate engine service (FTS5 + sqlite-vec, embedder-dependent dimensions) or Supermemory over HTTP. There is no Streamlit component.
+Super-Cortex runs standalone by default (`native_local`) via in-process `LocalCortexClient` backed by the `ProvenanceStore`, with lexical search and no external daemon. MongoDB Atlas is the only storage backend: the SQLite stores were deleted in the 2026-12 cutover, and every storage plane opens through `super_cortex.storage_backend`, which requires `MONGODB_URI` and refuses to start without it (see `docs/MONGODB_DEPLOYMENT.md`). Setting `SUPERMEMORY_URL` / `SUPER_CORTEX_ENGINE_MODE=external_http` instead uses the separate engine service over HTTP (same MongoDB backend) or Supermemory Local. There is no Streamlit component.
 
 ---
 
