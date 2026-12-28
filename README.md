@@ -6,6 +6,8 @@ High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five
 
 ---
 
+> **Ecosystem authority:** cross-product boundaries (what Super-Cortex must and must not be) are defined in [integrity-core's ecosystem authority](https://github.com/XibalbaTechSol/integrity-core/blob/main/docs/ecosystem/ECOSYSTEM.md). This repo's `docs/` cover Super-Cortex-local design only and do not redefine cross-product authority.
+
 ## Architecture Overview (v3 Unified Five-Paper Pipeline)
 
 Super-Cortex v3 unifies five research architectures over a **bitemporal Subject–Predicate–Object (SOP) Knowledge Graph** anchored to a **256-bit Sparse Merkle Tree (StateSMT)** and an append-only SHA-256 event log:

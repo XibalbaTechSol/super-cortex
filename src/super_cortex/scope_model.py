@@ -1,4 +1,4 @@
-"""Scope chain, identity, delegation and containment (ontology v0.6 model).
+"""Scope chain, identity, delegation and containment (unified ontology scope model).
 
 The v0.5 fleet model answers "whose fleet is this?". This module separates the
 five questions that answer bundled together, without removing the v0.5 fields:
