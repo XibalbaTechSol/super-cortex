@@ -275,43 +275,77 @@ def create_app(
             return
         if _payload_tenant_mismatch(data, resolved):
             return
+        if event_type in {"memory_created", "memory_deleted", "relations_updated", "thought_recorded", "otlp_telemetry"}:
+            _graph_v4_cache.clear()
+            _status_cache.clear()
+            if event_type != "otlp_telemetry":
+                _chain_cache["val"] = None
+                _agents_cache.clear()
         payload = json.dumps({"type": event_type, "data": data}, default=str)
         for q in list(subscribers.get(resolved, ())):
             _enqueue_bounded(q, payload)
 
+    _chain_cache: dict[str, Any] = {"ts": 0.0, "val": None}
+    _agents_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+    _graph_v4_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+    _status_cache: dict[str | None, tuple[float, dict[str, Any]]] = {}
+
+    def _cached_verify_chain(ttl_s: float = 30.0) -> dict[str, Any]:
+        now = time.monotonic()
+        if _chain_cache["val"] is not None and (now - _chain_cache["ts"]) < ttl_s:
+            return _chain_cache["val"]
+        val = cortex.verify_chain()
+        _chain_cache["ts"] = now
+        _chain_cache["val"] = val
+        return val
+
     async def api_status(request: Request) -> JSONResponse:
-        alive = await cortex.client.ping()
-        chain = cortex.verify_chain()
-        scopes = cortex.list_scopes()
-        agents = cortex.list_agents()
-        sessions = cortex.get_session_distribution()
         identity = _identity(request)
-        if identity:
-            m_cnt = cortex.store.count_memories(
-                lifecycle_status="active",
-                tenant_id=identity["tenant_id"],
-                include_legacy=_legacy_visible(identity),
-            )
-        else:
-            m_cnt = cortex.store.count_memories(lifecycle_status="active")
-        e_cnt = cortex.store.count_entities()
-        r_cnt = cortex.store.count_relations()
-        return JSONResponse({
-            "status": "online",
-            "supermemory_local_alive": alive,
-            "supermemory_url": cfg.supermemory_url,
-            "chain_valid": chain.get("valid", False),
-            "event_count": chain.get("event_count", 0),
-            "head_hash": chain.get("head_hash"),
-            "actor_did": cfg.actor_did,
-            "scope_count": len(scopes),
-            "agent_count": len(agents),
-            "profile_id": (identity or {}).get("tenant_id", "tenant_xibalba_core"),
-            "memories": int(m_cnt),
-            "sessions": len(sessions),
-            "entities": int(e_cnt),
-            "relations": int(r_cnt),
-        })
+        t_key = identity["tenant_id"] if identity else None
+        now_m = time.monotonic()
+        cached_st = _status_cache.get(t_key)
+        if cached_st is not None and (now_m - cached_st[0]) < 15.0:
+            return JSONResponse(cached_st[1])
+        try:
+            alive = await asyncio.wait_for(cortex.client.ping(), timeout=0.6)
+        except Exception:
+            alive = False
+
+        def _load_status() -> dict[str, Any]:
+            chain = _cached_verify_chain()
+            scopes = cortex.list_scopes()
+            agents = cortex.list_agents()
+            sessions = cortex.get_session_distribution()
+            if identity:
+                m_cnt = cortex.store.count_memories(
+                    lifecycle_status="active",
+                    tenant_id=identity["tenant_id"],
+                    include_legacy=_legacy_visible(identity),
+                )
+            else:
+                m_cnt = cortex.store.count_memories(lifecycle_status="active")
+            e_cnt = cortex.store.count_entities()
+            r_cnt = cortex.store.count_relations()
+            return {
+                "status": "online",
+                "supermemory_local_alive": alive,
+                "supermemory_url": cfg.supermemory_url,
+                "chain_valid": chain.get("valid", False),
+                "event_count": chain.get("event_count", 0),
+                "head_hash": chain.get("head_hash"),
+                "actor_did": cfg.actor_did,
+                "scope_count": len(scopes),
+                "agent_count": len(agents),
+                "profile_id": (identity or {}).get("tenant_id", "tenant_xibalba_core"),
+                "memories": int(m_cnt),
+                "sessions": len(sessions),
+                "entities": int(e_cnt),
+                "relations": int(r_cnt),
+            }
+
+        payload = await asyncio.to_thread(_load_status)
+        _status_cache[t_key] = (time.monotonic(), payload)
+        return JSONResponse(payload)
 
     async def api_scopes(request: Request) -> JSONResponse:
         if request.method == "GET":
@@ -2483,13 +2517,17 @@ def create_app(
         from super_cortex.data_science import extract_graph_components
         scope = request.query_params.get("scope", "all")
         metric = request.query_params.get("metric", "pagerank").lower()
-        nodes, edges = extract_graph_components(cortex.store, scope=scope)
-        if metric == "betweenness":
-            scores = compute_betweenness_centrality(nodes, edges)
-        elif metric == "degree":
-            scores = compute_degree_centrality(nodes, edges)
-        else:
-            scores = compute_pagerank(nodes, edges)
+
+        def _compute():
+            nodes, edges = extract_graph_components(cortex.store, scope=scope)
+            if metric == "betweenness":
+                return compute_betweenness_centrality(nodes, edges)
+            elif metric == "degree":
+                return compute_degree_centrality(nodes, edges)
+            else:
+                return compute_pagerank(nodes, edges)
+
+        scores = await asyncio.to_thread(_compute)
         return JSONResponse({"metric": metric, "scores": scores, "count": len(scores)})
 
     async def api_analytics_spectral(request: Request) -> JSONResponse:
@@ -2497,8 +2535,12 @@ def create_app(
         from super_cortex.analytics import compute_spectral_properties
         from super_cortex.data_science import extract_graph_components
         scope = request.query_params.get("scope", "all")
-        nodes, edges = extract_graph_components(cortex.store, scope=scope)
-        res = compute_spectral_properties(nodes, edges)
+
+        def _compute():
+            nodes, edges = extract_graph_components(cortex.store, scope=scope)
+            return compute_spectral_properties(nodes, edges)
+
+        res = await asyncio.to_thread(_compute)
         return JSONResponse(res)
 
     async def api_export_trajectories(request: Request) -> Response:
@@ -3823,18 +3865,51 @@ em {{ color: #94a3b8; }}
         return JSONResponse({"error": "Memory not found"}, status_code=404)
 
     async def api_settings(request: Request) -> JSONResponse:
+        settings_file = cfg.db_path.parent / "cortex_settings.json"
+        defaults: dict[str, Any] = {
+            "supermemory_url": cfg.supermemory_url,
+            "supermemory_api_key_configured": bool(cfg.supermemory_api_key),
+            "db_path": str(cfg.db_path),
+            "default_namespace": cfg.default_namespace,
+            "actor_did": cfg.actor_did,
+            "embedding_dimension": 768,
+            "embedding_model": "Xenova/bge-base-en-v1.5",
+        }
+        saved: dict[str, Any] = {}
+        if settings_file.exists():
+            try:
+                raw = json.loads(settings_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    saved = raw
+            except Exception as exc:
+                logger.warning("Failed to parse cortex_settings.json: %s", exc)
         if request.method == "GET":
-            return JSONResponse({
-                "supermemory_url": cfg.supermemory_url,
-                "supermemory_api_key_configured": bool(cfg.supermemory_api_key),
-                "db_path": str(cfg.db_path),
-                "default_namespace": cfg.default_namespace,
-                "actor_did": cfg.actor_did,
-                "embedding_dimension": 768,
-                "embedding_model": "Xenova/bge-base-en-v1.5",
-            })
+            return JSONResponse({**defaults, **saved})
         body = await request.json()
-        return JSONResponse({"status": "updated", "settings": body})
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "JSON object required"}, status_code=400)
+        allowed = {
+            "supermemory_url",
+            "default_namespace",
+            "actor_did",
+            "embedding_dimension",
+            "embedding_model",
+            "telemetry_enabled",
+            "auto_extract_sop",
+            "auto_classify_para",
+            "retention_days",
+        }
+        merged = dict(saved)
+        for k, v in body.items():
+            if k in allowed:
+                merged[k] = v
+        try:
+            settings_file.parent.mkdir(parents=True, exist_ok=True)
+            settings_file.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logger.error("Failed to persist cortex_settings.json: %s", exc)
+            return JSONResponse({"error": "Failed to persist settings"}, status_code=500)
+        return JSONResponse({"status": "updated", "settings": {**defaults, **merged}})
 
     async def api_context_inject(request: Request) -> JSONResponse:
         """Assembles deterministic prompt-ready context (invariants, rules, SOP triples, scope bounds) in < 15ms."""
@@ -6787,13 +6862,19 @@ em {{ color: #94a3b8; }}
     async def api_otel_traces(request: Request) -> JSONResponse:
         identity = _identity(request)
         limit = max(1, min(int(request.query_params.get("limit", 100) or 100), 300))
-        payload = _build_otel_traces_payload(
+        scope = request.query_params.get("scope") or None
+        agent_id = request.query_params.get("agent_id") or None
+        step_kind = request.query_params.get("step_kind") or None
+        status = request.query_params.get("status") or None
+        q = request.query_params.get("q") or None
+        payload = await asyncio.to_thread(
+            _build_otel_traces_payload,
             identity,
-            scope=request.query_params.get("scope") or None,
-            agent_id=request.query_params.get("agent_id") or None,
-            step_kind=request.query_params.get("step_kind") or None,
-            status=request.query_params.get("status") or None,
-            q=request.query_params.get("q") or None,
+            scope=scope,
+            agent_id=agent_id,
+            step_kind=step_kind,
+            status=status,
+            q=q,
             limit=limit,
         )
         return JSONResponse(payload)
@@ -6851,54 +6932,61 @@ em {{ color: #94a3b8; }}
         scope = request.query_params.get("scope") or None
         q = (request.query_params.get("q") or "").strip().lower()
 
-        rows = cortex.store.iter_memory_rows(
-            exclude_lifecycle=(),
-            source_id="otlp:logs",
-            tenant_id=identity["tenant_id"] if identity else None,
-            include_legacy=_legacy_visible(identity),
-            order="created_desc",
-            limit=limit * 2,
-        )
-        logs: list[dict[str, Any]] = []
-        for row in rows:
-            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-            log_scope = str(meta.get("scope") or row.get("namespace") or "shared")
-            if scope and scope != "all" and _plain_scope_id(log_scope) != _plain_scope_id(scope):
-                continue
-            log_tid = str(meta.get("trace_id") or "")
-            if trace_id and log_tid.lower() != trace_id:
-                continue
-            log_sev = str(meta.get("severity") or "INFO").upper()
-            if severity and log_sev != severity:
-                continue
-            log_svc = str(meta.get("service_name") or "otlp-logger")
-            if service and service not in log_svc.lower():
-                continue
-            body_text = str(row.get("text") or "")
-            if q and q not in body_text.lower() and q not in log_tid.lower() and q not in log_svc.lower():
-                continue
-            logs.append({
-                "id": row.get("id"),
-                "timestamp": row.get("created_at"),
-                "severity": log_sev,
-                "service_name": log_svc,
-                "scope": log_scope,
-                "trace_id": log_tid,
-                "body": body_text,
-                "attributes": meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {},
-                "telemetry_class": "xb:OtelSpan",
-                "untrusted_telemetry": True,
-                "redacted": "[REDACTED" in body_text,
-            })
-            if len(logs) >= limit:
-                break
-        return JSONResponse({"logs": logs, "count": len(logs)})
+        def _load_logs() -> dict[str, Any]:
+            rows = cortex.store.iter_memory_rows(
+                exclude_lifecycle=(),
+                source_id="otlp:logs",
+                tenant_id=identity["tenant_id"] if identity else None,
+                include_legacy=_legacy_visible(identity),
+                order="created_desc",
+                limit=limit * 2,
+            )
+            logs: list[dict[str, Any]] = []
+            for row in rows:
+                meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                log_scope = str(meta.get("scope") or row.get("namespace") or "shared")
+                if scope and scope != "all" and _plain_scope_id(log_scope) != _plain_scope_id(scope):
+                    continue
+                log_tid = str(meta.get("trace_id") or "")
+                if trace_id and log_tid.lower() != trace_id:
+                    continue
+                log_sev = str(meta.get("severity") or "INFO").upper()
+                if severity and log_sev != severity:
+                    continue
+                log_svc = str(meta.get("service_name") or "otlp-logger")
+                if service and service not in log_svc.lower():
+                    continue
+                body_text = str(row.get("text") or "")
+                if q and q not in body_text.lower() and q not in log_tid.lower() and q not in log_svc.lower():
+                    continue
+                logs.append({
+                    "id": row.get("id"),
+                    "timestamp": row.get("created_at"),
+                    "severity": log_sev,
+                    "service_name": log_svc,
+                    "scope": log_scope,
+                    "trace_id": log_tid,
+                    "body": body_text,
+                    "attributes": meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {},
+                    "telemetry_class": "xb:OtelSpan",
+                    "untrusted_telemetry": True,
+                    "redacted": "[REDACTED" in body_text,
+                })
+                if len(logs) >= limit:
+                    break
+            return {"logs": logs, "count": len(logs)}
+
+        return JSONResponse(await asyncio.to_thread(_load_logs))
 
     def _safe_enriched_agents(identity: dict[str, Any] | None) -> list[dict[str, Any]]:
         """Project fleet agents with honest v0.7 identity fields (no fabricated liveness)."""
         from .identity_ontology import did_class_for, normalize_erc8004_credential
 
         workspace_id = str(identity["tenant_id"]) if identity else "tenant_xibalba_core"
+        now_m = time.monotonic()
+        cached = _agents_cache.get(workspace_id)
+        if cached is not None and (now_m - cached[0]) < 20.0:
+            return cached[1]
         raw_agents = cortex.list_agents()
         _count_by_agent = getattr(cortex.store, "count_memories_by_agent", None)
         mem_counts = _count_by_agent() if callable(_count_by_agent) else {}
@@ -6967,25 +7055,26 @@ em {{ color: #94a3b8; }}
                 "last_seen_at": a.get("last_active_at") or a.get("last_seen_at"),
                 "ontology_version": "0.7.0",
             })
+        _agents_cache[workspace_id] = (time.monotonic(), out)
         return out
 
-    async def api_v4_graph(request: Request) -> JSONResponse:
+    def _build_v4_graph(
+        identity: dict[str, Any] | None,
+        selected_scope: str,
+        f_mem_type: str,
+        f_epistemic: str,
+        f_lifecycle: str,
+        f_visibility: str,
+        f_para: str,
+        include_thoughts: bool,
+        valid_at_raw: str | None,
+        tx_at_raw: str | None,
+        include_telemetry: bool,
+        limit: int,
+    ) -> dict[str, Any]:
         import math
         from .memory_model import infer_memory_type
         from .pii_redactor import DeterministicPiiPhiRedactor
-
-        identity = _identity(request)
-        selected_scope = request.query_params.get("scope", "all")
-        f_mem_type = (request.query_params.get("memory_type") or "").strip().lower()
-        f_epistemic = (request.query_params.get("epistemic_class") or "").strip().lower()
-        f_lifecycle = (request.query_params.get("lifecycle_status") or "").strip().lower()
-        f_visibility = (request.query_params.get("visibility") or "").strip().lower()
-        f_para = (request.query_params.get("para") or "").strip().lower()
-        include_thoughts = str(request.query_params.get("include_thoughts", "true")).lower() not in {"0", "false", "no"}
-        valid_at_raw = request.query_params.get("valid_at") or None
-        tx_at_raw = request.query_params.get("tx_at") or None
-        include_telemetry = str(request.query_params.get("include_telemetry", "true")).lower() not in {"0", "false", "no"}
-        limit = max(1, min(int(request.query_params.get("limit", 300) or 300), 1000))
 
         valid_at_ts = _parse_iso_ts(valid_at_raw)
         tx_at_ts = _parse_iso_ts(tx_at_raw)
@@ -7303,9 +7392,17 @@ em {{ color: #94a3b8; }}
                 "posStrata": [sx_pos, sy_pos, sz_pos],
                 "posBitemporal": [bx, by, bz],
                 "content": scrubbed.scrubbed_text,
+                "node_type": str(meta.get("node_type") or meta.get("type") or mem_type),
+                "type": str(meta.get("node_type") or meta.get("type") or mem_type),
+                "category": "thought" if mem_type == "thought" else para_cat,
                 "para_category": para_cat,
                 "para": stored_para if stored_para else para_info,
                 "triples": triples,
+                "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+                "properties": meta.get("properties") if isinstance(meta.get("properties"), dict) else {
+                    k: v for k, v in meta.items()
+                    if k not in {"attributes", "triples", "para", "embedding"}
+                },
                 "created_at": row.get("created_at"),
             })
 
@@ -7467,6 +7564,8 @@ em {{ color: #94a3b8; }}
                     "predicate": pred,
                     "edge_type": edge_type,
                     "confidence": float(rel.get("confidence") or 0.9),
+                    "relation_id": rel.get("relation_id"),
+                    "evidence_links": rel.get("evidence_links") or [],
                 })
 
         # Active xb:MemoryShare edges
@@ -7484,15 +7583,19 @@ em {{ color: #94a3b8; }}
         # Filter dangling links
         valid_links = [lk for lk in links if lk["source"] in node_ids and lk["target"] in node_ids]
 
+        # Compute Supermemory-style 2D circular clusters & pos2D coordinates
+        clusters_2d = assign_supermemory_2d_clusters(nodes)
+
         from datetime import datetime, timezone
         def _iso_from_ts(ts: float | None) -> str | None:
             if ts is None:
                 return None
             return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
-        return JSONResponse({
+        return {
             "nodes": nodes,
             "links": valid_links,
+            "clusters": clusters_2d,
             "ontology_summary": {
                 "version": "0.7.0",
                 "axes": axis_counts,
@@ -7512,20 +7615,71 @@ em {{ color: #94a3b8; }}
                 "tx_min": _iso_from_ts(tf_min) if all_tf else None,
                 "tx_max": _iso_from_ts(tf_max) if all_tf else None,
             },
-        })
+        }
 
-    async def api_timeline_feed(request: Request) -> JSONResponse:
-        from datetime import datetime, timezone
-        from .memory_model import infer_memory_type
-
+    async def api_v4_graph(request: Request) -> JSONResponse:
         identity = _identity(request)
-        scope = request.query_params.get("scope") or None
-        valid_at_raw = request.query_params.get("valid_at") or None
-        tx_at_raw = request.query_params.get("tx_at") or None
+        selected_scope = request.query_params.get("scope", "all")
         f_mem_type = (request.query_params.get("memory_type") or "").strip().lower()
         f_epistemic = (request.query_params.get("epistemic_class") or "").strip().lower()
         f_lifecycle = (request.query_params.get("lifecycle_status") or "").strip().lower()
-        limit = max(1, min(int(request.query_params.get("limit", 250) or 250), 600))
+        f_visibility = (request.query_params.get("visibility") or "").strip().lower()
+        f_para = (request.query_params.get("para") or "").strip().lower()
+        include_thoughts = str(request.query_params.get("include_thoughts", "true")).lower() not in {"0", "false", "no"}
+        valid_at_raw = request.query_params.get("valid_at") or None
+        tx_at_raw = request.query_params.get("tx_at") or None
+        include_telemetry = str(request.query_params.get("include_telemetry", "true")).lower() not in {"0", "false", "no"}
+        limit = max(1, min(int(request.query_params.get("limit", 300) or 300), 1000))
+        cache_key = (
+            identity["tenant_id"] if identity else None,
+            selected_scope,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            f_visibility,
+            f_para,
+            include_thoughts,
+            valid_at_raw,
+            tx_at_raw,
+            include_telemetry,
+            limit,
+        )
+        now_m = time.monotonic()
+        cached_g = _graph_v4_cache.get(cache_key)
+        if cached_g is not None and (now_m - cached_g[0]) < 8.0:
+            return JSONResponse(cached_g[1])
+        payload = await asyncio.to_thread(
+            _build_v4_graph,
+            identity,
+            selected_scope,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            f_visibility,
+            f_para,
+            include_thoughts,
+            valid_at_raw,
+            tx_at_raw,
+            include_telemetry,
+            limit,
+        )
+        if len(_graph_v4_cache) >= 24:
+            _graph_v4_cache.clear()
+        _graph_v4_cache[cache_key] = (time.monotonic(), payload)
+        return JSONResponse(payload)
+
+    def _build_timeline_feed(
+        identity: dict[str, Any] | None,
+        scope: str | None,
+        valid_at_raw: str | None,
+        tx_at_raw: str | None,
+        f_mem_type: str,
+        f_epistemic: str,
+        f_lifecycle: str,
+        limit: int,
+    ) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        from .memory_model import infer_memory_type
 
         valid_at_ts = _parse_iso_ts(valid_at_raw)
         tx_at_ts = _parse_iso_ts(tx_at_raw)
@@ -7603,7 +7757,7 @@ em {{ color: #94a3b8; }}
             if e_ts is not None:
                 all_ts.append(e_ts)
 
-        chain = cortex.verify_chain()
+        chain = _cached_verify_chain()
         strata = _build_v2_strata_snapshot(tenant_id=identity["tenant_id"] if identity else None)
         otel_payload = _build_otel_traces_payload(identity, scope=scope, limit=60)
         otel_traces = otel_payload["traces"]
@@ -7683,7 +7837,7 @@ em {{ color: #94a3b8; }}
                 "visibility": "private",
             })
 
-        return JSONResponse({
+        return {
             "memories": memories,
             "thoughts": thoughts,
             "sessions": sessions,
@@ -7701,12 +7855,32 @@ em {{ color: #94a3b8; }}
                 "max_ts": datetime.fromtimestamp(max_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             },
             "ontology_version": "0.7.0",
-        })
+        }
 
-    async def api_ontology_overview(request: Request) -> JSONResponse:
-        from .memory_model import infer_memory_type
-
+    async def api_timeline_feed(request: Request) -> JSONResponse:
         identity = _identity(request)
+        scope = request.query_params.get("scope") or None
+        valid_at_raw = request.query_params.get("valid_at") or None
+        tx_at_raw = request.query_params.get("tx_at") or None
+        f_mem_type = (request.query_params.get("memory_type") or "").strip().lower()
+        f_epistemic = (request.query_params.get("epistemic_class") or "").strip().lower()
+        f_lifecycle = (request.query_params.get("lifecycle_status") or "").strip().lower()
+        limit = max(1, min(int(request.query_params.get("limit", 250) or 250), 600))
+        payload = await asyncio.to_thread(
+            _build_timeline_feed,
+            identity,
+            scope,
+            valid_at_raw,
+            tx_at_raw,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            limit,
+        )
+        return JSONResponse(payload)
+
+    def _build_ontology_overview(identity: dict[str, Any] | None) -> dict[str, Any]:
+        from .memory_model import infer_memory_type
         mem_rows = cortex.store.iter_memory_rows(
             exclude_lifecycle=(),
             tenant_id=identity["tenant_id"] if identity else None,
@@ -7760,7 +7934,7 @@ em {{ color: #94a3b8; }}
 
         v7_fn = getattr(cortex.store, "list_v7_ontology_collections", None)
         v7 = v7_fn() if callable(v7_fn) else {}
-        chain = cortex.verify_chain()
+        chain = _cached_verify_chain()
         span_list_fn = getattr(cortex.store, "list_spans", None)
         raw_spans = span_list_fn(limit=2000) if callable(span_list_fn) else []
         try:
@@ -7787,7 +7961,7 @@ em {{ color: #94a3b8; }}
             else None
         )
 
-        return JSONResponse({
+        return {
             "version": "0.7.0",
             "axes": axes,
             "para_counts": para_counts,
@@ -7836,7 +8010,11 @@ em {{ color: #94a3b8; }}
                 "signed_ledger_events": int(chain.get("event_count", 0)),
                 "chain_valid": bool(chain.get("valid", False)),
             },
-        })
+        }
+
+    async def api_ontology_overview(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        return JSONResponse(await asyncio.to_thread(_build_ontology_overview, identity))
 
     # Hosted agent protocols: Streamable HTTP MCP subset + A2A, behind the
     # same hosted default-deny auth/tenant isolation as REST/OTLP.

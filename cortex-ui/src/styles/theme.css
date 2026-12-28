@@ -1,13 +1,13 @@
 /* Super-Cortex Observatory — v0.7 Design Tokens (Zero External CDNs) */
 
 :root {
-  --bg-void: #04070d;
-  --bg-base: #070b14;
-  --bg-surface: #0c1220;
-  --bg-elevated: #111a2e;
-  --bg-hover: #17233b;
-  --bg-glass: rgba(9, 14, 25, 0.78);
-  --bg-glass-strong: rgba(7, 11, 20, 0.9);
+  --bg-void: #020408;
+  --bg-base: #04070c;
+  --bg-surface: #070b12;
+  --bg-elevated: #0b111c;
+  --bg-hover: #121b2b;
+  --bg-glass: rgba(4, 7, 12, 0.88);
+  --bg-glass-strong: rgba(3, 5, 10, 0.96);
 
   --border-subtle: rgba(148, 163, 184, 0.12);
   --border-default: rgba(148, 163, 184, 0.2);
@@ -59,18 +59,20 @@
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Radii & shadows */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
-  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.4);
-  --glow-cyan: 0 0 24px rgba(56, 189, 248, 0.18);
+  /* Radii & shadows — sharp noir aesthetic */
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 0px;
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --glow-cyan: 0 0 20px rgba(56, 189, 248, 0.16);
 
-  --rail-w: 68px;
-  --topbar-h: 54px;
+  --rail-w: 38px;
+  --rail-w-expanded: 204px;
+  --right-rail-w: 36px;
+  --topbar-h: 36px;
 }
 
 *,
@@ -123,15 +125,15 @@ a {
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
-  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 0px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.36);
@@ -148,9 +150,9 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 550;
   letter-spacing: 0.01em;
   border: 1px solid var(--border-subtle);
@@ -267,8 +269,17 @@ a {
 }
 
 .btn-sm {
-  padding: 4px 8px;
+  padding: 3px 7px;
   font-size: 11px;
+  gap: 4px;
+}
+
+.btn-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  gap: 0;
+  flex-shrink: 0;
 }
 
 .input,
@@ -277,9 +288,9 @@ a {
   background: rgba(6, 10, 18, 0.85);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  padding: 6px 10px;
+  padding: 4px 8px;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   outline: none;
   transition: border-color 120ms ease;
 }

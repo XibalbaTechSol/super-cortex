@@ -578,6 +578,20 @@ export const api = {
       body: JSON.stringify({ email, role }),
     }),
   settings: () => req<Record<string, unknown>>("/api/settings"),
+  saveSettings: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/settings", { method: "POST", body: JSON.stringify(body) }),
+  layoutParams: () => req<{ config: Record<string, unknown> }>("/api/config/layout-params"),
+  saveLayoutParams: (config: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/config/layout-params", {
+      method: "POST",
+      body: JSON.stringify({ config }),
+    }),
+  canvasProfile: () => req<Record<string, unknown>>("/api/config/canvas-profile"),
+  saveCanvasProfile: (body: Record<string, unknown>) =>
+    req<Record<string, unknown>>("/api/config/canvas-profile", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   namespaces: () => req<Record<string, unknown>>("/api/namespaces"),
   managedPlans: () => req<Record<string, unknown>>("/api/managed/plans"),
   devicePairRequest: (body: { device_name?: string; client_type?: string }) =>

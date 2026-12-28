@@ -663,6 +663,7 @@ async def ingest_otlp_traces(
     last_tool_by_trace: dict[str, str] = {}
     hydrated_scopes: set[str] = set()
     pending_edges: list[tuple[str, str, str]] = []
+    pending_spans: list[dict[str, Any]] = []
     trace_paths: dict[str, list[dict[str, Any]]] = {}
     policy_verdicts: list[dict[str, Any]] = []
     ingested_events: list[dict[str, Any]] = []
@@ -817,11 +818,11 @@ async def ingest_otlp_traces(
                 )
                 ingested_count += 1
                 mem_id = res.get("memory_id")
-                if store is not None and hasattr(store, "insert_span") and trace_id and span_id:
+                if store is not None and (hasattr(store, "insert_spans_batch") or hasattr(store, "insert_span")) and trace_id and span_id:
                     norm_trace = _normalize_otel_hex(trace_id, length=32)
                     norm_span = _normalize_otel_hex(span_id, length=16)
                     norm_parent = _normalize_otel_hex(parent_span_id, length=16) if parent_span_id else None
-                    store.insert_span({
+                    pending_spans.append({
                         "tenant_id": tenant_id,
                         "namespace_id": scope,
                         "trace_id": norm_trace,
@@ -945,6 +946,13 @@ async def ingest_otlp_traces(
                     confidence=0.95,
                 )
                 created_edges += 1
+
+    if pending_spans and store is not None:
+        if hasattr(store, "insert_spans_batch"):
+            store.insert_spans_batch(pending_spans)
+        elif hasattr(store, "insert_span"):
+            for sp_doc in pending_spans:
+                store.insert_span(sp_doc)
 
     return {
         "status": "ok",

@@ -174,8 +174,16 @@ def test_v4_graph_thoughts_para_sop_timeline_and_ontology(tmp_path: Path) -> Non
         mem_nodes = [n for n in g_body["nodes"] if n["node_kind"] == "memory"]
         assert len(mem_nodes) >= 1
         m0 = mem_nodes[0]
-        for key in ("memory_type", "epistemic_class", "lifecycle_status", "visibility", "bitemporal", "posConstellation", "posStrata", "posBitemporal", "para_category", "triples"):
+        for key in ("memory_type", "epistemic_class", "lifecycle_status", "visibility", "bitemporal", "posConstellation", "posStrata", "posBitemporal", "pos2D", "para_category", "triples", "properties"):
             assert key in m0, f"missing v0.7/graph key: {key}"
+        assert isinstance(g_body.get("clusters"), list) and len(g_body["clusters"]) >= 1
+
+        # Persistent global Cortex settings
+        save_st = client.post("/api/settings", json={"default_namespace": "observatory", "auto_extract_sop": True})
+        assert save_st.status_code == 200
+        get_st = client.get("/api/settings")
+        assert get_st.status_code == 200
+        assert get_st.json()["default_namespace"] == "observatory"
 
         thought_nodes = [n for n in g_body["nodes"] if n["node_kind"] == "thought"]
         assert len(thought_nodes) >= 1

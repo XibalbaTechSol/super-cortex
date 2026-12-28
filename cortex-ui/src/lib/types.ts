@@ -138,6 +138,11 @@ export interface GraphNode {
   posConstellation: [number, number, number];
   posStrata: [number, number, number];
   posBitemporal: [number, number, number];
+  pos2D?: [number, number, number];
+  cluster_id?: string;
+  node_type?: string;
+  tags?: string[];
+  properties?: Record<string, unknown>;
   content: string;
   bitemporal: BitemporalInterval;
   bitemporal_state?: string;
@@ -161,11 +166,266 @@ export interface GraphLink {
   predicate: string;
   edge_type: string;
   confidence: number;
+  relation_id?: string | null;
+  evidence_links?: string[];
+}
+
+export function edgeKeyFor(link: Pick<GraphLink, "source" | "predicate" | "target">): string {
+  return `${link.source}::${link.predicate}::${link.target}`;
+}
+
+export type ShapeKey =
+  | "shared_hub"
+  | "agent_hub"
+  | "scope_hub"
+  | "semantic"
+  | "episodic"
+  | "procedural"
+  | "taxonomic"
+  | "thought"
+  | "telemetry";
+
+export interface ShapeCatalogEntry {
+  key: ShapeKey;
+  label: string;
+  ontologyClass: string;
+  geometry: string;
+  color: string;
+  description: string;
+}
+
+export const SHAPE_CATALOG: ShapeCatalogEntry[] = [
+  { key: "shared_hub", label: "Shared Fabric", ontologyClass: "xb:MemoryNamespace", geometry: "Icosahedron + Ring", color: "#22d3ee", description: "Central shared knowledge core" },
+  { key: "agent_hub", label: "Agent Subject", ontologyClass: "xb:Agent", geometry: "Orb + Identity Ring", color: "#2dd4bf", description: "Durable actor (emerald=ERC-8004, amber=LegacyKey)" },
+  { key: "scope_hub", label: "Namespace", ontologyClass: "xb:MemoryNamespace", geometry: "Hex Prism", color: "#6366f1", description: "Scoped containment enclave" },
+  { key: "semantic", label: "Semantic", ontologyClass: "xb:SemanticMemory", geometry: "Sphere", color: "#38bdf8", description: "Durable factual knowledge" },
+  { key: "episodic", label: "Episodic", ontologyClass: "xb:EpisodicMemory", geometry: "Capsule", color: "#34d399", description: "Events, observations & decisions" },
+  { key: "procedural", label: "Procedural", ontologyClass: "xb:ProceduralMemory", geometry: "Pyramid", color: "#f59e0b", description: "Reusable workflows & rules" },
+  { key: "taxonomic", label: "Taxonomic", ontologyClass: "xb:TaxonomicMemory", geometry: "Dodecahedron", color: "#a78bfa", description: "Domain terms & schema definitions" },
+  { key: "thought", label: "Thought", ontologyClass: "xb:Thought", geometry: "Diamond", color: "#f472b6", description: "Reasoning artifact (not a fact)" },
+  { key: "telemetry", label: "OTel Span", ontologyClass: "xb:OtelSpan", geometry: "Wire Cube", color: "#94a3b8", description: "Untrusted telemetry span" },
+];
+
+export interface EdgeStyleEntry {
+  edgeType: string;
+  label: string;
+  color: string;
+  note: string;
+}
+
+export const EDGE_STYLE_CATALOG: EdgeStyleEntry[] = [
+  { edgeType: "relation", label: "SOP Relation", color: "#6366f1", note: "Extracted Subject → predicate → Object knowledge triple" },
+  { edgeType: "deliberation", label: "Deliberation", color: "#f472b6", note: "Agent reasoning link to xb:Thought artifact" },
+  { edgeType: "causal", label: "Causal Chain", color: "#c084fc", note: "Sequential reasoning or event progression" },
+  { edgeType: "supersedes", label: "Supersedes", color: "#ef4444", note: "Newer record replaces an older record (history preserved)" },
+  { edgeType: "action_sequence", label: "Action Sequence", color: "#38bdf8", note: "Ordered tool invocation sequence within a trace" },
+  { edgeType: "correlatesWith", label: "Correlates With", color: "#f59e0b", note: "Links telemetry to signed execution span (correlation != equivalence)" },
+  { edgeType: "memoryShare", label: "Memory Share", color: "#10b981", note: "Active expiring xb:MemoryShare cross-tenant grant" },
+  { edgeType: "derivedFrom", label: "Derived From", color: "#64748b", note: "Provenance link back to raw source or OTel span" },
+  { edgeType: "inNamespace", label: "In Namespace", color: "#475569", note: "Containment membership inside a namespace hub" },
+];
+
+export function shapeKeyForNode(node: GraphNode): ShapeKey {
+  if (node.node_kind === "shared_hub") return "shared_hub";
+  if (node.node_kind === "agent_hub") return "agent_hub";
+  if (node.node_kind === "scope_hub") return "scope_hub";
+  if (node.node_kind === "thought") return "thought";
+  if (node.is_telemetry) return "telemetry";
+  if (node.memory_type === "episodic") return "episodic";
+  if (node.memory_type === "procedural") return "procedural";
+  if (node.memory_type === "taxonomic") return "taxonomic";
+  return "semantic";
+}
+
+/**
+ * Normalize ANY arbitrary JSON graph (`{ nodes/vertices, links/edges/relations }`)
+ * into a full GraphV4Response with deterministic 3D + Supermemory-style 2D cluster coords,
+ * unique category shapes, and every arbitrary property preserved under `node.properties`.
+ */
+export function normalizeArbitraryGraph(raw: unknown): GraphV4Response {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const rawNodes = (Array.isArray(obj.nodes)
+    ? obj.nodes
+    : Array.isArray(obj.vertices)
+      ? obj.vertices
+      : []) as Array<Record<string, unknown>>;
+  const rawLinks = (Array.isArray(obj.links)
+    ? obj.links
+    : Array.isArray(obj.edges)
+      ? obj.edges
+      : Array.isArray(obj.relations)
+        ? obj.relations
+        : []) as Array<Record<string, unknown>>;
+
+  const golden = 2.399963229728653;
+  const mtCycle: MemoryType[] = ["semantic", "episodic", "procedural", "taxonomic", "thought"];
+  const mtColors: Record<MemoryType, number> = {
+    semantic: 0x38bdf8,
+    episodic: 0x34d399,
+    procedural: 0xf59e0b,
+    taxonomic: 0xa78bfa,
+    thought: 0xf472b6,
+  };
+  const strataY: Record<MemoryType, number> = {
+    semantic: 95,
+    episodic: 45,
+    procedural: -5,
+    taxonomic: -55,
+    thought: -105,
+  };
+
+  // Group into arbitrary categories for 2D clusters
+  const groups = new Map<string, GraphNode[]>();
+  const nodes: GraphNode[] = rawNodes.map((rn, idx) => {
+    const id = String(rn.id ?? rn.node_id ?? rn.key ?? `node_${idx}`);
+    const title = String(rn.title ?? rn.label ?? rn.name ?? id);
+    const groupKey = String(rn.group ?? rn.category ?? rn.memory_type ?? rn.type ?? rn.node_type ?? rn.scope ?? "general").toLowerCase();
+    let memType: MemoryType = mtCycle[idx % mtCycle.length];
+    if (groupKey.includes("sem") || groupKey.includes("fact")) memType = "semantic";
+    else if (groupKey.includes("epi") || groupKey.includes("event")) memType = "episodic";
+    else if (groupKey.includes("proc") || groupKey.includes("rule") || groupKey.includes("tool")) memType = "procedural";
+    else if (groupKey.includes("tax") || groupKey.includes("hub") || groupKey.includes("org") || groupKey.includes("class")) memType = "taxonomic";
+    else if (groupKey.includes("th") || groupKey.includes("reason") || groupKey.includes("cot")) memType = "thought";
+
+    const isTel = Boolean(rn.is_telemetry || groupKey.includes("otel") || groupKey.includes("span") || groupKey.includes("log"));
+    const isThought = !isTel && memType === "thought";
+    const nodeKind: GraphNode["node_kind"] = isTel
+      ? "telemetry"
+      : isThought
+        ? "thought"
+        : groupKey === "hub" || groupKey === "root"
+          ? "shared_hub"
+          : groupKey.includes("agent")
+            ? "agent_hub"
+            : groupKey.includes("namespace") || groupKey.includes("scope")
+              ? "scope_hub"
+              : "memory";
+
+    const phi = idx * golden;
+    const rad = 110 + Math.sqrt(idx + 1) * 34;
+    const cx = Number((Math.cos(phi) * rad).toFixed(1));
+    const cy = Number((Math.sin(idx * 1.4) * 75).toFixed(1));
+    const cz = Number((Math.sin(phi) * rad).toFixed(1));
+
+    const props: Record<string, unknown> = {
+      ...(typeof rn.properties === "object" && rn.properties ? (rn.properties as Record<string, unknown>) : {}),
+    };
+    for (const [k, v] of Object.entries(rn)) {
+      if (!["id", "title", "label", "name", "content", "properties", "posConstellation", "posStrata", "posBitemporal", "pos2D"].includes(k)) {
+        props[k] = v;
+      }
+    }
+
+    const node: GraphNode = {
+      id,
+      title,
+      ontology_class: String(rn.ontology_class ?? (isTel ? "xb:OtelSpan" : isThought ? "xb:Thought" : `custom:${groupKey}`)),
+      node_kind: nodeKind,
+      memory_type: memType,
+      epistemic_class: (String(rn.epistemic_class ?? "fact") as EpistemicClass),
+      lifecycle_status: (String(rn.lifecycle_status ?? "active") as LifecycleStatus),
+      visibility: (String(rn.visibility ?? "tenant") as VisibilityScope),
+      namespace_scope: String(rn.namespace_scope ?? groupKey),
+      scope: String(rn.scope ?? groupKey),
+      node_type: String(rn.node_type ?? rn.type ?? groupKey),
+      para_category: (["project", "area", "resource", "archive"].includes(String(rn.para_category))
+        ? String(rn.para_category)
+        : "resource") as ParaCategory,
+      tags: Array.isArray(rn.tags) ? rn.tags.map(String) : [],
+      properties: props,
+      is_telemetry: isTel,
+      color: typeof rn.color === "number" ? rn.color : mtColors[memType],
+      size: typeof rn.size === "number" ? rn.size : nodeKind === "shared_hub" ? 14 : 7.5,
+      posConstellation: Array.isArray(rn.posConstellation) && rn.posConstellation.length === 3 ? (rn.posConstellation as [number, number, number]) : [cx, cy, cz],
+      posStrata: Array.isArray(rn.posStrata) && rn.posStrata.length === 3 ? (rn.posStrata as [number, number, number]) : [cx * 0.8, strataY[memType], cz * 0.8],
+      posBitemporal: Array.isArray(rn.posBitemporal) && rn.posBitemporal.length === 3 ? (rn.posBitemporal as [number, number, number]) : [cx * 0.7, cy, (idx / Math.max(rawNodes.length, 1) - 0.5) * 240],
+      content: String(rn.content ?? rn.description ?? rn.text ?? JSON.stringify(props)),
+      bitemporal: { valid_from: null, valid_until: null, tx_from: null, tx_to: null },
+    };
+    const arr = groups.get(groupKey) || [];
+    arr.push(node);
+    groups.set(groupKey, arr);
+    return node;
+  });
+
+  // Compute non-overlapping circular 2D cluster layout
+  const clusters: GraphCluster[] = [];
+  const gEntries = Array.from(groups.entries());
+  const palette = [0x38bdf8, 0x34d399, 0xf59e0b, 0xa78bfa, 0xf472b6, 0x22d3ee, 0x818cf8];
+  const ringR = gEntries.length <= 1 ? 0 : 210 + gEntries.length * 42;
+  gEntries.forEach(([gName, members], gi) => {
+    const angle = (2 * Math.PI * gi) / Math.max(gEntries.length, 1);
+    const gx = Number((Math.cos(angle) * ringR).toFixed(1));
+    const gy = Number((Math.sin(angle) * ringR).toFixed(1));
+    const radius = Math.max(70, 38 + Math.sqrt(members.length) * 30);
+    const color = palette[gi % palette.length];
+    members.forEach((m, mi) => {
+      const mp = mi * golden;
+      const mr = members.length === 1 ? 0 : 18 + Math.sqrt(mi + 1) * 22;
+      m.pos2D = [Number((gx + Math.cos(mp) * mr).toFixed(1)), Number((gy + Math.sin(mp) * mr).toFixed(1)), 0];
+      m.cluster_id = `cluster_${gName}`;
+    });
+    clusters.push({
+      id: `cluster_${gName}`,
+      title: gName.toUpperCase(),
+      scope: gName,
+      color,
+      center: [gx, gy],
+      radius,
+      count: members.length,
+    });
+  });
+
+  const ids = new Set(nodes.map((n) => n.id));
+  const links: GraphLink[] = rawLinks
+    .map((rl) => {
+      const src = String(rl.source ?? rl.from ?? rl.subject ?? "");
+      const dst = String(rl.target ?? rl.to ?? rl.object ?? "");
+      const pred = String(rl.predicate ?? rl.label ?? rl.type ?? "relates_to");
+      return {
+        source: src,
+        target: dst,
+        predicate: pred,
+        edge_type: String(rl.edge_type ?? (pred === "supersedes" ? "supersedes" : "relation")),
+        confidence: typeof rl.confidence === "number" ? rl.confidence : 0.9,
+        relation_id: rl.relation_id ? String(rl.relation_id) : undefined,
+        evidence_links: Array.isArray(rl.evidence_links) ? rl.evidence_links.map(String) : undefined,
+      };
+    })
+    .filter((lk) => ids.has(lk.source) && ids.has(lk.target) && lk.source !== lk.target);
+
+  return {
+    nodes,
+    links,
+    clusters,
+    ontology_summary: {
+      version: "arbitrary",
+      axes: {},
+      total_nodes: nodes.length,
+      total_links: links.length,
+      telemetry_nodes: nodes.filter((n) => n.is_telemetry).length,
+      memory_nodes: nodes.filter((n) => n.node_kind === "memory").length,
+    },
+    agents: [],
+    scopes: gEntries.map(([g]) => ({ scope_id: g, name: g })),
+    bounds: { valid_min: null, valid_max: null, tx_min: null, tx_max: null },
+  };
+}
+
+export interface GraphCluster {
+  id: string;
+  title: string;
+  scope: string;
+  color: number | string;
+  center: [number, number];
+  radius: number;
+  count: number;
 }
 
 export interface GraphV4Response {
   nodes: GraphNode[];
   links: GraphLink[];
+  clusters?: GraphCluster[];
   ontology_summary: {
     version: string;
     axes: Record<string, Record<string, number>>;

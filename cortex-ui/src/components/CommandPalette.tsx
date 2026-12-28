@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Bot, Brain, Clock, Plug, Search, Settings, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Activity, Bot, Brain, Clock, Plug, Search, Settings, ShieldCheck, Sparkles, Table2, X } from "lucide-react";
 import type { FleetAgent, GraphNode, OtelTraceSummary } from "../lib/types";
 
-export type AppView = "graph" | "otel" | "timeline" | "ontology" | "inference" | "connectors" | "governance" | "settings";
+export type AppView = "graph" | "sheet" | "timeline" | "otel";
+export type ToolDrawer = "ontology" | "inference" | "connectors" | "governance" | "settings";
 
 interface Props {
   open: boolean;
@@ -10,7 +11,8 @@ interface Props {
   nodes: GraphNode[];
   agents: FleetAgent[];
   traces: OtelTraceSummary[];
-  onNavigate: (view: AppView) => void;
+  onNavigateView: (view: AppView) => void;
+  onOpenDrawer: (drawer: ToolDrawer) => void;
   onSelectNode: (nodeId: string) => void;
   onSelectTrace: (traceId: string) => void;
 }
@@ -21,7 +23,8 @@ export function CommandPalette({
   nodes,
   agents,
   traces,
-  onNavigate,
+  onNavigateView,
+  onOpenDrawer,
   onSelectNode,
   onSelectTrace,
 }: Props) {
@@ -87,23 +90,35 @@ export function CommandPalette({
         </div>
         <div style={{ overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           <div>
-            <div className="section-label" style={{ padding: "0 6px 6px" }}>Quick Views</div>
+            <div className="section-label" style={{ padding: "0 6px 6px" }}>Dominant Views</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "0 6px", marginBottom: 8 }}>
+              <button className="btn btn-sm btn-primary" onClick={() => { onNavigateView("graph"); onClose(); }}>
+                <Brain size={13} /> Graph 3D/2D [1]
+              </button>
+              <button className="btn btn-sm btn-primary" onClick={() => { onNavigateView("sheet"); onClose(); }}>
+                <Table2 size={13} /> Spreadsheet [2]
+              </button>
+              <button className="btn btn-sm btn-primary" onClick={() => { onNavigateView("timeline"); onClose(); }}>
+                <Clock size={13} /> Timeline [3]
+              </button>
+              <button className="btn btn-sm btn-primary" onClick={() => { onNavigateView("otel"); onClose(); }}>
+                <Activity size={13} /> OTEL Observatory [4]
+              </button>
+            </div>
+            <div className="section-label" style={{ padding: "0 6px 6px" }}>Workbench Drawers</div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "0 6px" }}>
               {[
-                { id: "graph" as const, label: "3D Knowledge Graph", icon: Brain },
-                { id: "otel" as const, label: "OTEL Observatory", icon: Activity },
-                { id: "timeline" as const, label: "Bitemporal Timeline", icon: Clock },
                 { id: "ontology" as const, label: "Agents & v0.7 Ontology", icon: Bot },
                 { id: "inference" as const, label: "Inference Studio", icon: Sparkles },
                 { id: "connectors" as const, label: "Connectors Hub", icon: Plug },
                 { id: "governance" as const, label: "Governance & Audit", icon: ShieldCheck },
-                { id: "settings" as const, label: "Settings & MCP", icon: Settings },
+                { id: "settings" as const, label: "Global Settings & MCP", icon: Settings },
               ].map((v) => (
                 <button
                   key={v.id}
                   className="btn btn-sm"
                   onClick={() => {
-                    onNavigate(v.id);
+                    onOpenDrawer(v.id);
                     onClose();
                   }}
                 >
@@ -123,7 +138,7 @@ export function CommandPalette({
                   className="btn btn-ghost"
                   style={{ width: "100%", justifyContent: "space-between", padding: "7px 8px" }}
                   onClick={() => {
-                    onNavigate("ontology");
+                    onOpenDrawer("ontology");
                     onClose();
                   }}
                 >
@@ -136,7 +151,7 @@ export function CommandPalette({
 
           {results.matchedNodes.length > 0 && (
             <div>
-              <div className="section-label" style={{ padding: "0 6px 4px" }}>Memories & Thoughts</div>
+              <div className="section-label" style={{ padding: "0 6px 4px" }}>Memories &amp; Thoughts</div>
               {results.matchedNodes.map((n) => (
                 <button
                   key={n.id}
@@ -144,7 +159,7 @@ export function CommandPalette({
                   style={{ width: "100%", justifyContent: "space-between", padding: "7px 8px", textAlign: "left" }}
                   onClick={() => {
                     onSelectNode(n.id);
-                    onNavigate("graph");
+                    onNavigateView("graph");
                     onClose();
                   }}
                 >
@@ -167,7 +182,7 @@ export function CommandPalette({
                   style={{ width: "100%", justifyContent: "space-between", padding: "7px 8px" }}
                   onClick={() => {
                     onSelectTrace(t.trace_id);
-                    onNavigate("otel");
+                    onNavigateView("otel");
                     onClose();
                   }}
                 >

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Key, RefreshCw, Server, Sparkles, Users } from "lucide-react";
+import { Copy, Key, RefreshCw, Save, Server, Sliders, Sparkles, Users } from "lucide-react";
 import { api } from "../lib/api";
 
 interface Props {
@@ -13,33 +13,91 @@ export function SettingsView({ onDataChanged }: Props) {
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [members, setMembers] = useState<Array<Record<string, unknown>>>([]);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
   const [namespaces, setNamespaces] = useState<Record<string, unknown> | null>(null);
   const [plans, setPlans] = useState<Record<string, unknown> | null>(null);
   const [pairResult, setPairResult] = useState<string>("");
   const [msg, setMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Interactive Global Cortex Settings
+  const [defaultNs, setDefaultNs] = useState("shared");
+  const [supermemoryUrl, setSupermemoryUrl] = useState("");
+  const [actorDid, setActorDid] = useState("");
+  const [embeddingModel, setEmbeddingModel] = useState("Xenova/bge-base-en-v1.5");
+  const [embeddingDim, setEmbeddingDim] = useState(768);
+  const [autoSop, setAutoSop] = useState(true);
+  const [autoPara, setAutoPara] = useState(true);
+  const [retentionDays, setRetentionDays] = useState(365);
+
+  // Layout params & Canvas profile
+  const [layoutConfig, setLayoutConfig] = useState<Record<string, unknown>>({});
+  const [activeProfile, setActiveProfile] = useState("deep_void");
+
   const load = useCallback(async () => {
-    const [m, k, w, s, ns, pl] = await Promise.all([
+    const [m, k, w, s, ns, pl, lp, cp] = await Promise.all([
       api.mcpConfig().catch(() => null),
       api.tenantKeys().catch(() => ({ keys: [] })),
       api.workspaceMembers().catch(() => ({ members: [] })),
       api.settings().catch(() => null),
       api.namespaces().catch(() => null),
       api.managedPlans().catch(() => null),
+      api.layoutParams().catch(() => ({ config: {} })),
+      api.canvasProfile().catch(() => ({ active_profile: "deep_void" })),
     ]);
     setMcp(m);
     setKeys(((k as Record<string, unknown>).keys || []) as Array<Record<string, unknown>>);
     setMembers(((w as Record<string, unknown>).members || []) as Array<Record<string, unknown>>);
-    setSettings(s);
     setNamespaces(ns);
     setPlans(pl);
+    if (s) {
+      setDefaultNs(String(s.default_namespace || "shared"));
+      setSupermemoryUrl(String(s.supermemory_url || ""));
+      setActorDid(String(s.actor_did || ""));
+      setEmbeddingModel(String(s.embedding_model || "Xenova/bge-base-en-v1.5"));
+      setEmbeddingDim(Number(s.embedding_dimension || 768));
+      setAutoSop(s.auto_extract_sop !== false);
+      setAutoPara(s.auto_classify_para !== false);
+      setRetentionDays(Number(s.retention_days || 365));
+    }
+    setLayoutConfig(lp?.config || {});
+    setActiveProfile(String((cp as Record<string, unknown>).active_profile || "deep_void"));
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const saveGlobalSettings = async () => {
+    setMsg(null);
+    try {
+      await api.saveSettings({
+        default_namespace: defaultNs,
+        supermemory_url: supermemoryUrl,
+        actor_did: actorDid,
+        embedding_model: embeddingModel,
+        embedding_dimension: embeddingDim,
+        auto_extract_sop: autoSop,
+        auto_classify_para: autoPara,
+        retention_days: retentionDays,
+      });
+      setMsg("Global Cortex settings saved.");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Failed to save settings");
+    }
+  };
+
+  const saveStudioPreferences = async () => {
+    setMsg(null);
+    try {
+      await Promise.all([
+        api.saveLayoutParams(layoutConfig),
+        api.saveCanvasProfile({ active_profile: activeProfile }),
+      ]);
+      setMsg(`Saved layout params & canvas profile '${activeProfile}'.`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Failed to save studio preferences");
+    }
+  };
 
   const createKey = async () => {
     setMsg(null);
@@ -60,9 +118,9 @@ export function SettingsView({ onDataChanged }: Props) {
     <div className="view-scroll">
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 660 }}>Settings, MCP &amp; Workspace</h2>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 660 }}>Global Cortex Settings &amp; MCP</h2>
           <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            MCP config, tenant API keys, workspace members, namespaces, plans, device pairing &amp; demo seed
+            Configure engine defaults, SOP/PARA automation, graph physics, canvas profile, MCP, API keys &amp; workspace
           </div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -80,9 +138,88 @@ export function SettingsView({ onDataChanged }: Props) {
         </div>
       </div>
 
-      {msg && <div className="badge badge-info" style={{ width: "fit-content", padding: "6px 10px" }}>{msg}</div>}
+      {msg && <div className="badge badge-ok" style={{ width: "fit-content", padding: "6px 10px" }}>{msg}</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {/* Global Engine Settings Editor */}
+        <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 9 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span className="section-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Sliders size={12} /> Global Engine Settings
+            </span>
+            <button className="btn btn-sm btn-primary" onClick={saveGlobalSettings}>
+              <Save size={12} /> Save Settings
+            </button>
+          </div>
+          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            <span className="section-label">Default Namespace</span>
+            <input className="input mono" value={defaultNs} onChange={(e) => setDefaultNs(e.target.value)} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            <span className="section-label">Supermemory / Engine URL</span>
+            <input className="input mono" value={supermemoryUrl} onChange={(e) => setSupermemoryUrl(e.target.value)} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            <span className="section-label">Actor DID</span>
+            <input className="input mono" value={actorDid} onChange={(e) => setActorDid(e.target.value)} />
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 8 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <span className="section-label">Embedding Model</span>
+              <input className="input mono" value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <span className="section-label">Dim</span>
+              <input className="input mono" type="number" value={embeddingDim} onChange={(e) => setEmbeddingDim(Number(e.target.value))} />
+            </label>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12, paddingTop: 2 }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <input type="checkbox" checked={autoSop} onChange={(e) => setAutoSop(e.target.checked)} />
+              Auto-extract SOP triples
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <input type="checkbox" checked={autoPara} onChange={(e) => setAutoPara(e.target.checked)} />
+              Auto-classify PARA
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              Retention (days)
+              <input className="input mono" style={{ width: 68, padding: "2px 6px" }} type="number" value={retentionDays} onChange={(e) => setRetentionDays(Number(e.target.value))} />
+            </label>
+          </div>
+        </div>
+
+        {/* Canvas Profile & Graph Layout Params */}
+        <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 9 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span className="section-label">Canvas Profile &amp; Layout Physics</span>
+            <button className="btn btn-sm btn-primary" onClick={saveStudioPreferences}>
+              <Save size={12} /> Save Studio
+            </button>
+          </div>
+          <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            <span className="section-label">Active Canvas Profile</span>
+            <select className="select" value={activeProfile} onChange={(e) => setActiveProfile(e.target.value)}>
+              <option value="deep_void">Deep Void (Default Obsidian)</option>
+              <option value="nebula_observatory">Nebula Observatory</option>
+              <option value="high_contrast_lab">High Contrast Lab</option>
+            </select>
+          </label>
+          <div className="section-label">Layout &amp; Collision Config (JSON)</div>
+          <textarea
+            className="textarea mono"
+            style={{ minHeight: 150, fontSize: 10.5 }}
+            value={JSON.stringify(layoutConfig, null, 2)}
+            onChange={(e) => {
+              try {
+                setLayoutConfig(JSON.parse(e.target.value));
+              } catch {
+                // ignore partial edits until valid JSON
+              }
+            }}
+          />
+        </div>
+
         {/* MCP Config */}
         <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -100,7 +237,7 @@ export function SettingsView({ onDataChanged }: Props) {
               <Copy size={11} /> {copied ? "Copied" : "Copy"}
             </button>
           </div>
-          <pre className="mono panel" style={{ margin: 0, padding: 10, fontSize: 10.5, maxHeight: 220, overflowY: "auto" }}>
+          <pre className="mono panel" style={{ margin: 0, padding: 10, fontSize: 10.5, maxHeight: 190, overflowY: "auto" }}>
             {JSON.stringify(mcp || {}, null, 2)}
           </pre>
         </div>
@@ -119,19 +256,13 @@ export function SettingsView({ onDataChanged }: Props) {
               One-time key: {revealedKey}
             </div>
           )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 160, overflowY: "auto" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 140, overflowY: "auto" }}>
             {keys.map((k) => {
               const kid = String(k.id || k.key_id || "");
               return (
                 <div key={kid} className="panel" style={{ padding: 7, fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span className="mono">{String(k.label || kid)}</span>
-                  <button
-                    className="btn btn-sm btn-danger"
-                    onClick={async () => {
-                      await api.revokeTenantKey(kid).catch(() => {});
-                      load();
-                    }}
-                  >
+                  <button className="btn btn-sm btn-danger" onClick={async () => { await api.revokeTenantKey(kid).catch(() => {}); load(); }}>
                     Revoke
                   </button>
                 </div>
@@ -179,11 +310,11 @@ export function SettingsView({ onDataChanged }: Props) {
           {pairResult && <pre className="mono panel" style={{ margin: 0, padding: 8, fontSize: 10.5 }}>{pairResult}</pre>}
         </div>
 
-        {/* System Settings, Namespaces & Plans */}
+        {/* Namespaces & Plans */}
         <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-          <span className="section-label">System Settings, Namespaces &amp; Plans</span>
-          <pre className="mono panel" style={{ margin: 0, padding: 10, fontSize: 10.5, maxHeight: 240, overflowY: "auto" }}>
-            {JSON.stringify({ settings, namespaces, plans }, null, 2).slice(0, 2200)}
+          <span className="section-label">Namespaces &amp; Managed Plans</span>
+          <pre className="mono panel" style={{ margin: 0, padding: 10, fontSize: 10.5, maxHeight: 200, overflowY: "auto" }}>
+            {JSON.stringify({ namespaces, plans }, null, 2).slice(0, 2000)}
           </pre>
         </div>
       </div>
