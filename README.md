@@ -1,5 +1,7 @@
 # Super-Cortex (`super-cortex`)
 
+[![CI](https://github.com/XibalbaTechSol/super-cortex/actions/workflows/ci.yml/badge.svg)](https://github.com/XibalbaTechSol/super-cortex/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five-Paper Neuro-Symbolic Reasoning Core (v3)**, **Spectral-Causal Action Operator Manifold**, zero-CDN 3D neural manifold visualizer, and Model Context Protocol (MCP) server for the Xibalba ecosystem. By default it runs **native/in-process** (`native_local`): `LocalCortexClient` over the on-disk provenance store, with no external daemon or URL required. Optionally, setting `SUPERMEMORY_URL` (or `SUPER_CORTEX_ENGINE_MODE=external_http`) switches to an HTTP backend — the **SuperCortex engine** (`super_cortex.engine`, see [docs/ENGINE.md](docs/ENGINE.md)) or Supermemory Local, which serve the same HTTP API.
 
 > **Bring your own model.** Learning memories from raw notes needs an LLM. Super-Cortex lets the agent you already run do it: your session claims pending documents, extracts memories with its own model, and submits them, so extraction costs nothing extra. Every memory must quote its source verbatim or it is rejected. See [Bring your own model](#bring-your-own-model-session-extraction).
@@ -7,6 +9,21 @@ High-performance, cryptographic bitemporal Knowledge Graph memory engine, **Five
 ---
 
 > **Ecosystem authority:** cross-product boundaries (what Super-Cortex must and must not be) are defined in [integrity-core's ecosystem authority](https://github.com/XibalbaTechSol/integrity-core/blob/main/docs/ecosystem/ECOSYSTEM.md). This repo's `docs/` cover Super-Cortex-local design only and do not redefine cross-product authority.
+
+## Quick start for developers
+
+Prerequisites: Python 3.12+ with [uv](https://docs.astral.sh/uv/), and MongoDB Atlas (`MONGODB_URI` — the only storage backend; see [docs/MONGODB_DEPLOYMENT.md](docs/MONGODB_DEPLOYMENT.md)).
+
+```bash
+git clone https://github.com/XibalbaTechSol/super-cortex.git
+cd super-cortex
+make setup      # uv sync
+make test       # uv run pytest -q
+make doctor     # verify backend connectivity and chain integrity
+make viewer     # 3D Studio UI on http://127.0.0.1:4174
+```
+
+Full guide: [Quickstart](#quickstart) below · Spec: [SPECIFICATION.md](SPECIFICATION.md) · Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · Security: [SECURITY.md](SECURITY.md)
 
 ## Architecture Overview (v3 Unified Five-Paper Pipeline)
 

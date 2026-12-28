@@ -1,8 +1,9 @@
 [project]
 name = "super-cortex"
 version = "0.1.0"
-description = "Add your description here"
+description = "Provenance-aware graph memory and MCP server for AI agents"
 readme = "README.md"
+license = { text = "MIT" }
 authors = [
     { name = "Jacob S Vickers", email = "jacob_vickers@outlook.com" }
 ]
