@@ -621,7 +621,7 @@ COLLECTIONS: dict[str, CollectionSpec] = {
             IndexSpec((("tenant_id", 1), ("asserted_by", 1)), name="fleet_tenant_asserted"),
         ),
     ),
-    # -- scope chain and identity (unified ontology; v0.7 gate in identity_ontology.py) ------
+    # -- scope chain and identity (unified ontology; v0.8 gate in identity_ontology.py) ------
     "organizations": CollectionSpec(
         name="organizations",
         tenant_scoped=False,

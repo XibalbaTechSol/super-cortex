@@ -1,4 +1,4 @@
-"""Identity payloads pass the v0.7 ontology gate or are rejected with a reason."""
+"""Identity payloads pass the v0.8 ontology gate or are rejected with a reason."""
 
 from __future__ import annotations
 
@@ -101,8 +101,8 @@ def test_unknown_surface_is_rejected():
 
 
 def test_did_class_for_distinguishes_subject_and_legacy():
-    assert did_class_for(SUBJECT_DID) == "SubjectId"
-    assert did_class_for(KEY_DID) == "LegacyKeyId"
+    assert did_class_for(SUBJECT_DID) == "DidClassSubject"
+    assert did_class_for(KEY_DID) == "DidClassKey"
 
 
 def test_erc8004_binding_conforms_when_verified_with_timestamp():

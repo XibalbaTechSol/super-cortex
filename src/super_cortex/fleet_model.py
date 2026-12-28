@@ -1,10 +1,11 @@
-"""Fleet, account and control projections (xibalba-ontology v0.7).
+"""Fleet, account and control projections (xibalba-ontology v0.8).
 
 Three questions stay separate:
 
-    membership   where does an agent serve?      xb:FleetMembership
-    control      whose authority does it carry?  xb:controls
-    account      who is signed in?               xb:Account -- xb:accountOf -> xb:Tenant
+    membership   where does an agent serve?      xb:FleetMembership (xb:memberOf -> xb:Tenant)
+    control      whose authority does it carry?  xb:controlledBy
+    account      who is signed in?               xb:Account -- xb:represents -> principal,
+                                                   linked to tenants via xb:AccountMembership
 
 An account is not a tenant. A membership is not control. A DID is a credential
 pointer whose form is stated honestly, never a claim of trustworthiness.
