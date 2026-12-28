@@ -7,7 +7,11 @@ from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger
 from .ledger_policy import (
     PROMOTION_POLICY_VERSION as _PROMOTION_POLICY_VERSION,
     LedgerPolicyError,
+    LegalHoldViolationError,
 )
+
+# LegalHoldViolationError is re-exported: server/api/tests import it from here.
+__all__ = ["CortexGovernanceEngine", "LegalHoldViolationError", "PromotionPolicyError"]
 
 
 class PromotionPolicyError(ValueError):
