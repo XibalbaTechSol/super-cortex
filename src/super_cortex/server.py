@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any
@@ -14,7 +13,7 @@ from .agent0_bridge import (
     build_agent0_passport_card,
 )
 from .config import SuperCortexConfig
-from .scope import MemoryScope, ScopeError, ScopeRegistry, bound_subject
+from .scope import MemoryScope, ScopeRegistry, bound_subject
 from .hierarchical_graphrag import detect_hierarchical_communities, query_hierarchical_graphrag
 from .managed import ManagedConfig, ManagedControl
 from .memory import SuperCortex

@@ -7,8 +7,6 @@ decision entropy H(S), and counterfactual influence scores.
 
 from __future__ import annotations
 
-import heapq
-import json
 import math
 import re
 from collections import deque

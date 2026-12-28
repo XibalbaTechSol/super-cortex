@@ -141,9 +141,9 @@ def test_demo_dataset_action_space_vectors_and_full_categorization(tmp_path: Pat
         action_nodes = [n for n in nodes if n.get("type") == "tool_call"]
         assert len(thought_nodes) >= 10
         assert len(action_nodes) >= 18
-        assert any(l.get("type") == "causal" for l in links)
-        assert any(l.get("type") == "executes" for l in links)
-        assert any(l.get("type") == "action_sequence" for l in links)
+        assert any(item.get("type") == "causal" for item in links)
+        assert any(item.get("type") == "executes" for item in links)
+        assert any(item.get("type") == "action_sequence" for item in links)
 
         # Detailed tool call metadata preserved
         sample_action = next(a for a in action_nodes if a.get("tool_output"))

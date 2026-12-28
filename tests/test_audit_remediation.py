@@ -116,9 +116,9 @@ def test_bound_workflow_fail_closed_on_runtime_error(tmp_path: Path) -> None:
     db_path = tmp_path / "fail_closed.db"
     app = create_app(config=SuperCortexConfig(db_path=db_path))
 
-    with TestClient(app) as client:
+    with TestClient(app):
         # Insert a malformed bound workflow definition directly in SQLite to trigger validation/runtime error
-        store = app.state.cortex.store if hasattr(app.state, "cortex") else None
+        app.state.cortex.store if hasattr(app.state, "cortex") else None
         # Fallback: use API to bind a valid block workflow, then corrupt its stages via evaluate_scope_bound_workflows
         class _BrokenStore:
             def get_bound_workflows_for_scope(self, scope: str):

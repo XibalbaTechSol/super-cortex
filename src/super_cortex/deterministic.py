@@ -216,9 +216,9 @@ def compute_pagerank(
     out_links: dict[str, list[str]] = collections.defaultdict(list)
     in_links: dict[str, list[str]] = collections.defaultdict(list)
 
-    for l in links:
-        s = l.get("source")
-        t = l.get("target")
+    for item in links:
+        s = item.get("source")
+        t = item.get("target")
         if s in node_set and t in node_set and s != t:
             out_links[s].append(t)
             in_links[t].append(s)
@@ -360,9 +360,9 @@ def detect_cycles(
     node_set = {n["id"] for n in nodes}
     graph: dict[str, list[str]] = collections.defaultdict(list)
 
-    for l in links:
-        s = l.get("source")
-        t = l.get("target")
+    for item in links:
+        s = item.get("source")
+        t = item.get("target")
         if s in node_set and t in node_set and s != t:
             graph[s].append(t)
 

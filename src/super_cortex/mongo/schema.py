@@ -33,10 +33,7 @@ from ..fleet_model import (
 )
 from ..scope_model import (
     ActionClass,
-    MembershipRole,
-    MembershipState,
     NamespaceScope,
-    PrincipalKind,
 )
 
 SCHEMA_VERSION = 1

@@ -16,7 +16,6 @@ from super_cortex.mongo.vector_index import MongoTieredVectorIndex
 from super_cortex.storage_backend import (
     _mongo_db,
     current_tenant_id,
-    mongo_database,
     namespaces,
     open_engine_store,
     open_store,

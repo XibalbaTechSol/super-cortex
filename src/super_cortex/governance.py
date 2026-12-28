@@ -1,23 +1,17 @@
 """Phase 4 Governance Engine: tier promotion gates, legal-hold-gated TOMBSTONE erasure, and deterministic replay."""
 from __future__ import annotations
 
-import hashlib
-import json
-import time
-import uuid
 from typing import Any
 
-from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger, _smt_leaf_payload
+from .mongo.bitemporal import MongoBitemporalLedger as BitemporalLedger
 from .ledger_policy import (
     PROMOTION_POLICY_VERSION as _PROMOTION_POLICY_VERSION,
     LedgerPolicyError,
     LegalHoldViolationError,
 )
-from .crypto_v2 import (
-    IncrementalStateSMT,
-    canonical_json_bytes,
-    compute_salted_payload_commitment,
-)
+
+# LegalHoldViolationError is re-exported: server/api/tests import it from here.
+__all__ = ["CortexGovernanceEngine", "LegalHoldViolationError", "PromotionPolicyError"]
 
 
 class PromotionPolicyError(ValueError):

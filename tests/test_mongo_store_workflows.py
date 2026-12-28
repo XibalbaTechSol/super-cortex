@@ -7,7 +7,6 @@ every comparison is exact.
 from __future__ import annotations
 
 import mongomock
-import pytest
 
 from super_cortex.mongo import MongoStore, TenantContext
 from super_cortex.mongo.schema import ensure_collections

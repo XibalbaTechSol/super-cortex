@@ -12,10 +12,7 @@ import time
 from typing import Any
 
 from super_cortex.deterministic import (
-    compute_pagerank,
-    compute_shannon_entropy,
     detect_contradictions,
-    detect_cycles,
 )
 from super_cortex.mongo.store import MongoStore as SuperCortexStore
 

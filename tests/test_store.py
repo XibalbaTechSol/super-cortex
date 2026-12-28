@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 import pytest
 
 from super_cortex.models import LifecycleStatus, MemoryRecord
@@ -9,21 +9,24 @@ from super_cortex.merkle import compute_merkle_root
 from super_cortex.mongo.provenance import GENESIS_HASH, sha256_hex
 from support_mongo import make_store
 
+if TYPE_CHECKING:
+    from super_cortex.mongo.store import MongoStore
+
 
 @pytest.fixture
-def temp_store(tmp_path: Path) -> ProvenanceStore:
-    db_file = tmp_path / "test_provenance.db"
+def temp_store(tmp_path: Path) -> MongoStore:
+    tmp_path / "test_provenance.db"
     return make_store()
 
 
-def test_genesis_chain_verification(temp_store: ProvenanceStore):
+def test_genesis_chain_verification(temp_store: MongoStore):
     res = temp_store.verify_chain()
     assert res["valid"] is True
     assert res["event_count"] == 0
     assert res["head_hash"] == GENESIS_HASH
 
 
-def test_append_event_and_verification(temp_store: ProvenanceStore):
+def test_append_event_and_verification(temp_store: MongoStore):
     ev1 = temp_store.append_event(
         actor="test_agent", transition="remember", payload={"text": "First event"}
     )
@@ -41,7 +44,7 @@ def test_append_event_and_verification(temp_store: ProvenanceStore):
     assert res["head_hash"] == ev2.event_hash
 
 
-def test_chain_tamper_detection(temp_store: ProvenanceStore):
+def test_chain_tamper_detection(temp_store: MongoStore):
     temp_store.append_event(actor="agent1", transition="remember", payload={"val": 1})
     temp_store.append_event(actor="agent1", transition="remember", payload={"val": 2})
 
@@ -56,7 +59,7 @@ def test_chain_tamper_detection(temp_store: ProvenanceStore):
     assert "corruption" in res["error"]
 
 
-def test_memory_lifecycle(temp_store: ProvenanceStore):
+def test_memory_lifecycle(temp_store: MongoStore):
     mem = MemoryRecord(
         id="mem_001",
         text="All systems operational.",
@@ -78,7 +81,7 @@ def test_memory_lifecycle(temp_store: ProvenanceStore):
     assert fetched2.lifecycle_status == LifecycleStatus.CONTRADICTED.value
 
 
-def test_entity_graph(temp_store: ProvenanceStore):
+def test_entity_graph(temp_store: MongoStore):
     temp_store.add_entity("Xibalba", aliases=["XBS"])
     temp_store.add_entity("Supermemory")
 
@@ -96,7 +99,7 @@ def test_entity_graph(temp_store: ProvenanceStore):
     assert neighbors[0]["object"] == "Supermemory"
 
 
-def test_session_exchanges_and_merkle_root(temp_store: ProvenanceStore):
+def test_session_exchanges_and_merkle_root(temp_store: MongoStore):
     session_id = "sess_123"
     ex1 = temp_store.save_exchange(
         session_id=session_id,
@@ -138,7 +141,7 @@ def test_compute_merkle_root_empty_and_odd():
     assert len(root_3) == 64
 
 
-def test_rebuild_session(temp_store: ProvenanceStore):
+def test_rebuild_session(temp_store: MongoStore):
     session_id = "sess_rebuild_test_001"
     temp_store.save_exchange(
         session_id=session_id,

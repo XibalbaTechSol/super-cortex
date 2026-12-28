@@ -1,4 +1,3 @@
-import pytest
 from super_cortex.deterministic import (
     compute_pagerank,
     compute_shannon_entropy,

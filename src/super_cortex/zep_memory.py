@@ -12,7 +12,6 @@ fused via Reciprocal Rank Fusion (RRF).
 """
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import defaultdict, deque

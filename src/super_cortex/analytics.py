@@ -426,7 +426,6 @@ def compute_spectral_properties(
 
     if not is_connected:
         # Fiedler eigenvalue is 0 for disconnected graphs
-        fiedler_val = 0.0
         # Partition along largest component vs rest
         largest_comp = set(components[0])
         part_a = [nid for nid in node_ids if nid in largest_comp]

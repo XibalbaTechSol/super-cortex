@@ -144,7 +144,7 @@ def test_http_trajectory_and_notebook_endpoints(traj_cortex):
     r_dpo_jsonl = client.get("/api/export/trajectories?format=dpo&as_jsonl=true")
     assert r_dpo_jsonl.status_code == 200
     assert "attachment" in r_dpo_jsonl.headers.get("content-disposition", "")
-    lines = [l for l in r_dpo_jsonl.text.strip().split("\n") if l]
+    lines = [item for item in r_dpo_jsonl.text.strip().split("\n") if item]
     assert len(lines) == 2
 
     # 3. /api/export/trajectories?format=grpo

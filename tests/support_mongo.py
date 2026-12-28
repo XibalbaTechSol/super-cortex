@@ -78,7 +78,6 @@ class _PermissiveContext(TenantContext):
 def make_store(namespace="shared", tenant_id="default", hosted=False, namespaces=None):
     """A MongoStore on a fresh mongomock database (SQLite ProvenanceStore replacement)."""
     from super_cortex.mongo.store import MongoStore
-    from super_cortex.mongo.tenancy import TenantContext
 
     scope = frozenset(namespaces) if namespaces is not None else (_DEFAULT_STORE_NAMESPACES | {namespace})
     ctx = _PermissiveContext(tenant_id=tenant_id, namespace_ids=scope)

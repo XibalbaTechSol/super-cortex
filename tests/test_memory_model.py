@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from super_cortex.engine import EngineStore, HashingEmbedder
+from super_cortex.engine import HashingEmbedder
 from super_cortex.memory_model import (
     EPISTEMIC_CLASSES,
     LEGACY_KINDS,

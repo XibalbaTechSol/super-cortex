@@ -2,7 +2,6 @@
 Tests for Atlas Autonomous Graph AI Agent, Tool Action Extraction, and Git Tree Manifold Ingestion.
 """
 
-import json
 import pytest
 from starlette.testclient import TestClient
 
@@ -103,11 +102,11 @@ def test_api_graph_renders_action_and_causal_nodes(test_cortex):
     assert any(n["title"] == "Action: verify_signature" for n in action_nodes)
 
     # Verify executes links connect Thought -> Action
-    executes_links = [l for l in links if l.get("type") == "executes"]
+    executes_links = [item for item in links if item.get("type") == "executes"]
     assert len(executes_links) == 3
 
     # Verify causal link connects consecutive thoughts in sess_test_alpha
-    causal_links = [l for l in links if l.get("type") == "causal"]
+    causal_links = [item for item in links if item.get("type") == "causal"]
     assert len(causal_links) >= 1
 
 

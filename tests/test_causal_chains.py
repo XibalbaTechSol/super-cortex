@@ -3,7 +3,7 @@ from starlette.testclient import TestClient
 from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.memory import SuperCortex
-from super_cortex.causal import discover_graph_causal_chains, trace_causal_chain
+from super_cortex.causal import discover_graph_causal_chains
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ from typing import Any, Iterator, Sequence
 
 from ..models import utc_now_iso
 from .bitemporal import _SessionScoped
+from .schema import SCHEMA_VERSION
 
 
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
@@ -37,7 +38,6 @@ def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if denom <= 0.0:
         return 0.0
     return max(-1.0, min(1.0, dot / denom))
-from .schema import SCHEMA_VERSION
 
 
 class MongoTieredVectorIndex:
