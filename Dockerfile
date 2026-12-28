@@ -15,5 +15,6 @@ ENV CORTEX_MANAGED_HOME=/data/super-cortex
 ENV SUPER_CORTEX_DB_PATH=/data/super-cortex/provenance.db
 USER cortex
 EXPOSE 8420
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/healthz', timeout=3)"
 VOLUME ["/data/super-cortex"]
 CMD ["python", "-m", "super_cortex.api", "--host", "0.0.0.0", "--port", "8420", "--viewer-dist", "/app/viewer"]

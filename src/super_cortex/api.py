@@ -6435,6 +6435,7 @@ em {{ color: #94a3b8; }}
 
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
+        Route("/health", api_healthz, methods=["GET"]),
         Route("/mcp", agent_protocols.handle_mcp, methods=["GET", "POST", "DELETE"]),
         Route("/a2a", agent_protocols.handle_a2a, methods=["GET", "POST"]),
         Route("/.well-known/agent-card.json", agent_protocols.handle_agent_card, methods=["GET"]),
@@ -6696,7 +6697,7 @@ em {{ color: #94a3b8; }}
     # (Authorization: Bearer sc_live_... or x-api-key, hashed at rest,
     # scoped), or an Auth0 JWT.
     _PUBLIC_EXACT: set[tuple[str, str]] = {
-        ("GET", "/healthz"),
+        ("GET", "/healthz"), ("GET", "/health"),
         ("GET", "/api/managed/plans"), ("GET", "/api/plans"),
         ("POST", "/api/contact"),
         ("POST", "/api/managed/logout"), ("POST", "/api/auth/logout"),

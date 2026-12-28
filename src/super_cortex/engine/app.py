@@ -354,6 +354,7 @@ def create_app(
 
     return Starlette(routes=[
         Route("/healthz", healthz, methods=["GET"]),
+        Route("/health", healthz, methods=["GET"]),
         Route("/namespaces", guard(namespaces), methods=["GET"]),
         Route("/ns/{ns}/document", guard(add_document), methods=["POST"]),
         Route("/ns/{ns}/document", guard(delete_documents), methods=["DELETE"]),

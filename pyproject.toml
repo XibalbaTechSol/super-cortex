@@ -35,7 +35,7 @@ dependencies = [
 [tool.uv.sources]
 # The one shared Auth0 implementation for every Xibalba UI. Pinned by rev;
 # bump deliberately (see XibalbaTechSol/xibalba-auth0).
-xibalba-auth0 = { git = "https://github.com/XibalbaTechSol/xibalba-auth0", rev = "cb5fd23ef6ce6c11841a424ada276adb5e3b16e1" }
+xibalba-auth0 = { git = "https://github.com/XibalbaTechSol/xibalba-auth0", rev = "v0.1.0" }
 # Shared Integrity Protocol ontology and SHACL guardrail shapes. v0.8.0 is the
 # tagged canonical release; pin the tag so a branch move cannot change what an
 # identity gate validates against.
