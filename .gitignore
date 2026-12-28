@@ -18,3 +18,11 @@ htmlcov/
 *.tmp
 viewer/node_modules/
 viewer/dist/
+
+# --- standards round-2: secrets & tooling baseline (all repos) ---
+.env.*
+!.env.example
+!.env.production.example
+node_modules/
+*.pem
+*.key
