@@ -7,11 +7,25 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
+concurrency:
+  group: super-cortex-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   PYTHON_VERSION: "3.12"
   UV_VERSION: "0.11.x"
 
 jobs:
+  pins:
+    name: shared dependency pins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_pins.py
+
   test:
     name: xibalba-cortex (pytest)
     runs-on: ubuntu-latest

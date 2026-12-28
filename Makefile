@@ -1,4 +1,4 @@
-.PHONY: help setup test check doctor viewer
+.PHONY: help setup test check doctor viewer check-pins
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -16,3 +16,6 @@ doctor: ## Verify backend connectivity and chain integrity
 
 viewer: ## Launch the 3D Studio UI on http://127.0.0.1:4174
 	uv run super-cortex viewer --port 4174
+
+check-pins: ## Verify shared dependency pins agree across this repo
+	python3 scripts/check_pins.py
