@@ -40,7 +40,7 @@ services:
       - key: CORTEX_TENANT_ID
         value: default
       - key: CORTEX_NAMESPACES
-        value: agent-agy,agent-claude,agent-claude_audit,agent-codex,agent-cortex,agent-cursor,agent-hermes,agent-hermes_quant,agent-nurse-rachel,agent-openhands_swe,agent-quant,agent-shield,agent-shield.cloud,agent-shield.local,agent-shield_guard,agent-tau_ops,agent:agy,agent:xibalba,cortex-core,cortex-security,cortex-ui,default,reconciled,shared,subject-95a28047d0237715256f3295ff643b8c,test-agent-flow,workspace-quant-control,xibalba,xibalba-solutions,xibalba-sovereign,xibalba.fleet,zz-byom-probe,zz-probe
+        value: agent-agy,agent-claude,agent-claude_audit,agent-codex,agent-cortex,agent-cursor,agent-hermes,agent-hermes_quant,agent-nurse-rachel,agent-opencode,agent-openhands_swe,agent-quant,agent-shield,agent-shield.cloud,agent-shield.local,agent-shield_guard,agent-tau_ops,agent:agy,agent:opencode,agent:xibalba,cortex-core,cortex-security,cortex-ui,default,reconciled,shared,subject-95a28047d0237715256f3295ff643b8c,test-agent-flow,workspace-quant-control,xibalba,xibalba-solutions,xibalba-sovereign,xibalba.fleet,zz-byom-probe,zz-probe
       - key: SUPER_CORTEX_ACTOR_DID
         value: did:integrity:agent:55bw323gvoq7upjob4adw4ts7u
       - key: SUPER_CORTEX_SNAPSHOT_BUCKET
