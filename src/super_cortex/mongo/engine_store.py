@@ -528,7 +528,7 @@ class MongoEngineStore:
             try:
                 transaction.__exit__(None, None, None)
             finally:
-                session.close()
+                session.__exit__(None, None, None)
 
     def _namespace(self, namespace: str) -> str:
         return self._ctx.require_namespace(namespace)
