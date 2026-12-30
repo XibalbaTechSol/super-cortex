@@ -449,7 +449,7 @@ def create_app(
         oracle_url = (
             os.environ.get("INTEGRITY_ORACLE_URL")
             or os.environ.get("ORACLE_URL")
-            or "https://integrity-oracle.onrender.com"
+            or "https://integrity-oracle-7klo.onrender.com"
         ).rstrip("/")
         now = _t.monotonic()
         result: dict[str, dict[str, Any] | None] = {}
