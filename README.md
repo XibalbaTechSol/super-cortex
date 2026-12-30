@@ -36,6 +36,22 @@ own agent's model (bring-your-own-model). It stores, indexes, and serves
 replay; it is never a second verifier — AIS and verification authority remain
 with the integrity-core oracle.
 
+## Identity (Three Tiers)
+
+Super-Cortex is the memory/evidence plane inside a three-tier identity stack
+it does not own and never overrides:
+
+1. **Sovereign identity** — Integrity DID + `XibalbaAgentRegistry` (integrity-core):
+   the source of truth for who an agent is.
+2. **Confined actor** — policy-confined `SovereignAgent` execution behind BCC
+   gating: where custody, spend limits, and execution policy are enforced.
+3. **Public passport** — canonical ERC-8004 record: discovery, `agentWallet`,
+   reputation portability. Cortex records this DID/`agent_did` on every memory
+   and provenance event, ingests OTEL spans as typed evidence, and returns
+   hash-chained, signed receipts — memory with attribution, never anonymous
+   state. (Verification *strength* tiers/AIS ceilings are a separate axis,
+   documented in integrity-core's identity-ceiling wiki concept.)
+
 ## Features
 
 ### Implemented (complete)
