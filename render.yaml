@@ -11,6 +11,16 @@ services:
     envVars:
       - key: CORTEX_MANAGED_PUBLIC_URL
         sync: false
+      - key: SUPER_CORTEX_UI_ORIGIN
+        sync: false
+      - key: SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS
+        sync: false
+      - key: SUPER_CORTEX_COOKIE_SAMESITE
+        value: none
+      - key: SUPER_CORTEX_UI_DIR
+        value: /app/cortex-ui-dist
+      - key: SUPER_CORTEX_NEXT_UI_DIST
+        value: /app/cortex-ui-dist
       - key: CORTEX_MANAGED_HOME
         value: /data/cortex-managed
       - key: SUPER_CORTEX_DB_PATH
@@ -26,9 +36,7 @@ services:
         value: super_cortex
       # Memory-plane tenancy: the migrated corpus lives under tenant "default"
       # with no metadata.tenant_id stamp; the managed workspace below is the
-      # legacy-claim tenant that may read those unstamped rows. Without these
-      # the store context collapses to {xibalba, xibalba-solutions} and the
-      # hosted viewer renders an empty console for the workspace owner.
+      # legacy-claim tenant that may read those unstamped rows.
       - key: CORTEX_TENANT_ID
         value: default
       - key: CORTEX_NAMESPACES
@@ -37,7 +45,7 @@ services:
         value: did:integrity:agent:55bw323gvoq7upjob4adw4ts7u
       - key: SUPER_CORTEX_SNAPSHOT_BUCKET
         value: snapshots
-      # Auth0 Universal Login (Google + GitHub), tenant shared with Shield.
+      # Auth0 Universal Login (Google + GitHub + Email), tenant shared with Console & Shield.
       # Allowed Callback URL in Auth0 must include:
       #   <CORTEX_MANAGED_PUBLIC_URL>/api/managed/oauth/auth0/callback
       - key: AUTH0_DOMAIN
@@ -77,8 +85,7 @@ services:
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
       # REQUIRED in hosted mode for social OAuth: state signing secret
-      # (>=32 random chars; openssl rand -base64 32). Set in dashboard;
-      # without it social sign-in 503s (detail in server logs only).
+      # (>=32 random chars; openssl rand -base64 32).
       - key: SUPER_CORTEX_OAUTH_STATE_SECRET
         sync: false
       - key: STRIPE_PRO_MONTHLY_PRICE_ID
@@ -102,4 +109,22 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: CORTEX_CONTACT_TO
+        sync: false
+
+  # Standalone Static Site frontend (exact parity with integrity-console-test on Render).
+  - type: web
+    name: super-cortex-ui
+    runtime: static
+    rootDir: cortex-ui
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_CORTEX_API_URL
         sync: false

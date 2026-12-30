@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Key, RefreshCw, Save, Server, Sliders, Sparkles, Users } from "lucide-react";
-import { api } from "../lib/api";
+import { Copy, Key, LogOut, RefreshCw, Save, Server, ShieldCheck, Sliders, Sparkles, Users } from "lucide-react";
+import { api, type MeResponse, type OAuthProvidersResponse } from "../lib/api";
 
 interface Props {
   onDataChanged: () => void;
@@ -15,6 +15,8 @@ export function SettingsView({ onDataChanged }: Props) {
   const [inviteEmail, setInviteEmail] = useState("");
   const [namespaces, setNamespaces] = useState<Record<string, unknown> | null>(null);
   const [plans, setPlans] = useState<Record<string, unknown> | null>(null);
+  const [me, setMe] = useState<MeResponse | null>(null);
+  const [oauthProviders, setOauthProviders] = useState<OAuthProvidersResponse | null>(null);
   const [pairResult, setPairResult] = useState<string>("");
   const [msg, setMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -34,7 +36,7 @@ export function SettingsView({ onDataChanged }: Props) {
   const [activeProfile, setActiveProfile] = useState("deep_void");
 
   const load = useCallback(async () => {
-    const [m, k, w, s, ns, pl, lp, cp] = await Promise.all([
+    const [m, k, w, s, ns, pl, lp, cp, meRes, provRes] = await Promise.all([
       api.mcpConfig().catch(() => null),
       api.tenantKeys().catch(() => ({ keys: [] })),
       api.workspaceMembers().catch(() => ({ members: [] })),
@@ -43,12 +45,16 @@ export function SettingsView({ onDataChanged }: Props) {
       api.managedPlans().catch(() => null),
       api.layoutParams().catch(() => ({ config: {} })),
       api.canvasProfile().catch(() => ({ active_profile: "deep_void" })),
+      api.me().catch(() => null),
+      api.oauthProviders().catch(() => null),
     ]);
     setMcp(m);
     setKeys(((k as Record<string, unknown>).keys || []) as Array<Record<string, unknown>>);
     setMembers(((w as Record<string, unknown>).members || []) as Array<Record<string, unknown>>);
     setNamespaces(ns);
     setPlans(pl);
+    setMe(meRes);
+    setOauthProviders(provRes);
     if (s) {
       setDefaultNs(String(s.default_namespace || "shared"));
       setSupermemoryUrl(String(s.supermemory_url || ""));
@@ -141,6 +147,59 @@ export function SettingsView({ onDataChanged }: Props) {
       {msg && <div className="badge badge-ok" style={{ width: "fit-content", padding: "6px 10px" }}>{msg}</div>}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {/* Account & Standard OAuth (Auth0 Universal Login) */}
+        <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 9, gridColumn: "1 / -1" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span className="section-label" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <ShieldCheck size={12} /> Account &amp; Standard OAuth (Auth0 Universal Login)
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span className={`badge ${oauthProviders?.auth0 ? "badge-ok" : "badge-warn"}`}>
+                auth0: {oauthProviders?.auth0 ? "configured" : "local-only"}
+              </span>
+              <span className="badge">
+                auth_mode: {me?.require_auth ? "required" : "local-dev"}
+              </span>
+              {me?.authenticated && (
+                <button
+                  className="btn btn-sm btn-danger"
+                  onClick={async () => {
+                    await api.logout().catch(() => {});
+                    onDataChanged();
+                    load();
+                  }}
+                >
+                  <LogOut size={12} /> Sign Out
+                </button>
+              )}
+            </div>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              Signed in as:{" "}
+              <span className="mono" style={{ color: "var(--text-primary)" }}>
+                {String((me?.account as Record<string, unknown> | null)?.email || (me?.authenticated ? "operator" : "signed out"))}
+              </span>
+              {me?.tenant_id ? (
+                <>
+                  {" · "}tenant: <span className="mono">{me.tenant_id}</span>
+                </>
+              ) : null}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              <a className="btn btn-sm" href={api.auth0AuthorizeUrl("google", "/auth")}>
+                Continue with Google
+              </a>
+              <a className="btn btn-sm" href={api.auth0AuthorizeUrl("github", "/auth")}>
+                Continue with GitHub
+              </a>
+              <a className="btn btn-sm btn-primary" href={api.auth0AuthorizeUrl("auth0", "/auth")}>
+                Continue with Email (Auth0)
+              </a>
+            </div>
+          </div>
+        </div>
+
         {/* Global Engine Settings Editor */}
         <div className="panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 9 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

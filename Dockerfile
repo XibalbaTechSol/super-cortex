@@ -12,7 +12,6 @@ WORKDIR /app/super-cortex
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-COPY viewer /app/viewer
 COPY --from=next-ui /build/cortex-ui/dist /app/cortex-ui-dist
 
 RUN uv pip install --system --no-cache . \
@@ -21,8 +20,9 @@ RUN uv pip install --system --no-cache . \
 
 ENV CORTEX_MANAGED_HOME=/data/super-cortex
 ENV SUPER_CORTEX_DB_PATH=/data/super-cortex/provenance.db
+ENV SUPER_CORTEX_UI_DIR=/app/cortex-ui-dist
 ENV SUPER_CORTEX_NEXT_UI_DIST=/app/cortex-ui-dist
 USER cortex
 EXPOSE 8420
-VOLUME ["/data/super-cortex"]
-CMD ["python", "-m", "super_cortex.api", "--host", "0.0.0.0", "--port", "8420", "--viewer-dist", "/app/viewer", "--next-ui-dist", "/app/cortex-ui-dist"]
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import os, urllib.request; port = os.getenv('PORT', '8420'); urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=3)"
+CMD ["sh", "-c", "python -m super_cortex.api --host 0.0.0.0 --port ${PORT:-8420} --next-ui-dist /app/cortex-ui-dist"]

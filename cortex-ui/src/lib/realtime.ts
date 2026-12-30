@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { apiUrl } from "./config";
 
 export interface LiveEventItem {
   id: string;
@@ -21,7 +22,7 @@ export function useRealtimeEvents(enabled: boolean, onSignal: (ev: LiveEventItem
     let closed = false;
     let es: EventSource | null = null;
     try {
-      es = new EventSource("/api/events/live", { withCredentials: true });
+      es = new EventSource(apiUrl("/api/events/live"), { withCredentials: true });
       es.onopen = () => {
         if (!closed) setConnected(true);
       };

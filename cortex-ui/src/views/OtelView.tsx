@@ -6,6 +6,7 @@ import {
   STEP_KINDS,
   STEP_KIND_COLORS,
   type OtelLogEntry,
+  type OtelServiceStat,
   type OtelSpan,
   type OtelTraceDetailResponse,
   type OtelTracesResponse,
@@ -25,6 +26,9 @@ export function OtelView({ scope, initialTraceId, liveEvents, onOpenMemoryInGrap
   const [detail, setDetail] = useState<OtelTraceDetailResponse | null>(null);
   const [selectedSpan, setSelectedSpan] = useState<OtelSpan | null>(null);
   const [logs, setLogs] = useState<OtelLogEntry[]>([]);
+  const [services, setServices] = useState<OtelServiceStat[]>([]);
+  const [logServices, setLogServices] = useState<OtelServiceStat[]>([]);
+  const [serviceFilter, setServiceFilter] = useState("");
   const [q, setQ] = useState("");
   const [kindFilter, setKindFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -36,32 +40,37 @@ export function OtelView({ scope, initialTraceId, liveEvents, onOpenMemoryInGrap
     try {
       const res = await api.otelTraces({
         scope: scope === "all" ? undefined : scope,
+        agent_id: serviceFilter || undefined,
         step_kind: kindFilter || undefined,
         status: statusFilter || undefined,
         q: q || undefined,
         limit: 80,
       });
       setTracesData(res);
-      if (!selectedTraceId && res.traces.length > 0) {
-        setSelectedTraceId(res.traces[0].trace_id);
+      if (Array.isArray(res.services)) setServices(res.services);
+      const stillExists = selectedTraceId && res.traces.some((t) => t.trace_id === selectedTraceId);
+      if (!stillExists) {
+        setSelectedTraceId(res.traces.length > 0 ? res.traces[0].trace_id : null);
       }
     } catch {
       // handled gracefully by shell
     }
-  }, [scope, kindFilter, statusFilter, q, selectedTraceId]);
+  }, [scope, serviceFilter, kindFilter, statusFilter, q, selectedTraceId]);
 
   const loadLogs = useCallback(async () => {
     try {
       const res = await api.otelLogs({
         scope: scope === "all" ? undefined : scope,
+        service: serviceFilter || undefined,
         q: q || undefined,
         limit: 120,
       });
       setLogs(res.logs || []);
+      if (Array.isArray(res.services)) setLogServices(res.services);
     } catch {
       setLogs([]);
     }
-  }, [scope, q]);
+  }, [scope, serviceFilter, q]);
 
   useEffect(() => {
     loadTraces();
@@ -191,6 +200,30 @@ export function OtelView({ scope, initialTraceId, liveEvents, onOpenMemoryInGrap
         </div>
       </div>
 
+      {(services.length > 0 || logServices.length > 0) && tab !== "ingester" && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <span className="section-label" style={{ marginRight: 2 }}>Service:</span>
+          <button
+            className={`btn btn-sm ${serviceFilter === "" ? "btn-primary" : ""}`}
+            style={{ padding: "2px 8px", fontSize: 11 }}
+            onClick={() => setServiceFilter("")}
+          >
+            All ({(tab === "logs" ? logServices : services).reduce((acc, s) => acc + s.span_count, 0)})
+          </button>
+          {(tab === "logs" ? logServices : services).map((svc) => (
+            <button
+              key={svc.service_name}
+              className={`btn btn-sm mono ${serviceFilter === svc.service_name ? "btn-primary" : ""}`}
+              style={{ padding: "2px 8px", fontSize: 11 }}
+              onClick={() => setServiceFilter(serviceFilter === svc.service_name ? "" : svc.service_name)}
+              title={`Latest: ${svc.latest_at || "unknown"}`}
+            >
+              {svc.service_name} ({svc.span_count})
+            </button>
+          ))}
+        </div>
+      )}
+
       {tab === "traces" && (
         <>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -204,6 +237,19 @@ export function OtelView({ scope, initialTraceId, liveEvents, onOpenMemoryInGrap
                 onChange={(e) => setQ(e.target.value)}
               />
             </div>
+            <select
+              className="select mono"
+              aria-label="Filter by service"
+              value={serviceFilter}
+              onChange={(e) => setServiceFilter(e.target.value)}
+            >
+              <option value="">Service: All</option>
+              {services.map((svc) => (
+                <option key={svc.service_name} value={svc.service_name}>
+                  {svc.service_name} ({svc.span_count})
+                </option>
+              ))}
+            </select>
             <select className="select" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
               <option value="">StepKind: All (v0.7)</option>
               {STEP_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}

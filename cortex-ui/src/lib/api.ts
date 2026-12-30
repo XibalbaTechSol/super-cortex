@@ -3,6 +3,7 @@ import type {
   GraphV4Response,
   OntologyOverviewResponse,
   OtelLogEntry,
+  OtelServiceStat,
   OtelTraceDetailResponse,
   OtelTracesResponse,
   ProviderInfo,
@@ -10,6 +11,27 @@ import type {
   StatusResponse,
   TimelineFeedResponse,
 } from "./types";
+import { apiUrl, CORTEX_API_URL } from "./config";
+
+export { CORTEX_API_URL, apiUrl } from "./config";
+
+export interface MeResponse {
+  authenticated?: boolean;
+  require_auth?: boolean;
+  tenant_id?: string;
+  account?: Record<string, unknown> | null;
+  entitlement?: Record<string, unknown>;
+  usage?: Record<string, unknown>;
+  csrf_token?: string;
+  [key: string]: unknown;
+}
+
+export interface OAuthProvidersResponse {
+  google?: boolean;
+  github?: boolean;
+  auth0?: boolean;
+  providers?: Array<{ id?: string; name?: string; broker?: string; authorize_url?: string }>;
+}
 
 export class AuthRequiredError extends Error {
   constructor(message = "Authentication required") {
@@ -19,7 +41,7 @@ export class AuthRequiredError extends Error {
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(apiUrl(url), {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
@@ -49,11 +71,19 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
 }
 
 export const api = {
-  me: () => req<Record<string, unknown>>("/api/managed/me"),
-  oauthProviders: () =>
-    req<{ providers?: Array<{ id?: string; name?: string; authorize_url?: string }> }>(
-      "/api/managed/oauth/providers"
-    ),
+  me: () => req<MeResponse>("/api/managed/me"),
+  oauthProviders: () => req<OAuthProvidersResponse>("/api/managed/oauth/providers"),
+  // Auth0 Universal Login (authorization-code + PKCE, backend-mediated; parity with integrity-console).
+  auth0AuthorizeUrl: (provider: "google" | "github" | "auth0", returnPath = "/auth"): string => {
+    const cleanReturn = returnPath.startsWith("/") ? returnPath : `/${returnPath}`;
+    const redirectTo = encodeURIComponent(`${window.location.origin}${cleanReturn}`);
+    return `${apiUrl(`/api/managed/oauth/${provider}/authorize`)}?redirect_to=${redirectTo}`;
+  },
+  completeAuth0Code: (code: string, state: string) =>
+    req<MeResponse>("/api/managed/auth/auth0/session", {
+      method: "POST",
+      body: JSON.stringify({ code, state }),
+    }),
   passwordLogin: (email: string, password: string) =>
     req<Record<string, unknown>>("/api/managed/auth/password/login", {
       method: "POST",
@@ -89,6 +119,7 @@ export const api = {
   otelTraces: (params: {
     scope?: string;
     agent_id?: string;
+    service?: string;
     step_kind?: string;
     status?: string;
     q?: string;
@@ -105,7 +136,7 @@ export const api = {
     scope?: string;
     q?: string;
     limit?: number;
-  }) => req<{ logs: OtelLogEntry[]; count: number }>(`/api/otel/logs${qs(params)}`),
+  }) => req<{ logs: OtelLogEntry[]; count: number; services?: OtelServiceStat[] }>(`/api/otel/logs${qs(params)}`),
 
   sendSampleOtelTrace: async (scope = "shared") => {
     const nowNs = BigInt(Date.now()) * 1_000_000n;

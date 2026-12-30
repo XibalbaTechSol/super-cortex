@@ -1758,6 +1758,9 @@ class MongoStore:
         tenant_id: str | None = None,
         include_legacy: bool = False,
         text_any_of: tuple[str, ...] | None = None,
+        service_name: str | None = None,
+        trace_id: str | None = None,
+        metadata_q: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -1767,6 +1770,35 @@ class MongoStore:
             conditions.append({"lifecycle_status": {"$nin": list(exclude_lifecycle)}})
         if source_id:
             conditions.append({"source_id": source_id})
+        if service_name:
+            svc_clean = str(service_name).strip()
+            if svc_clean:
+                svc_rx = {"$regex": rf"^{re.escape(svc_clean)}$", "$options": "i"}
+                conditions.append({
+                    "$or": [
+                        {"metadata.service_name": svc_rx},
+                        {"metadata.agent_id": svc_rx},
+                    ]
+                })
+        if trace_id:
+            tid_clean = str(trace_id).strip()
+            if tid_clean:
+                conditions.append({
+                    "metadata.trace_id": {"$regex": rf"^{re.escape(tid_clean)}$", "$options": "i"}
+                })
+        if metadata_q:
+            q_clean = str(metadata_q).strip()
+            if q_clean:
+                q_rx = {"$regex": re.escape(q_clean), "$options": "i"}
+                conditions.append({
+                    "$or": [
+                        {"text": q_rx},
+                        {"metadata.span_name": q_rx},
+                        {"metadata.title": q_rx},
+                        {"metadata.service_name": q_rx},
+                        {"metadata.trace_id": q_rx},
+                    ]
+                })
         if scope:
             if scope == "shared":
                 conditions.append({
@@ -2207,7 +2239,12 @@ class MongoStore:
         if trace_id:
             extra["trace_id"] = str(trace_id).strip().lower()
         if agent_id:
-            extra["agent_id"] = str(agent_id).strip()
+            aid_clean = str(agent_id).strip()
+            aid_rx = {"$regex": rf"^{re.escape(aid_clean)}$", "$options": "i"}
+            extra["$or"] = [
+                {"agent_id": aid_rx},
+                {"attributes.cortex.service_name": aid_rx},
+            ]
         if step_kind:
             extra["step_kind"] = str(step_kind).strip().lower()
         if status:
@@ -2222,6 +2259,87 @@ class MongoStore:
         except Exception as exc:  # noqa: BLE001
             logger.debug("Span query failed: %s", exc)
             return []
+
+    def list_otel_services(
+        self,
+        *,
+        source_id: str = "otlp:traces",
+        tenant_id: str | None = None,
+        include_legacy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Aggregate distinct OTel services with counts and latest timestamps."""
+        merged: dict[str, dict[str, Any]] = {}
+
+        def _record(name: Any, count: int, latest_at: Any) -> None:
+            svc = str(name or "").strip()
+            if not svc:
+                return
+            ts = str(latest_at or "")
+            cur = merged.get(svc)
+            if cur is None:
+                merged[svc] = {"service_name": svc, "span_count": int(count), "latest_at": ts}
+            else:
+                cur["span_count"] = int(cur["span_count"]) + int(count)
+                if ts > cur["latest_at"]:
+                    cur["latest_at"] = ts
+
+        conditions: list[dict[str, Any]] = [{"source_id": source_id}]
+        if tenant_id:
+            if include_legacy:
+                conditions.append({
+                    "$or": [
+                        {"metadata.tenant_id": tenant_id},
+                        {"metadata.tenant_id": {"$exists": False}},
+                        {"metadata.tenant_id": None},
+                    ]
+                })
+            else:
+                conditions.append({"metadata.tenant_id": tenant_id})
+        mem_match = self._ctx.query_filter({"$and": conditions})
+        try:
+            for row in self._memories.aggregate([
+                {"$match": mem_match},
+                {
+                    "$group": {
+                        "_id": {
+                            "$ifNull": [
+                                "$metadata.service_name",
+                                {"$ifNull": ["$metadata.agent_id", "otlp-service"]},
+                            ]
+                        },
+                        "span_count": {"$sum": 1},
+                        "latest_at": {"$max": "$created_at"},
+                    }
+                },
+            ]):
+                _record(row.get("_id"), int(row.get("span_count") or 0), row.get("latest_at"))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("OTel service aggregation on memories failed: %s", exc)
+
+        if source_id == "otlp:traces":
+            try:
+                for row in self._spans.aggregate([
+                    {"$match": self._ctx.query_filter(None)},
+                    {
+                        "$group": {
+                            "_id": {
+                                "$ifNull": [
+                                    "$attributes.cortex.service_name",
+                                    {"$ifNull": ["$agent_id", "otlp-service"]},
+                                ]
+                            },
+                            "span_count": {"$sum": 1},
+                            "latest_at": {"$max": "$start_time"},
+                        }
+                    },
+                ]):
+                    _record(row.get("_id"), int(row.get("span_count") or 0), row.get("latest_at"))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("OTel service aggregation on spans failed: %s", exc)
+
+        out = list(merged.values())
+        out.sort(key=lambda item: item.get("latest_at") or "", reverse=True)
+        return out
 
     def list_v7_ontology_collections(self) -> dict[str, list[dict[str, Any]]]:
         """Fail-soft read of v0.7 ontology collections scoped by tenant where applicable."""

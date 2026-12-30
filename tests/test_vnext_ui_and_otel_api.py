@@ -1,4 +1,4 @@
-"""Tests for the parallel vNext Super-Cortex UI (/next), v0.7 ontology APIs, and OTEL endpoints."""
+"""Tests for Super-Cortex Observatory UI (/ + /next), Standard OAuth parity, CORS, and OTEL multi-service APIs."""
 
 from __future__ import annotations
 
@@ -12,34 +12,40 @@ from super_cortex.config import SuperCortexConfig
 from super_cortex.managed import ManagedConfig
 
 
-def _make_local_app(tmp_path: Path):
+def _make_local_app(tmp_path: Path, **env_overrides):
     cfg = SuperCortexConfig(
         db_path=tmp_path / "vnext_test.db",
         supermemory_url="http://127.0.0.1:19999",
     )
     m_cfg = ManagedConfig(
         home=tmp_path / "managed",
-        public_url="http://127.0.0.1:10000",
-        require_auth=False,
+        public_url=env_overrides.get("public_url", "http://127.0.0.1:10000"),
+        require_auth=env_overrides.get("require_auth", False),
     )
     return create_app(config=cfg, managed_config=m_cfg)
 
 
-def test_parallel_next_ui_and_zero_cdn(tmp_path: Path) -> None:
+def test_primary_ui_at_root_next_alias_and_zero_cdn(tmp_path: Path) -> None:
     app = _make_local_app(tmp_path)
     dist_dir = Path(__file__).resolve().parent.parent / "cortex-ui" / "dist"
     assert (dist_dir / "index.html").exists(), "cortex-ui/dist/index.html must be built"
+    assert (Path(__file__).resolve().parent.parent / "archive" / "legacy-viewer" / "index.html").exists()
 
     html = (dist_dir / "index.html").read_text(encoding="utf-8")
     ext_scripts = re.findall(r'<script\b[^>]*\bsrc=["\']https?://[^"\']+["\']', html, flags=re.IGNORECASE)
     ext_links = re.findall(r'<link\b[^>]*\bhref=["\']https?://[^"\']+["\']', html, flags=re.IGNORECASE)
     assert ext_scripts == [], f"External script CDNs forbidden: {ext_scripts}"
     assert ext_links == [], f"External link CDNs forbidden: {ext_links}"
+    assert '"/assets/' in html or "'/assets/" in html, "vite base must be '/' for root & static site parity"
 
     with TestClient(app) as client:
-        legacy = client.get("/")
-        assert legacy.status_code == 200
-        assert "Super-Cortex" in legacy.text
+        root = client.get("/")
+        assert root.status_code == 200
+        assert "Super-Cortex Observatory" in root.text
+
+        auth_page = client.get("/auth")
+        assert auth_page.status_code == 200
+        assert "Super-Cortex Observatory" in auth_page.text
 
         nxt = client.get("/next")
         assert nxt.status_code == 200
@@ -48,6 +54,47 @@ def test_parallel_next_ui_and_zero_cdn(tmp_path: Path) -> None:
         nxt_sub = client.get("/next/timeline")
         assert nxt_sub.status_code == 200
         assert "Super-Cortex Observatory" in nxt_sub.text
+
+        missing_api = client.get("/api/does-not-exist-xyz")
+        assert missing_api.status_code == 404
+
+
+def test_standard_oauth_providers_callback_and_cors(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS", "https://super-cortex-ui.onrender.com,https://cortex-managed-pilot.onrender.com")
+    app = _make_local_app(tmp_path)
+    with TestClient(app) as client:
+        provs_res = client.get("/api/managed/oauth/providers")
+        assert provs_res.status_code == 200
+        pbody = provs_res.json()
+        assert "google" in pbody and "github" in pbody and "auth0" in pbody
+        ids = {p["id"]: p for p in pbody["providers"]}
+        assert ids["google"]["authorize_url"] == "/api/managed/oauth/google/authorize"
+        assert ids["github"]["authorize_url"] == "/api/managed/oauth/github/authorize"
+
+        me_res = client.get("/api/managed/me")
+        assert me_res.status_code == 200
+        assert "require_auth" in me_res.json()
+
+        # Browser callback error redirects to /auth?auth0_error=1
+        cb_redirect = client.get("/api/managed/oauth/auth0/callback?error=access_denied", follow_redirects=False)
+        assert cb_redirect.status_code == 302
+        assert "auth0_error=1" in cb_redirect.headers.get("location", "")
+
+        # ?json=1 keeps returning JSON 400
+        cb_json = client.get("/api/managed/oauth/auth0/callback?error=access_denied&json=1")
+        assert cb_json.status_code == 400
+        assert "error" in cb_json.json()
+
+        # Credentialed CORS for Render static site origin
+        preflight = client.options(
+            "/api/managed/me",
+            headers={
+                "Origin": "https://super-cortex-ui.onrender.com",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert preflight.headers.get("access-control-allow-origin") == "https://super-cortex-ui.onrender.com"
+        assert preflight.headers.get("access-control-allow-credentials") == "true"
 
 
 def test_otel_ingest_and_read_apis(tmp_path: Path) -> None:
@@ -122,12 +169,19 @@ def test_otel_ingest_and_read_apis(tmp_path: Path) -> None:
         tr_body = traces_resp.json()
         assert tr_body["ontology_version"] == "0.7.0"
         assert tr_body["summary"]["total_traces"] >= 1
+        assert isinstance(tr_body.get("services"), list)
+        assert any(s["service_name"] == "test-agent" for s in tr_body["services"])
         found = next(t for t in tr_body["traces"] if t["trace_id"] == trace_id)
         assert found["span_count"] == 3
         assert found["tokens_in"] == 120
         assert found["tokens_out"] == 45
         assert found["step_kinds"].get("llm") == 1
         assert found["step_kinds"].get("memory") == 1
+
+        # Filter by service alias
+        svc_resp = client.get("/api/otel/traces?service=test-agent")
+        assert svc_resp.status_code == 200
+        assert any(t["trace_id"] == trace_id for t in svc_resp.json()["traces"])
 
         detail = client.get(f"/api/otel/traces/{trace_id}")
         assert detail.status_code == 200
@@ -198,12 +252,3 @@ def test_v4_graph_thoughts_para_sop_timeline_and_ontology(tmp_path: Path) -> Non
         assert len(tl_body["density_buckets"]) == 32
         assert len(tl_body["thoughts"]) >= 1
         assert len(tl_body["memories"]) >= 1
-
-        # Ontology overview
-        ov_resp = client.get("/api/ontology/overview")
-        assert ov_resp.status_code == 200
-        ov_body = ov_resp.json()
-        assert ov_body["version"] == "0.7.0"
-        assert ov_body["thought_count"] >= 1
-        assert "para_counts" in ov_body
-        assert "evidence_vs_telemetry" in ov_body

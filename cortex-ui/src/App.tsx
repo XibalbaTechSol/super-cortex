@@ -6,8 +6,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Clock,
-  ExternalLink,
   LayoutGrid,
+  LogIn,
   LogOut,
   Map as MapIcon,
   Orbit,
@@ -61,12 +61,28 @@ function parseHash(): { view: AppView; drawer: ToolDrawer | null } {
   return { view: "graph", drawer: null };
 }
 
+function isAuthPath(): boolean {
+  const p = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+  return p === "/auth" || p === "/next/auth";
+}
+
+function hasOAuthReturnParams(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return (
+    params.get("auth0") === "complete" ||
+    Boolean(params.get("auth0_error") || params.get("oauth_error")) ||
+    Boolean(params.get("code") && params.get("state"))
+  );
+}
+
 export function App() {
   const initial = parseHash();
   const [view, setView] = useState<AppView>(initial.view);
   const [drawer, setDrawer] = useState<ToolDrawer | null>(initial.drawer);
   const [authRequired, setAuthRequired] = useState(false);
+  const [showAuthScreen, setShowAuthScreen] = useState<boolean>(() => isAuthPath() || hasOAuthReturnParams());
   const [userLabel, setUserLabel] = useState<string>("");
+  const [isSignedIn, setIsSignedIn] = useState<boolean>(false);
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [scope, setScope] = useState<string>("all");
   const [graphData, setGraphData] = useState<GraphV4Response | null>(null);
@@ -149,17 +165,25 @@ export function App() {
     inFlightRef.current = true;
     if (!background) setSyncing(true);
     try {
-      const [meRes, stRes, gRes, trRes] = await Promise.all([
-        api.me().catch(() => null),
+      const meRes = await api.me().catch(() => null);
+      if (meRes && meRes.authenticated === false && meRes.require_auth) {
+        setAuthRequired(true);
+        setIsSignedIn(false);
+        setUserLabel("");
+        return;
+      }
+      const [stRes, gRes, trRes] = await Promise.all([
         api.status(),
         api.graphV4({ scope, include_telemetry: true, include_thoughts: true, limit: 350 }),
         api.otelTraces({ scope: scope === "all" ? undefined : scope, limit: 50 }).catch(() => ({ traces: [] })),
       ]);
       setAuthRequired(false);
       if (meRes && typeof meRes === "object") {
-        const acct = (meRes.account as Record<string, unknown> | undefined) || meRes;
-        setUserLabel(String(acct.email || acct.display_name || stRes.profile_id || ""));
+        const acct = (meRes.account as Record<string, unknown> | undefined) || null;
+        setIsSignedIn(Boolean(meRes.authenticated));
+        setUserLabel(String(acct?.email || acct?.display_name || stRes.profile_id || ""));
       } else {
+        setIsSignedIn(false);
         setUserLabel(stRes.profile_id || "local");
       }
       setStatus(stRes);
@@ -201,8 +225,29 @@ export function App() {
     }
   });
 
-  if (authRequired) {
-    return <AuthGate onAuthenticated={() => { setAuthRequired(false); loadAll(); }} />;
+  if (authRequired || showAuthScreen) {
+    return (
+      <AuthGate
+        onAuthenticated={() => {
+          setAuthRequired(false);
+          setShowAuthScreen(false);
+          if (isAuthPath()) {
+            window.history.replaceState(null, "", "/");
+          }
+          loadAll();
+        }}
+        onCancel={
+          !authRequired && showAuthScreen
+            ? () => {
+                setShowAuthScreen(false);
+                if (isAuthPath()) {
+                  window.history.replaceState(null, "", "/");
+                }
+              }
+            : undefined
+        }
+      />
+    );
   }
 
   const scopes = graphData?.scopes || [];
@@ -320,16 +365,29 @@ export function App() {
             <Plus size={14} />
           </button>
 
-          {userLabel && userLabel !== "local" && userLabel !== "tenant_xibalba_core" && (
+          {isSignedIn && userLabel && userLabel !== "local" && userLabel !== "tenant_xibalba_core" ? (
             <button
               className="btn btn-ghost btn-sm"
+              style={{ gap: 4, padding: "3px 6px" }}
               title={`Sign out (${userLabel})`}
+              aria-label="Sign out"
               onClick={async () => {
                 await api.logout().catch(() => {});
+                setIsSignedIn(false);
                 loadAll();
               }}
             >
               <LogOut size={13} />
+            </button>
+          ) : (
+            <button
+              className="btn btn-ghost btn-sm"
+              style={{ gap: 4, padding: "3px 6px" }}
+              title="Sign in with Auth0 (Google / GitHub / Email)"
+              aria-label="Sign in"
+              onClick={() => setShowAuthScreen(true)}
+            >
+              <LogIn size={13} />
             </button>
           )}
         </div>
@@ -530,10 +588,15 @@ export function App() {
         </div>
 
         <div className="left-nav-foot">
-          <a href="/" className="left-nav-btn" title="Classic viewer (/)" aria-label="Classic viewer">
-            <ExternalLink size={13} />
-            {navExpanded && <span>Classic Viewer</span>}
-          </a>
+          <button
+            className="left-nav-btn"
+            onClick={() => setShowAuthScreen(true)}
+            title={isSignedIn && userLabel ? `Account (${userLabel})` : "Sign in (Auth0 OAuth)"}
+            aria-label="Account and Sign in"
+          >
+            <LogIn size={13} />
+            {navExpanded && <span>{isSignedIn && userLabel ? userLabel.slice(0, 18) : "Sign In"}</span>}
+          </button>
         </div>
       </aside>
 

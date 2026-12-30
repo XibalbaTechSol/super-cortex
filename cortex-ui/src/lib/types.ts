@@ -470,8 +470,15 @@ export interface OtelTraceSummary {
   has_redaction: boolean;
 }
 
+export interface OtelServiceStat {
+  service_name: string;
+  span_count: number;
+  latest_at: string;
+}
+
 export interface OtelTracesResponse {
   traces: OtelTraceSummary[];
+  services?: OtelServiceStat[];
   summary: {
     total_traces: number;
     total_spans: number;

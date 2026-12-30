@@ -110,7 +110,9 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:4174", "http://localhost:4174",
     "http://127.0.0.1:5173", "http://localhost:5173",
+    "http://127.0.0.1:5175", "http://localhost:5175",
     "http://127.0.0.1:10000", "http://localhost:10000",
+    "http://127.0.0.1:10055", "http://localhost:10055",
 ]
 
 
@@ -130,13 +132,56 @@ def _enqueue_bounded(queue: asyncio.Queue, payload: str) -> None:
             pass  # drop newest rather than block
 
 
+def _origin_of(raw_url: str) -> str:
+    from urllib.parse import urlparse
+
+    cand = (raw_url or "").strip()
+    if not cand or cand == "*":
+        return ""
+    parsed = urlparse(cand)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}".lower()
+    return ""
+
+
 def _cors_origins() -> list[str]:
-    """Allowed CORS origins: SUPER_CORTEX_CORS_ORIGINS (comma-separated)
-    overrides the localhost-only defaults. Never defaults to "*"."""
+    """Allowed CORS origins for credentialed browser requests (never '*')."""
     raw = os.getenv("SUPER_CORTEX_CORS_ORIGINS", "").strip()
+    origins: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        o = _origin_of(val)
+        if o and o not in seen:
+            seen.add(o)
+            origins.append(o)
+
     if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
-    return list(_DEFAULT_CORS_ORIGINS)
+        for item in raw.split(","):
+            _add(item)
+    else:
+        for item in _DEFAULT_CORS_ORIGINS:
+            _add(item)
+    for env_name in ("SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS", "SUPER_CORTEX_UI_ORIGIN", "CORTEX_MANAGED_PUBLIC_URL"):
+        for item in os.getenv(env_name, "").split(","):
+            _add(item)
+    return origins
+
+
+def _cookie_samesite_and_secure(public_url: str) -> tuple[str, bool]:
+    """Compute session cookie SameSite + Secure flags.
+
+    Defaults to ``lax``. When a separate Render Static Site talks to the
+    backend cross-origin over HTTPS, set ``SUPER_CORTEX_COOKIE_SAMESITE=none``.
+    Browsers require ``Secure`` whenever ``SameSite=None``.
+    """
+    is_https = (public_url or "").strip().lower().startswith("https:")
+    raw = os.getenv("SUPER_CORTEX_COOKIE_SAMESITE", "lax").strip().lower()
+    if raw == "none" and is_https:
+        return "none", True
+    if raw == "strict":
+        return "strict", is_https
+    return "lax", is_https
 
 
 def create_app(
@@ -243,13 +288,14 @@ def create_app(
 
     def _attach_session_cookie(response: Any, token: str) -> None:
         """The one place a first-party session cookie is issued (password, local, OAuth)."""
+        samesite, secure = _cookie_samesite_and_secure(m_cfg.public_url)
         response.set_cookie(
             SESSION_COOKIE_NAME,
             token,
             max_age=SESSION_TTL_HOURS * 3600,
             httponly=True,
-            secure=m_cfg.public_url.startswith("https:"),
-            samesite="lax",
+            secure=secure,
+            samesite=samesite,
             path="/",
         )
 
@@ -4650,13 +4696,14 @@ em {{ color: #94a3b8; }}
         raw_tok = _extract_session_token(request)
         if raw_tok:
             managed.revoke_session(raw_tok)
+        samesite, secure = _cookie_samesite_and_secure(m_cfg.public_url)
         response = JSONResponse({"ok": True})
         response.delete_cookie(
             SESSION_COOKIE_NAME,
             path="/",
-            secure=m_cfg.public_url.startswith("https:"),
+            secure=secure,
             httponly=True,
-            samesite="lax",
+            samesite=samesite,
         )
         return response
 
@@ -4669,6 +4716,7 @@ em {{ color: #94a3b8; }}
             pub_acc = managed._public_account(account)
             return JSONResponse({
                 "authenticated": True,
+                "require_auth": bool(m_cfg.require_auth),
                 "account": pub_acc,
                 "tenant_id": tenant["id"],
                 "entitlement": entitlement,
@@ -4680,6 +4728,7 @@ em {{ color: #94a3b8; }}
         except PermissionError:
             return JSONResponse({
                 "authenticated": False,
+                "require_auth": bool(m_cfg.require_auth),
                 "account": None,
                 "billing_configured": m_cfg.billing_ready,
             })
@@ -4708,11 +4757,30 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=401)
 
     async def api_managed_oauth_providers(request: Request) -> JSONResponse:
-        provs = managed.configured_oauth_providers()
-        ids = {p["id"] for p in provs}
+        raw_provs = managed.configured_oauth_providers()
+        provs: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for p in raw_provs:
+            pid = str(p.get("id") or "").strip().lower()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            provs.append({
+                **p,
+                "id": pid,
+                "authorize_url": p.get("authorize_url") or f"/api/managed/oauth/{pid}/authorize",
+            })
+        if auth0_verifier.configured and "auth0" not in seen_ids:
+            provs.append({
+                "id": "auth0",
+                "name": "Email (Auth0)",
+                "broker": "auth0",
+                "authorize_url": "/api/managed/oauth/auth0/authorize",
+            })
+            seen_ids.add("auth0")
         return JSONResponse({
-            "google": "google" in ids or auth0_verifier.configured,
-            "github": "github" in ids or auth0_verifier.configured,
+            "google": "google" in seen_ids or auth0_verifier.configured,
+            "github": "github" in seen_ids or auth0_verifier.configured,
             "auth0": auth0_verifier.configured,
             "providers": provs,
         })
@@ -5026,12 +5094,17 @@ em {{ color: #94a3b8; }}
         _attach_session_cookie(resp, result["session"]["token"])
         return resp
 
-    def _post_login_redirect(redirect_to: str) -> str:
-        from urllib.parse import urlparse
+    def _append_query_flag(target_url: str, key: str, value: str) -> str:
+        from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-        if urlparse(redirect_to).path in {"", "/"} and "#" not in redirect_to:
-            return redirect_to.rstrip("/") + "/#console"
-        return redirect_to
+        parsed = urlparse(target_url)
+        q_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != key]
+        q_pairs.append((key, value))
+        return urlunparse(parsed._replace(query=urlencode(q_pairs)))
+
+    def _post_login_redirect(redirect_to: str) -> str:
+        target = redirect_to or f"{managed.config.public_url.rstrip('/')}/auth"
+        return _append_query_flag(target, "auth0", "complete")
 
     async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
         # "auth0" (alias "email") selects Universal Login with no connection
@@ -5218,17 +5291,40 @@ em {{ color: #94a3b8; }}
 
     async def api_oauth_callback(request: Request) -> JSONResponse | RedirectResponse:
         provider_param = str(request.path_params.get("provider") or "").lower()
-        if request.query_params.get("error"):
-            return JSONResponse({"error": "OAuth provider returned an error"}, status_code=400)
-        code = str(request.query_params.get("code") or "")
+        want_json = request.query_params.get("json") in {"1", "true"}
         state = str(request.query_params.get("state") or "")
+
+        def _error_redirect_target(fallback_url: str | None = None) -> str:
+            ui_origin = _origin_of(os.getenv("SUPER_CORTEX_UI_ORIGIN", ""))
+            default_auth = f"{ui_origin}/auth" if ui_origin else "/auth"
+            target = fallback_url or default_auth
+            return _append_query_flag(target, "auth0_error", "1")
+
+        if request.query_params.get("error"):
+            if want_json:
+                return JSONResponse({"error": "OAuth provider returned an error"}, status_code=400)
+            fallback = None
+            if state:
+                try:
+                    fid = _flow_id_from_state(state)
+                    peeked = _oauth_flows.peek(fid) if fid else None
+                    if peeked and peeked.get("redirect_to"):
+                        fallback = str(peeked["redirect_to"])
+                except Exception:
+                    pass
+            return RedirectResponse(_error_redirect_target(fallback), status_code=302)
+        code = str(request.query_params.get("code") or "")
         if not code or not state:
-            return JSONResponse({"error": "Missing OAuth code or state"}, status_code=400)
+            if want_json:
+                return JSONResponse({"error": "Missing OAuth code or state"}, status_code=400)
+            return RedirectResponse(_error_redirect_target(), status_code=302)
+        flow_redirect_to: str | None = None
         try:
             flow = _consume_oauth_flow(
                 state,
                 {"login_auth0", "connector_google", "connector_github"},
             )
+            flow_redirect_to = str(flow.get("redirect_to") or "") or None
             purpose = str(flow["purpose"])
             flow_provider = str(flow["provider"])
             if provider_param and provider_param != "auth0" and provider_param != flow_provider:
@@ -5258,18 +5354,20 @@ em {{ color: #94a3b8; }}
                         code=code, redirect_uri=str(flow["redirect_uri"]),
                         code_verifier=str(flow["pkce_verifier"]),
                         tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
-                if request.query_params.get("json") in {"1", "true"}:
+                if want_json:
                     return JSONResponse(res)
-                return RedirectResponse("/#console", status_code=302)
-            if request.query_params.get("json") in {"1", "true"}:
+                return RedirectResponse(str(flow_redirect_to or "/"), status_code=302)
+            if want_json:
                 # Never return the session token in the body; cookie only.
                 return _session_json_response(result)
             resp = RedirectResponse(
-                _post_login_redirect(str(flow.get("redirect_to") or "/")), status_code=302)
+                _post_login_redirect(str(flow_redirect_to or "/auth")), status_code=302)
             _attach_session_cookie(resp, result["session"]["token"])
             return resp
         except Exception as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            if want_json:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            return RedirectResponse(_error_redirect_target(flow_redirect_to), status_code=302)
 
     async def api_ais_reward_evaluate(request: Request) -> JSONResponse:
         try:
@@ -6569,6 +6667,50 @@ em {{ color: #94a3b8; }}
             return True
         return False
 
+    def _store_supports_kw(fn: Any, kw: str) -> bool:
+        import inspect
+
+        try:
+            sig = inspect.signature(fn)
+            if kw in sig.parameters:
+                return True
+            return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        except (TypeError, ValueError):
+            return False
+
+    def _list_otel_services(
+        identity: dict[str, Any] | None,
+        *,
+        source_id: str = "otlp:traces",
+        fallback_spans: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        list_svc_fn = getattr(cortex.store, "list_otel_services", None)
+        if callable(list_svc_fn):
+            try:
+                return list_svc_fn(
+                    source_id=source_id,
+                    tenant_id=identity["tenant_id"] if identity else None,
+                    include_legacy=_legacy_visible(identity),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("list_otel_services failed: %s", exc)
+        if fallback_spans is not None:
+            agg: dict[str, dict[str, Any]] = {}
+            for sp in fallback_spans:
+                svc = str(sp.get("service_name") or sp.get("agent_id") or "otlp-service").strip()
+                ts = str(sp.get("start_time") or sp.get("timestamp") or "")
+                cur = agg.get(svc)
+                if cur is None:
+                    agg[svc] = {"service_name": svc, "span_count": 1, "latest_at": ts}
+                else:
+                    cur["span_count"] += 1
+                    if ts > cur["latest_at"]:
+                        cur["latest_at"] = ts
+            out = list(agg.values())
+            out.sort(key=lambda item: item.get("latest_at") or "", reverse=True)
+            return out
+        return []
+
     def _collect_otel_spans(
         identity: dict[str, Any] | None,
         *,
@@ -6577,9 +6719,17 @@ em {{ color: #94a3b8; }}
         agent_id: str | None = None,
         step_kind: str | None = None,
         status: str | None = None,
+        q: str | None = None,
         limit: int = 500,
+        services_hint: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Merge spans from MongoDB ``spans`` and ``memories(source_id=otlp:traces)``."""
+        """Merge spans from MongoDB ``spans`` and ``memories(source_id=otlp:traces)``.
+
+        Pushes ``service_name`` / ``trace_id`` / ``metadata_q`` down to the store
+        when supported, and when no service or trace filter is set blends recent
+        spans per distinct service so one noisy emitter (e.g. ``agy``) cannot
+        crowd out other agents' traces.
+        """
         from .redaction_and_otlp import _map_role_to_v7_step_kind
 
         spans_by_key: dict[tuple[str, str], dict[str, Any]] = {}
@@ -6602,100 +6752,34 @@ em {{ color: #94a3b8; }}
                 return round((e_ts - s_ts) * 1000.0, 2)
             return 0.0
 
-        # 1. Read from dedicated MongoDB `spans` collection
-        list_spans_fn = getattr(cortex.store, "list_spans", None)
-        if callable(list_spans_fn):
-            raw_spans = list_spans_fn(
-                trace_id=trace_id,
-                agent_id=agent_id,
-                step_kind=step_kind,
-                status=status,
-                limit=limit,
-            )
-            for doc in raw_spans:
-                if identity and doc.get("tenant_id") and doc.get("tenant_id") != identity["tenant_id"] and not _legacy_visible(identity):
-                    continue
-                attrs = doc.get("attributes") if isinstance(doc.get("attributes"), dict) else {}
-                raw_tid = str(attrs.get("cortex.raw_trace_id") or doc.get("trace_id") or "")
-                raw_sid = str(attrs.get("cortex.raw_span_id") or doc.get("span_id") or "")
-                raw_pid = str(attrs.get("cortex.raw_parent_span_id") or doc.get("parent_span_id") or "") or None
-                sp_scope = str(attrs.get("cortex.scope") or doc.get("namespace_id") or "shared")
-                if scope and scope != "all" and _plain_scope_id(sp_scope) != _plain_scope_id(scope):
-                    continue
-                if trace_id and raw_tid.lower() != trace_id.lower() and str(doc.get("trace_id") or "").lower() != trace_id.lower():
-                    continue
-                key = (raw_tid or str(doc.get("trace_id") or ""), raw_sid or str(doc.get("span_id") or ""))
-                start_time = str(doc.get("start_time") or doc.get("created_at") or "")
-                end_time = str(doc.get("end_time") or "") or None
-                dur_ms = _compute_dur_ms(start_time, end_time, attrs.get("cortex.duration_ms"))
-                sp_status = str(doc.get("status") or "unset").lower()
-                sp_kind = str(doc.get("step_kind") or "graph").lower()
-                spans_by_key[key] = {
-                    "trace_id": key[0],
-                    "span_id": key[1],
-                    "parent_span_id": raw_pid,
-                    "name": str(doc.get("name") or attrs.get("cortex.span_name") or "unnamed_span"),
-                    "span_name": str(attrs.get("cortex.span_name") or doc.get("name") or "unnamed_span"),
-                    "service_name": str(attrs.get("cortex.service_name") or doc.get("agent_id") or "otlp-service"),
-                    "agent_id": str(doc.get("agent_id") or attrs.get("cortex.service_name") or "otlp-service"),
-                    "scope": sp_scope,
-                    "session_id": doc.get("session_id"),
-                    "step_kind": sp_kind,
-                    "role": str(attrs.get("cortex.role") or "span"),
-                    "status": sp_status,
-                    "start_time": start_time,
-                    "end_time": end_time,
-                    "duration_ms": dur_ms,
-                    "model": str(attrs.get("cortex.model") or attrs.get("gen_ai.request.model") or ""),
-                    "tokens_in": _safe_int(attrs.get("cortex.tokens_in") or attrs.get("gen_ai.usage.input_tokens")),
-                    "tokens_out": _safe_int(attrs.get("cortex.tokens_out") or attrs.get("gen_ai.usage.output_tokens")),
-                    "linked_memory_id": attrs.get("cortex.memory_id"),
-                    "correlated_execution_span_id": attrs.get("integrity.execution_span_id") or None,
-                    "policy_verdict": str(attrs.get("cortex.policy_verdict") or ("ESCALATE" if sp_status == "error" else "ALLOW")),
-                    "telemetry_class": "xb:OtelSpan",
-                    "untrusted_telemetry": True,
-                    "attributes": attrs,
-                    "redacted": any("[REDACTED" in str(v) for v in attrs.values()),
-                    "source": "mongo:spans",
-                }
-
-        # 2. Backfill from `memories` where source_id="otlp:traces"
-        mem_rows = cortex.store.iter_memory_rows(
-            exclude_lifecycle=(),
-            source_id="otlp:traces",
-            tenant_id=identity["tenant_id"] if identity else None,
-            include_legacy=_legacy_visible(identity),
-            order="created_desc",
-            limit=limit,
-        )
-        for row in mem_rows:
+        def _ingest_mem_row(row: dict[str, Any]) -> None:
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             if meta.get("otlp_type") != "span":
-                continue
+                return
             raw_tid = str(meta.get("trace_id") or row.get("id") or "")
             raw_sid = str(meta.get("span_id") or row.get("id") or "")
             if trace_id and raw_tid.lower() != trace_id.lower():
-                continue
+                return
             sp_scope = str(meta.get("scope") or row.get("namespace") or "shared")
             if scope and scope != "all" and _plain_scope_id(sp_scope) != _plain_scope_id(scope):
-                continue
+                return
             sp_agent = str(meta.get("service_name") or meta.get("agent_id") or "otlp-service")
-            if agent_id and sp_agent != agent_id:
-                continue
+            if agent_id and sp_agent.lower() != agent_id.lower():
+                return
             attrs = meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {}
             sp_role = str(meta.get("role") or "span")
             sp_name = str(meta.get("span_name") or meta.get("title") or "unnamed_span")
             sp_kind = str(meta.get("step_kind") or _map_role_to_v7_step_kind(sp_role, sp_name, attrs)).lower()
             if step_kind and sp_kind != step_kind.lower():
-                continue
+                return
             sp_status = str(meta.get("status") or ("error" if str(meta.get("title") or "").startswith("[ERR]") else "ok")).lower()
             if status and sp_status != status.lower():
-                continue
+                return
             key = (raw_tid, raw_sid)
             if key in spans_by_key:
                 if not spans_by_key[key].get("linked_memory_id"):
                     spans_by_key[key]["linked_memory_id"] = row.get("id")
-                continue
+                return
             start_time = str(meta.get("start_time") or row.get("created_at") or "")
             end_time = str(meta.get("end_time") or "") or None
             dur_ms = _compute_dur_ms(start_time, end_time, meta.get("duration_ms"))
@@ -6728,6 +6812,105 @@ em {{ color: #94a3b8; }}
                 "source": "mongo:memories",
             }
 
+        # 1. Read from dedicated MongoDB `spans` collection
+        list_spans_fn = getattr(cortex.store, "list_spans", None)
+        if callable(list_spans_fn):
+            raw_spans = list_spans_fn(
+                trace_id=trace_id,
+                agent_id=agent_id,
+                step_kind=step_kind,
+                status=status,
+                limit=limit,
+            )
+            for doc in raw_spans:
+                if identity and doc.get("tenant_id") and doc.get("tenant_id") != identity["tenant_id"] and not _legacy_visible(identity):
+                    continue
+                attrs = doc.get("attributes") if isinstance(doc.get("attributes"), dict) else {}
+                raw_tid = str(attrs.get("cortex.raw_trace_id") or doc.get("trace_id") or "")
+                raw_sid = str(attrs.get("cortex.raw_span_id") or doc.get("span_id") or "")
+                raw_pid = str(attrs.get("cortex.raw_parent_span_id") or doc.get("parent_span_id") or "") or None
+                sp_scope = str(attrs.get("cortex.scope") or doc.get("namespace_id") or "shared")
+                if scope and scope != "all" and _plain_scope_id(sp_scope) != _plain_scope_id(scope):
+                    continue
+                if trace_id and raw_tid.lower() != trace_id.lower() and str(doc.get("trace_id") or "").lower() != trace_id.lower():
+                    continue
+                sp_svc = str(attrs.get("cortex.service_name") or doc.get("agent_id") or "otlp-service")
+                if agent_id and sp_svc.lower() != agent_id.lower() and str(doc.get("agent_id") or "").lower() != agent_id.lower():
+                    continue
+                key = (raw_tid or str(doc.get("trace_id") or ""), raw_sid or str(doc.get("span_id") or ""))
+                start_time = str(doc.get("start_time") or doc.get("created_at") or "")
+                end_time = str(doc.get("end_time") or "") or None
+                dur_ms = _compute_dur_ms(start_time, end_time, attrs.get("cortex.duration_ms"))
+                sp_status = str(doc.get("status") or "unset").lower()
+                sp_kind = str(doc.get("step_kind") or "graph").lower()
+                spans_by_key[key] = {
+                    "trace_id": key[0],
+                    "span_id": key[1],
+                    "parent_span_id": raw_pid,
+                    "name": str(doc.get("name") or attrs.get("cortex.span_name") or "unnamed_span"),
+                    "span_name": str(attrs.get("cortex.span_name") or doc.get("name") or "unnamed_span"),
+                    "service_name": sp_svc,
+                    "agent_id": str(doc.get("agent_id") or sp_svc),
+                    "scope": sp_scope,
+                    "session_id": doc.get("session_id"),
+                    "step_kind": sp_kind,
+                    "role": str(attrs.get("cortex.role") or "span"),
+                    "status": sp_status,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "duration_ms": dur_ms,
+                    "model": str(attrs.get("cortex.model") or attrs.get("gen_ai.request.model") or ""),
+                    "tokens_in": _safe_int(attrs.get("cortex.tokens_in") or attrs.get("gen_ai.usage.input_tokens")),
+                    "tokens_out": _safe_int(attrs.get("cortex.tokens_out") or attrs.get("gen_ai.usage.output_tokens")),
+                    "linked_memory_id": attrs.get("cortex.memory_id"),
+                    "correlated_execution_span_id": attrs.get("integrity.execution_span_id") or None,
+                    "policy_verdict": str(attrs.get("cortex.policy_verdict") or ("ESCALATE" if sp_status == "error" else "ALLOW")),
+                    "telemetry_class": "xb:OtelSpan",
+                    "untrusted_telemetry": True,
+                    "attributes": attrs,
+                    "redacted": any("[REDACTED" in str(v) for v in attrs.values()),
+                    "source": "mongo:spans",
+                }
+
+        # 2. Backfill from `memories` where source_id="otlp:traces" with query pushdown
+        iter_fn = cortex.store.iter_memory_rows
+        supports_svc = _store_supports_kw(iter_fn, "service_name")
+        supports_tid = _store_supports_kw(iter_fn, "trace_id")
+        supports_mq = _store_supports_kw(iter_fn, "metadata_q")
+
+        base_kw: dict[str, Any] = {
+            "exclude_lifecycle": (),
+            "source_id": "otlp:traces",
+            "tenant_id": identity["tenant_id"] if identity else None,
+            "include_legacy": _legacy_visible(identity),
+            "order": "created_desc",
+        }
+        if supports_svc and agent_id:
+            base_kw["service_name"] = agent_id
+        if supports_tid and trace_id:
+            base_kw["trace_id"] = trace_id
+        if supports_mq and q:
+            base_kw["metadata_q"] = q
+
+        mem_rows = iter_fn(**base_kw, limit=limit)
+        for row in mem_rows:
+            _ingest_mem_row(row)
+
+        # Blend recent spans per distinct service when browsing unfiltered so one
+        # high-volume emitter (e.g. agy) never pushes other agents out of view.
+        if supports_svc and not agent_id and not trace_id:
+            services = services_hint if services_hint is not None else _list_otel_services(identity, source_id="otlp:traces")
+            seen_services = {str(s.get("service_name") or "").lower() for s in spans_by_key.values()}
+            for svc_entry in services[:15]:
+                svc_name = str(svc_entry.get("service_name") or "").strip()
+                if not svc_name:
+                    continue
+                if svc_name.lower() in seen_services and int(svc_entry.get("span_count") or 0) > 100:
+                    continue
+                svc_kw = {**base_kw, "service_name": svc_name, "limit": 30}
+                for row in iter_fn(**svc_kw):
+                    _ingest_mem_row(row)
+
         out = list(spans_by_key.values())
         out.sort(key=lambda s: s.get("start_time") or "", reverse=True)
         return out
@@ -6742,14 +6925,19 @@ em {{ color: #94a3b8; }}
         q: str | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
+        services = _list_otel_services(identity, source_id="otlp:traces")
         spans = _collect_otel_spans(
             identity,
             scope=scope,
             agent_id=agent_id,
             step_kind=step_kind,
             status=status,
-            limit=max(200, limit * 8),
+            q=q,
+            limit=max(240, limit * 4),
+            services_hint=services,
         )
+        if not services and spans:
+            services = _list_otel_services(identity, source_id="otlp:traces", fallback_spans=spans)
         grouped: dict[str, list[dict[str, Any]]] = {}
         for sp in spans:
             grouped.setdefault(sp["trace_id"] or "untraced", []).append(sp)
@@ -6848,6 +7036,7 @@ em {{ color: #94a3b8; }}
         avg_dur = round(sum(dur_samples) / len(dur_samples), 2) if dur_samples else 0.0
         return {
             "traces": traces,
+            "services": services,
             "summary": {
                 "total_traces": len(traces),
                 "total_spans": total_spans,
@@ -6863,7 +7052,7 @@ em {{ color: #94a3b8; }}
         identity = _identity(request)
         limit = max(1, min(int(request.query_params.get("limit", 100) or 100), 300))
         scope = request.query_params.get("scope") or None
-        agent_id = request.query_params.get("agent_id") or None
+        agent_id = request.query_params.get("agent_id") or request.query_params.get("service") or None
         step_kind = request.query_params.get("step_kind") or None
         status = request.query_params.get("status") or None
         q = request.query_params.get("q") or None
@@ -6933,14 +7122,23 @@ em {{ color: #94a3b8; }}
         q = (request.query_params.get("q") or "").strip().lower()
 
         def _load_logs() -> dict[str, Any]:
-            rows = cortex.store.iter_memory_rows(
-                exclude_lifecycle=(),
-                source_id="otlp:logs",
-                tenant_id=identity["tenant_id"] if identity else None,
-                include_legacy=_legacy_visible(identity),
-                order="created_desc",
-                limit=limit * 2,
-            )
+            services = _list_otel_services(identity, source_id="otlp:logs")
+            iter_fn = cortex.store.iter_memory_rows
+            log_kw: dict[str, Any] = {
+                "exclude_lifecycle": (),
+                "source_id": "otlp:logs",
+                "tenant_id": identity["tenant_id"] if identity else None,
+                "include_legacy": _legacy_visible(identity),
+                "order": "created_desc",
+                "limit": limit * 2,
+            }
+            if service and _store_supports_kw(iter_fn, "service_name"):
+                log_kw["service_name"] = service
+            if trace_id and _store_supports_kw(iter_fn, "trace_id"):
+                log_kw["trace_id"] = trace_id
+            if q and _store_supports_kw(iter_fn, "metadata_q"):
+                log_kw["metadata_q"] = q
+            rows = iter_fn(**log_kw)
             logs: list[dict[str, Any]] = []
             for row in rows:
                 meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
@@ -6974,7 +7172,9 @@ em {{ color: #94a3b8; }}
                 })
                 if len(logs) >= limit:
                     break
-            return {"logs": logs, "count": len(logs)}
+            if not services and logs:
+                services = _list_otel_services(identity, source_id="otlp:logs", fallback_spans=logs)
+            return {"logs": logs, "count": len(logs), "services": services}
 
         return JSONResponse(await asyncio.to_thread(_load_logs))
 
@@ -8151,7 +8351,6 @@ em {{ color: #94a3b8; }}
         Route("/api/connectors/google-workspace/oauth-exchange", api_connectors_google_oauth_exchange, methods=["POST"]),
         Route("/api/connectors/google-workspace/oauth-url", api_connectors_google_oauth_url, methods=["GET"]),
         Route("/api/connectors/google-workspace/oauth-callback", api_oauth_callback, methods=["GET"]),
-        Route("/auth", api_oauth_callback, methods=["GET"]),
         Route("/api/connectors/google-workspace", api_connectors_google_workspace, methods=["POST"]),
         Route("/api/connectors/pdf/preview", api_connectors_pdf_preview, methods=["GET"]),
         Route("/api/connectors/file/preview", api_connectors_file_preview, methods=["GET"]),
@@ -8280,14 +8479,20 @@ em {{ color: #94a3b8; }}
         Route("/api/ontology/overview", api_ontology_overview, methods=["GET"]),
     ]
 
-    # Mount parallel vNext UI (cortex-ui/dist) at /next without replacing viewer/
+    # Mount Super-Cortex Observatory UI (cortex-ui/dist) as primary UI at /
+    # (legacy single-file viewer is archived under archive/legacy-viewer/).
     _repo_root = Path(__file__).resolve().parent.parent.parent
     _next_candidates: list[Path] = []
     if next_ui_dist:
         _next_candidates.append(Path(next_ui_dist))
-    env_next_dist = os.getenv("SUPER_CORTEX_NEXT_UI_DIST")
-    if env_next_dist:
-        _next_candidates.append(Path(env_next_dist))
+    for _env_key in ("SUPER_CORTEX_UI_DIR", "SUPER_CORTEX_NEXT_UI_DIST"):
+        _env_val = os.getenv(_env_key)
+        if _env_val:
+            _next_candidates.append(Path(_env_val))
+    if viewer_dist:
+        _vd_path = Path(viewer_dist)
+        if (_vd_path / "assets").is_dir():
+            _next_candidates.append(_vd_path)
     _next_candidates.extend([
         _repo_root / "cortex-ui" / "dist",
         Path("/app/cortex-ui-dist"),
@@ -8297,11 +8502,20 @@ em {{ color: #94a3b8; }}
         None,
     )
     if resolved_next_dist is not None:
-        async def api_next_ui_index(request: Request) -> Response:
+        async def api_ui_index(request: Request) -> Response:
             return FileResponse(str(resolved_next_dist / "index.html"))
 
-        async def api_next_ui_spa(request: Request) -> Response:
+        async def api_auth_entry(request: Request) -> Response:
+            # Handle legacy OAuth callback hits on /auth?code=...&state=... or /auth?error=...
+            qp = request.query_params
+            if (qp.get("code") and qp.get("state")) or qp.get("error"):
+                return await api_oauth_callback(request)
+            return FileResponse(str(resolved_next_dist / "index.html"))
+
+        async def api_ui_spa(request: Request) -> Response:
             rel = str(request.path_params.get("path") or "").lstrip("/")
+            if rel.startswith(("api/", "v1/", "cortex-api/", "ws/")):
+                return JSONResponse({"error": "Not found"}, status_code=404)
             if rel:
                 candidate = (resolved_next_dist / rel).resolve()
                 if candidate.is_relative_to(resolved_next_dist) and candidate.is_file():
@@ -8310,18 +8524,22 @@ em {{ color: #94a3b8; }}
 
         assets_dir = resolved_next_dist / "assets"
         if assets_dir.is_dir():
-            routes.append(Mount("/next/assets", StaticFiles(directory=str(assets_dir)), name="cortex-ui-assets"))
-        routes.append(Route("/next", api_next_ui_index, methods=["GET"]))
-        routes.append(Route("/next/{path:path}", api_next_ui_spa, methods=["GET"]))
-
-    # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
-    resolved_dist = Path(viewer_dist) if viewer_dist else (Path(__file__).resolve().parent.parent.parent / "viewer")
-    if not (resolved_dist.exists() and (resolved_dist / "index.html").exists()):
-        fallback_viewer = Path(__file__).resolve().parent.parent.parent / "viewer" / "dist"
-        if fallback_viewer.exists() and (fallback_viewer / "index.html").exists():
-            resolved_dist = fallback_viewer
-    if resolved_dist.exists() and (resolved_dist / "index.html").exists():
-        routes.append(Mount("/", StaticFiles(directory=str(resolved_dist), html=True), name="viewer"))
+            routes.append(Mount("/assets", StaticFiles(directory=str(assets_dir)), name="cortex-ui-root-assets"))
+            routes.append(Mount("/next/assets", StaticFiles(directory=str(assets_dir)), name="cortex-ui-next-assets"))
+        # Backward-compatible /next routes so existing bookmarks/tabs keep working seamlessly
+        routes.append(Route("/auth", api_auth_entry, methods=["GET"]))
+        routes.append(Route("/next", api_ui_index, methods=["GET"]))
+        routes.append(Route("/next/{path:path}", api_ui_spa, methods=["GET"]))
+        routes.append(Route("/", api_ui_index, methods=["GET"]))
+        routes.append(Route("/{path:path}", api_ui_spa, methods=["GET"]))
+    elif viewer_dist:
+        routes.append(Route("/auth", api_oauth_callback, methods=["GET"]))
+        # Explicit opt-in fallback to archived legacy viewer only when passed via --viewer-dist
+        resolved_dist = Path(viewer_dist)
+        if resolved_dist.exists() and (resolved_dist / "index.html").exists():
+            routes.append(Mount("/", StaticFiles(directory=str(resolved_dist), html=True), name="archived-viewer"))
+    else:
+        routes.append(Route("/auth", api_oauth_callback, methods=["GET"]))
 
     # -------------------------------------------------------------------------
     # Hosted default-deny auth middleware
@@ -8555,8 +8773,9 @@ em {{ color: #94a3b8; }}
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins(),
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Api-Key",
+        allow_headers=["Authorization", "Content-Type", "X-Api-Key", "X-CSRF-Token",
                        "Mcp-Session-Id", "MCP-Protocol-Version", "Accept"],
         expose_headers=["Mcp-Session-Id"],
     )
@@ -8569,7 +8788,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Run the Super-Cortex Managed & Studio HTTP Server")
     parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=10000)
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "10000")))
     parser.add_argument("--viewer-dist", default=None)
     parser.add_argument("--next-ui-dist", default=None)
     args = parser.parse_args()
