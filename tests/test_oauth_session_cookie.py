@@ -35,3 +35,41 @@ def test_auth0_session_exchange_sets_cookie_and_signs_in(tmp_path: Path, monkeyp
     assert SESSION_COOKIE_NAME in r.cookies
     me = client.get("/api/managed/me?strict_auth=1")
     assert me.status_code == 200 and me.json()["account"]["email"] == "ada@example.com"
+
+
+def test_oauth_callback_returns_fragment_token_and_cookie(tmp_path: Path, monkeypatch) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setenv("SUPER_CORTEX_OAUTH_STATE_SECRET", "test-oauth-state-secret-0123456789abcdef")
+    claims = {"email": "jacob.v.universe@gmail.com", "sub": "google-oauth2|jacob-1",
+              "email_verified": True, "name": "Jacob"}
+    monkeypatch.setattr(
+        Auth0Verifier,
+        "exchange_code",
+        lambda self, code, *, redirect_uri, code_verifier, expected_nonce="": claims,
+    )
+    client = _client(tmp_path)
+
+    auth = client.get("/api/managed/oauth/google/authorize?json=1&redirect_to=/auth")
+    assert auth.status_code == 200, auth.text
+    state = auth.json()["state"]
+
+    cb = client.get(
+        f"/api/managed/oauth/auth0/callback?code=fake-code&state={state}",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302, cb.text
+    assert SESSION_COOKIE_NAME in cb.cookies
+    parsed = urlparse(cb.headers["location"])
+    assert parse_qs(parsed.query).get("auth0") == ["complete"]
+    frag_token = parse_qs(parsed.fragment).get("token", [""])[0]
+    assert frag_token
+
+    # Verify the fragment token works as a Bearer credential with no cookies.
+    bearer_client = _client(tmp_path)
+    me = bearer_client.get(
+        "/api/managed/me?strict_auth=1",
+        headers={"Authorization": f"Bearer {frag_token}"},
+    )
+    assert me.status_code == 200, me.text
+    assert me.json()["account"]["email"] == "jacob.v.universe@gmail.com"
