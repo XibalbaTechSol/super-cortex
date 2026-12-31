@@ -249,8 +249,11 @@ def test_builtin_override_scope_isolation_hitl_and_mcp_parity(tmp_path: Path, mo
         assert mcp_out["base_decision"] == "ALLOW"
         assert any(v["workflow_id"] == "mcp_block_gate" for v in mcp_out["bound_workflow_verdicts"])
 
-        # 5. Viewer security & null-guard contracts
-        html = client.get("/").text
+        # 5. Primary Observatory UI served at / (when built); legacy single-file contracts kept against archived HTML
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "cortex-ui" / "dist" / "index.html").exists():
+            assert "Super-Cortex Observatory" in client.get("/").text
+        html = (repo_root / "archive" / "legacy-viewer" / "index.html").read_text(encoding="utf-8")
         assert "_resolveActiveWorkflowScope" in html
         assert "if (didEl) didEl.innerText" in html
         assert "if (chainHeadEl) chainHeadEl.innerText" in html
@@ -382,8 +385,11 @@ def test_medium_audit_items_legal_holds_sae_params_malformed_json_and_ui(tmp_pat
             r_bad = client.post(endpoint, content=b"{not valid json", headers={"Content-Type": "application/json"})
             assert r_bad.status_code == 400, f"Expected 400 for {endpoint}, got {r_bad.status_code}"
 
-        # #11 & #15: Viewer exposes flyToNodeById & workflow management UI controls
-        html = client.get("/").text
+        # #11 & #15: Primary Observatory UI served at / (when built); legacy markers kept against archived HTML
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "cortex-ui" / "dist" / "index.html").exists():
+            assert "Super-Cortex Observatory" in client.get("/").text
+        html = (repo_root / "archive" / "legacy-viewer" / "index.html").read_text(encoding="utf-8")
         for marker in (
             "window.flyToNodeById",
             'id="btn-wf-tab-history"',

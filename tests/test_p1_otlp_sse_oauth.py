@@ -441,8 +441,9 @@ def test_viewer_signin_has_no_prefilled_or_quick_fill_login():
     chips, or a one-click local-operator login."""
     from pathlib import Path
 
-    viewer = (Path(__file__).resolve().parents[1] / "viewer" / "index.html").read_text(
+    root = Path(__file__).resolve().parents[1]
+    auth_ui = (root / "cortex-ui" / "src" / "components" / "AuthGate.tsx").read_text(
         encoding="utf-8", errors="ignore")
     for forbidden in ("quickFillAuth", "connectLocalOperatorQuick",
                       "auth-quick-fill-chips", "Quick fill:", "local-connect"):
-        assert forbidden not in viewer
+        assert forbidden not in auth_ui

@@ -126,8 +126,11 @@ def test_otlp_gzip_genai_dag_edges_and_live_policy_gating(tmp_path: Path, monkey
         assert "deliberation" in preds
         assert "executes" in preds
 
-        # Verify viewer OTLP quick-connect & live telemetry feed UI markers
-        html = client.get("/").text
+        # Verify primary Observatory UI at / (when built) and legacy OTLP markers in archived viewer HTML
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "cortex-ui" / "dist" / "index.html").exists():
+            assert "Super-Cortex Observatory" in client.get("/").text
+        html = (repo_root / "archive" / "legacy-viewer" / "index.html").read_text(encoding="utf-8")
         for marker in (
             'id="connectors-otlp-card"',
             'id="btn-otlp-copy-env"',

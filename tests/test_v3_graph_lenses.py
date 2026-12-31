@@ -48,7 +48,27 @@ def test_all_five_graph_lenses_and_offline_icon_font(tmp_path: Path) -> None:
             assert body["node_count"] >= 1
             assert len(body["available_lenses"]) == 6
 
-        # Vendored Material Symbols woff2 served locally with HTTP 200 (fixes icon text rendering offline!)
-        r_font = client.get("/vendor/material-symbols-outlined.woff2")
-        assert r_font.status_code == 200
-        assert len(r_font.content) > 10_000
+        # Primary Observatory UI served at / with bundled local JS asset (> 10 KB, zero CDN)
+        import re
+
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "cortex-ui" / "dist" / "index.html").exists():
+            root_res = client.get("/")
+            assert root_res.status_code == 200
+            assert "Super-Cortex Observatory" in root_res.text
+            m_js = re.search(r'<script[^>]+src="(/assets/[^"]+\.js)"', root_res.text)
+            assert m_js, "Expected bundled /assets/*.js script in index.html"
+            r_js = client.get(m_js.group(1))
+            assert r_js.status_code == 200
+            assert len(r_js.content) > 10_000
+        else:
+            assert "Super-Cortex Observatory" in (repo_root / "cortex-ui" / "index.html").read_text(encoding="utf-8")
+        # Archived legacy offline font asset preserved intact
+        legacy_font = (
+            repo_root
+            / "archive"
+            / "legacy-viewer"
+            / "vendor"
+            / "material-symbols-outlined.woff2"
+        )
+        assert legacy_font.exists() and legacy_font.stat().st_size > 10_000

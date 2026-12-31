@@ -21,6 +21,7 @@ namespace and read across the context's namespaces.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -64,6 +65,8 @@ from ..session_views import chronological_actions, empty_rebuild
 from ..session_views import rebuild_session as rebuild_session_view
 from .provenance import ProvenanceRepository, canonical_json
 from .tenancy import TenantContext
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 VISIBILITY_DEFAULT = "private"
@@ -110,6 +113,7 @@ class MongoStore:
         self._providers = db["providers"]
         self._tenants = db["tenants"]
         self._tenant_keys = db["tenant_keys"]
+        self._spans = db["spans"]
         # None = derive from the environment (secrets_at_rest.hosted_mode), like
         # ProvenanceStore. The local fallback key lives next to the SQLite one
         # unless a path is given.
@@ -482,12 +486,27 @@ class MongoStore:
     def count_memories_by_agent(self) -> dict[str, int]:
         """Count memories by ``metadata.agent_id`` over the full collection.
 
-        Aggregation instead of a ``list_memories`` slice: callers counting per
-        agent must not miss agents whose memories fall outside an arbitrary
-        newest-N window, and summary rows flatten ``agent_id`` (no nested
-        ``metadata`` dict to read it from).
+        Uses a server-side ``$match`` -> ``$group`` aggregation pipeline so
+        full documents are never transferred over Atlas TLS.
         """
         counts: dict[str, int] = {}
+        try:
+            pipeline = [
+                {"$match": self._ctx.scope_filter()},
+                {
+                    "$group": {
+                        "_id": {"$ifNull": ["$metadata.agent_id", "$agent_id"]},
+                        "count": {"$sum": 1},
+                    }
+                },
+            ]
+            for row in self._memories.aggregate(pipeline):
+                agent = str(row.get("_id") or "")
+                if agent:
+                    counts[agent] = int(row.get("count") or 0)
+            return counts
+        except AttributeError:
+            pass
         cursor = self._memories.find(
             self._ctx.scope_filter(), {"_id": 0, "metadata": 1, "agent_id": 1}
         )
@@ -935,9 +954,60 @@ class MongoStore:
         return chronological_actions(cursor)
 
     def get_session_distribution(self) -> list[dict[str, Any]]:
-        """Per-session aggregates, newest session first, like SQLite."""
+        """Per-session aggregates, newest session first, like SQLite.
+
+        Uses a single projected query in insertion order so ``merkle_root`` is
+        computed in-memory without N+1 ``session_merkle_root`` round-trips or
+        transferring full prompt/response/thinking text bodies over Atlas TLS.
+        """
         groups: dict[str, dict[str, Any]] = {}
-        for document in self._exchanges.find(self._ctx.scope_filter(), {"_id": 0}):
+        try:
+            pipeline = [
+                {"$match": self._ctx.scope_filter()},
+                {"$sort": {"_id": 1}},
+                {
+                    "$project": {
+                        "_id": 0,
+                        "session_id": 1,
+                        "created_at": 1,
+                        "scope_id": 1,
+                        "agent_id": 1,
+                        "turn_hash": 1,
+                        "tool_count": {"$size": {"$ifNull": ["$tool_calls", []]}},
+                        "has_thought": {
+                            "$gt": [
+                                {
+                                    "$strLenCP": {
+                                        "$trim": {"input": {"$ifNull": ["$thinking_text", ""]}}
+                                    }
+                                },
+                                0,
+                            ]
+                        },
+                    }
+                },
+            ]
+            docs = list(self._exchanges.aggregate(pipeline))
+            used_agg = True
+        except Exception:  # noqa: BLE001
+            docs = list(
+                self._exchanges.find(
+                    self._ctx.scope_filter(),
+                    {
+                        "_id": 0,
+                        "session_id": 1,
+                        "created_at": 1,
+                        "scope_id": 1,
+                        "agent_id": 1,
+                        "turn_hash": 1,
+                        "tool_calls.name": 1,
+                        "thinking_text": 1,
+                    },
+                ).sort([("_id", 1)])
+            )
+            used_agg = False
+
+        for document in docs:
             sid = document["session_id"]
             group = groups.get(sid)
             if group is None:
@@ -950,14 +1020,23 @@ class MongoStore:
                     "thought_count": 0,
                     "scope_id": None,
                     "agent_id": None,
+                    "leaves": [],
                 }
             group["start_time"] = min(group["start_time"], document["created_at"])
             group["end_time"] = max(group["end_time"], document["created_at"])
             group["turn_count"] += 1
-            tools = document.get("tool_calls") or []
-            group["tool_count"] += canonical_json(tools).count('"name"')
-            if (document.get("thinking_text") or "").strip():
-                group["thought_count"] += 1
+            th = document.get("turn_hash")
+            if th:
+                group["leaves"].append(th)
+            if used_agg:
+                group["tool_count"] += int(document.get("tool_count") or 0)
+                if document.get("has_thought"):
+                    group["thought_count"] += 1
+            else:
+                tools = document.get("tool_calls") or []
+                group["tool_count"] += canonical_json(tools).count('"name"')
+                if (document.get("thinking_text") or "").strip():
+                    group["thought_count"] += 1
             scope = document.get("scope_id")
             if scope is not None and (group["scope_id"] is None or scope > group["scope_id"]):
                 group["scope_id"] = scope
@@ -978,6 +1057,7 @@ class MongoStore:
             scope_id = group["scope_id"] or (
                 f"agent:{agent_id}" if agent_id != "shared" else "shared"
             )
+            leaves = group["leaves"]
             sessions.append({
                 "session_id": sid,
                 "agent_id": agent_id,
@@ -987,7 +1067,7 @@ class MongoStore:
                 "turn_count": group["turn_count"],
                 "tool_execution_count": group["tool_count"],
                 "thought_count": group["thought_count"],
-                "merkle_root": self.session_merkle_root(sid),
+                "merkle_root": compute_merkle_root(leaves) if leaves else GENESIS_HASH,
             })
         return sessions
 
@@ -1653,8 +1733,17 @@ class MongoStore:
         "epistemic_class": "epistemic_class",
         "memory_type": "memory_type",
         "lifecycle_status": "lifecycle_status",
+        "visibility": "visibility",
         "content_hash": "content_hash",
         "namespace": "namespace_id",
+        "tenant_id": "tenant_id",
+        "supersedes_id": "supersedes_id",
+        "salience": "salience",
+        "reinforcement_count": "reinforcement_count",
+        "valid_from": "valid_from",
+        "valid_until": "valid_until",
+        "tx_from": "tx_from",
+        "tx_to": "tx_to",
         "metadata": "metadata",
         "created_at": "created_at",
         "updated_at": "updated_at",
@@ -1669,6 +1758,9 @@ class MongoStore:
         tenant_id: str | None = None,
         include_legacy: bool = False,
         text_any_of: tuple[str, ...] | None = None,
+        service_name: str | None = None,
+        trace_id: str | None = None,
+        metadata_q: str | None = None,
         order: str = "created_desc",
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -1678,6 +1770,35 @@ class MongoStore:
             conditions.append({"lifecycle_status": {"$nin": list(exclude_lifecycle)}})
         if source_id:
             conditions.append({"source_id": source_id})
+        if service_name:
+            svc_clean = str(service_name).strip()
+            if svc_clean:
+                svc_rx = {"$regex": rf"^{re.escape(svc_clean)}$", "$options": "i"}
+                conditions.append({
+                    "$or": [
+                        {"metadata.service_name": svc_rx},
+                        {"metadata.agent_id": svc_rx},
+                    ]
+                })
+        if trace_id:
+            tid_clean = str(trace_id).strip()
+            if tid_clean:
+                conditions.append({
+                    "metadata.trace_id": {"$regex": rf"^{re.escape(tid_clean)}$", "$options": "i"}
+                })
+        if metadata_q:
+            q_clean = str(metadata_q).strip()
+            if q_clean:
+                q_rx = {"$regex": re.escape(q_clean), "$options": "i"}
+                conditions.append({
+                    "$or": [
+                        {"text": q_rx},
+                        {"metadata.span_name": q_rx},
+                        {"metadata.title": q_rx},
+                        {"metadata.service_name": q_rx},
+                        {"metadata.trace_id": q_rx},
+                    ]
+                })
         if scope:
             if scope == "shared":
                 conditions.append({
@@ -1711,7 +1832,9 @@ class MongoStore:
                 ]
             })
         query = self._ctx.query_filter({"$and": conditions} if conditions else None)
-        cursor = self._memories.find(query, {"_id": 0}).sort(
+        proj = {field: 1 for field in self._MEMORY_ROW_FIELDS.values()}
+        proj["_id"] = 0
+        cursor = self._memories.find(query, proj).batch_size(250).sort(
             {
                 "created_desc": [("created_at", -1)],
                 "created_asc": [("created_at", 1), ("memory_id", 1)],
@@ -1989,3 +2112,265 @@ class MongoStore:
         """
         result = self._memories.delete_one(self._ctx.query_filter({"memory_id": memory_id}))
         return result.deleted_count > 0
+
+    # -- v0.7 telemetry spans & ontology collections ----------------------------------------
+
+    _VALID_STEP_KINDS = frozenset({
+        "llm", "tool", "memory", "guardrail", "policy", "a2a", "graph", "human_review"
+    })
+    _VALID_SPAN_STATUSES = frozenset({"ok", "error", "unset"})
+
+    @staticmethod
+    def _normalize_hex_id(raw: Any, *, length: int) -> str:
+        """Normalize arbitrary trace/span identifiers to exact lowercase hex length."""
+        text = str(raw or "").strip().lower()
+        if re.fullmatch(rf"[0-9a-f]{{{length}}}", text):
+            return text
+        if not text:
+            return hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:length]
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:length]
+
+    def _normalize_span_record(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """Normalize a scrubbed OTel telemetry span document for MongoDB ``spans``."""
+        now = utc_now_iso()
+        raw_step = str(doc.get("step_kind") or "graph").strip().lower()
+        step_kind = raw_step if raw_step in self._VALID_STEP_KINDS else "graph"
+        raw_status = str(doc.get("status") or "unset").strip().lower()
+        status = raw_status if raw_status in self._VALID_SPAN_STATUSES else "unset"
+        start_time = str(doc.get("start_time") or now).strip()
+        if len(start_time) < 20:
+            start_time = now
+        end_time_raw = doc.get("end_time")
+        end_time = str(end_time_raw).strip() if end_time_raw else None
+        if end_time is not None and len(end_time) < 20:
+            end_time = None
+        parent_raw = str(doc.get("parent_span_id") or "").strip()
+        parent_span_id = self._normalize_hex_id(parent_raw, length=16) if parent_raw else None
+        trace_id = self._normalize_hex_id(doc.get("trace_id"), length=32)
+        span_id = self._normalize_hex_id(doc.get("span_id"), length=16)
+        raw_ns = str(doc.get("namespace_id") or self._default_namespace).strip()
+        namespace_id = (
+            raw_ns if raw_ns in self._ctx.namespace_ids else self._default_namespace
+        )
+        tenant_id = str(doc.get("tenant_id") or self._ctx.tenant_id).strip()
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "tenant_id": tenant_id,
+            "namespace_id": namespace_id,
+            "trace_id": trace_id,
+            "span_id": span_id,
+            "parent_span_id": parent_span_id,
+            "session_id": str(doc["session_id"]) if doc.get("session_id") else None,
+            "run_id": str(doc["run_id"]) if doc.get("run_id") else None,
+            "agent_id": str(doc["agent_id"]) if doc.get("agent_id") else None,
+            "step_kind": step_kind,
+            "name": str(doc.get("name") or "unnamed_span"),
+            "start_time": start_time,
+            "end_time": end_time,
+            "status": status,
+            "attributes": dict(doc.get("attributes") or {}),
+            "created_at": str(doc.get("created_at") or now),
+            "updated_at": now,
+        }
+
+    def insert_span(self, doc: dict[str, Any]) -> dict[str, Any] | None:
+        """Upsert one scrubbed OTel telemetry span into MongoDB ``spans``.
+
+        Honors the ``spans`` ``$jsonSchema`` validator (32-hex ``trace_id``,
+        16-hex ``span_id``, v0.7 ``xb:StepKind`` enum, ISO-8601 ``start_time``).
+        Never conflates ``xb:OtelSpan`` with signed ``xb:ExecutionSpan``.
+        """
+        record = self._normalize_span_record(doc)
+        try:
+            self._spans.replace_one(
+                {
+                    "tenant_id": record["tenant_id"],
+                    "trace_id": record["trace_id"],
+                    "span_id": record["span_id"],
+                },
+                record,
+                upsert=True,
+            )
+            return {k: v for k, v in record.items() if k != "_id"}
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Span insert skipped for trace=%s span=%s: %s", record["trace_id"], record["span_id"], exc)
+            return None
+
+    def insert_spans_batch(self, docs: list[dict[str, Any]]) -> int:
+        """Upsert many scrubbed OTel spans in a single MongoDB bulk_write round-trip."""
+        if not docs:
+            return 0
+        from pymongo import ReplaceOne
+
+        ops = []
+        for doc in docs:
+            record = self._normalize_span_record(doc)
+            ops.append(
+                ReplaceOne(
+                    {
+                        "tenant_id": record["tenant_id"],
+                        "trace_id": record["trace_id"],
+                        "span_id": record["span_id"],
+                    },
+                    record,
+                    upsert=True,
+                )
+            )
+        try:
+            res = self._spans.bulk_write(ops, ordered=False)
+            return int((res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Span bulk_write skipped (%d docs): %s", len(ops), exc)
+            return 0
+
+    def list_spans(
+        self,
+        *,
+        trace_id: str | None = None,
+        agent_id: str | None = None,
+        step_kind: str | None = None,
+        status: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Read tenant-scoped OTel telemetry spans sorted newest-first."""
+        if int(limit) <= 0:
+            return []
+        extra: dict[str, Any] = {}
+        if trace_id:
+            extra["trace_id"] = str(trace_id).strip().lower()
+        if agent_id:
+            aid_clean = str(agent_id).strip()
+            aid_rx = {"$regex": rf"^{re.escape(aid_clean)}$", "$options": "i"}
+            extra["$or"] = [
+                {"agent_id": aid_rx},
+                {"attributes.cortex.service_name": aid_rx},
+            ]
+        if step_kind:
+            extra["step_kind"] = str(step_kind).strip().lower()
+        if status:
+            extra["status"] = str(status).strip().lower()
+        try:
+            cursor = (
+                self._spans.find(self._ctx.query_filter(extra or None), {"_id": 0})
+                .sort([("start_time", -1), ("_id", -1)])
+                .limit(int(limit))
+            )
+            return list(cursor)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Span query failed: %s", exc)
+            return []
+
+    def list_otel_services(
+        self,
+        *,
+        source_id: str = "otlp:traces",
+        tenant_id: str | None = None,
+        include_legacy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Aggregate distinct OTel services with counts and latest timestamps."""
+        merged: dict[str, dict[str, Any]] = {}
+
+        def _record(name: Any, count: int, latest_at: Any) -> None:
+            svc = str(name or "").strip()
+            if not svc:
+                return
+            ts = str(latest_at or "")
+            cur = merged.get(svc)
+            if cur is None:
+                merged[svc] = {"service_name": svc, "span_count": int(count), "latest_at": ts}
+            else:
+                cur["span_count"] = int(cur["span_count"]) + int(count)
+                if ts > cur["latest_at"]:
+                    cur["latest_at"] = ts
+
+        conditions: list[dict[str, Any]] = [{"source_id": source_id}]
+        if tenant_id:
+            if include_legacy:
+                conditions.append({
+                    "$or": [
+                        {"metadata.tenant_id": tenant_id},
+                        {"metadata.tenant_id": {"$exists": False}},
+                        {"metadata.tenant_id": None},
+                    ]
+                })
+            else:
+                conditions.append({"metadata.tenant_id": tenant_id})
+        mem_match = self._ctx.query_filter({"$and": conditions})
+        try:
+            for row in self._memories.aggregate([
+                {"$match": mem_match},
+                {
+                    "$group": {
+                        "_id": {
+                            "$ifNull": [
+                                "$metadata.service_name",
+                                {"$ifNull": ["$metadata.agent_id", "otlp-service"]},
+                            ]
+                        },
+                        "span_count": {"$sum": 1},
+                        "latest_at": {"$max": "$created_at"},
+                    }
+                },
+            ]):
+                _record(row.get("_id"), int(row.get("span_count") or 0), row.get("latest_at"))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("OTel service aggregation on memories failed: %s", exc)
+
+        if source_id == "otlp:traces":
+            try:
+                for row in self._spans.aggregate([
+                    {"$match": self._ctx.query_filter(None)},
+                    {
+                        "$group": {
+                            "_id": {
+                                "$ifNull": [
+                                    "$attributes.cortex.service_name",
+                                    {"$ifNull": ["$agent_id", "otlp-service"]},
+                                ]
+                            },
+                            "span_count": {"$sum": 1},
+                            "latest_at": {"$max": "$start_time"},
+                        }
+                    },
+                ]):
+                    _record(row.get("_id"), int(row.get("span_count") or 0), row.get("latest_at"))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("OTel service aggregation on spans failed: %s", exc)
+
+        out = list(merged.values())
+        out.sort(key=lambda item: item.get("latest_at") or "", reverse=True)
+        return out
+
+    def list_v7_ontology_collections(self) -> dict[str, list[dict[str, Any]]]:
+        """Fail-soft read of v0.7 ontology collections scoped by tenant where applicable."""
+        collection_names = (
+            "namespaces",
+            "memory_shares",
+            "publication_records",
+            "agents",
+            "fleet_memberships",
+            "agent_identities",
+            "authority_grants",
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        tenant_id = self._ctx.tenant_id
+        for name in collection_names:
+            try:
+                coll = self._db[name]
+                if name == "agents":
+                    filt: dict[str, Any] = {}
+                elif name == "memory_shares":
+                    filt = {
+                        "$or": [
+                            {"tenant_id": tenant_id},
+                            {"from_tenant_id": tenant_id},
+                            {"recipient_id": tenant_id},
+                        ]
+                    }
+                else:
+                    filt = {"tenant_id": tenant_id}
+                out[name] = list(coll.find(filt, {"_id": 0}).limit(500))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("v0.7 collection read skipped for %s: %s", name, exc)
+                out[name] = []
+        return out

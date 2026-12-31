@@ -18,7 +18,7 @@ import httpx
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -105,7 +105,9 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:4174", "http://localhost:4174",
     "http://127.0.0.1:5173", "http://localhost:5173",
+    "http://127.0.0.1:5175", "http://localhost:5175",
     "http://127.0.0.1:10000", "http://localhost:10000",
+    "http://127.0.0.1:10055", "http://localhost:10055",
 ]
 
 
@@ -125,13 +127,56 @@ def _enqueue_bounded(queue: asyncio.Queue, payload: str) -> None:
             pass  # drop newest rather than block
 
 
+def _origin_of(raw_url: str) -> str:
+    from urllib.parse import urlparse
+
+    cand = (raw_url or "").strip()
+    if not cand or cand == "*":
+        return ""
+    parsed = urlparse(cand)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}".lower()
+    return ""
+
+
 def _cors_origins() -> list[str]:
-    """Allowed CORS origins: SUPER_CORTEX_CORS_ORIGINS (comma-separated)
-    overrides the localhost-only defaults. Never defaults to "*"."""
+    """Allowed CORS origins for credentialed browser requests (never '*')."""
     raw = os.getenv("SUPER_CORTEX_CORS_ORIGINS", "").strip()
+    origins: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        o = _origin_of(val)
+        if o and o not in seen:
+            seen.add(o)
+            origins.append(o)
+
     if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
-    return list(_DEFAULT_CORS_ORIGINS)
+        for item in raw.split(","):
+            _add(item)
+    else:
+        for item in _DEFAULT_CORS_ORIGINS:
+            _add(item)
+    for env_name in ("SUPER_CORTEX_OAUTH_REDIRECT_ORIGINS", "SUPER_CORTEX_UI_ORIGIN", "CORTEX_MANAGED_PUBLIC_URL"):
+        for item in os.getenv(env_name, "").split(","):
+            _add(item)
+    return origins
+
+
+def _cookie_samesite_and_secure(public_url: str) -> tuple[str, bool]:
+    """Compute session cookie SameSite + Secure flags.
+
+    Defaults to ``lax``. When a separate Render Static Site talks to the
+    backend cross-origin over HTTPS, set ``SUPER_CORTEX_COOKIE_SAMESITE=none``.
+    Browsers require ``Secure`` whenever ``SameSite=None``.
+    """
+    is_https = (public_url or "").strip().lower().startswith("https:")
+    raw = os.getenv("SUPER_CORTEX_COOKIE_SAMESITE", "lax").strip().lower()
+    if raw == "none" and is_https:
+        return "none", True
+    if raw == "strict":
+        return "strict", is_https
+    return "lax", is_https
 
 
 def create_app(
@@ -139,6 +184,7 @@ def create_app(
     managed_config: ManagedConfig | None = None,
     viewer_dist: Path | str | None = None,
     stripe_gateway: Any = None,
+    next_ui_dist: Path | str | None = None,
 ) -> Starlette:
     cfg = config or SuperCortexConfig()
     m_cfg = managed_config or ManagedConfig.from_env(default_home=cfg.db_path.parent)
@@ -237,13 +283,14 @@ def create_app(
 
     def _attach_session_cookie(response: Any, token: str) -> None:
         """The one place a first-party session cookie is issued (password, local, OAuth)."""
+        samesite, secure = _cookie_samesite_and_secure(m_cfg.public_url)
         response.set_cookie(
             SESSION_COOKIE_NAME,
             token,
             max_age=SESSION_TTL_HOURS * 3600,
             httponly=True,
-            secure=m_cfg.public_url.startswith("https:"),
-            samesite="lax",
+            secure=secure,
+            samesite=samesite,
             path="/",
         )
 
@@ -269,43 +316,77 @@ def create_app(
             return
         if _payload_tenant_mismatch(data, resolved):
             return
+        if event_type in {"memory_created", "memory_deleted", "relations_updated", "thought_recorded", "otlp_telemetry"}:
+            _graph_v4_cache.clear()
+            _status_cache.clear()
+            if event_type != "otlp_telemetry":
+                _chain_cache["val"] = None
+                _agents_cache.clear()
         payload = json.dumps({"type": event_type, "data": data}, default=str)
         for q in list(subscribers.get(resolved, ())):
             _enqueue_bounded(q, payload)
 
+    _chain_cache: dict[str, Any] = {"ts": 0.0, "val": None}
+    _agents_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+    _graph_v4_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+    _status_cache: dict[str | None, tuple[float, dict[str, Any]]] = {}
+
+    def _cached_verify_chain(ttl_s: float = 30.0) -> dict[str, Any]:
+        now = time.monotonic()
+        if _chain_cache["val"] is not None and (now - _chain_cache["ts"]) < ttl_s:
+            return _chain_cache["val"]
+        val = cortex.verify_chain()
+        _chain_cache["ts"] = now
+        _chain_cache["val"] = val
+        return val
+
     async def api_status(request: Request) -> JSONResponse:
-        alive = await cortex.client.ping()
-        chain = cortex.verify_chain()
-        scopes = cortex.list_scopes()
-        agents = cortex.list_agents()
-        sessions = cortex.get_session_distribution()
         identity = _identity(request)
-        if identity:
-            m_cnt = cortex.store.count_memories(
-                lifecycle_status="active",
-                tenant_id=identity["tenant_id"],
-                include_legacy=_legacy_visible(identity),
-            )
-        else:
-            m_cnt = cortex.store.count_memories(lifecycle_status="active")
-        e_cnt = cortex.store.count_entities()
-        r_cnt = cortex.store.count_relations()
-        return JSONResponse({
-            "status": "online",
-            "supermemory_local_alive": alive,
-            "supermemory_url": cfg.supermemory_url,
-            "chain_valid": chain.get("valid", False),
-            "event_count": chain.get("event_count", 0),
-            "head_hash": chain.get("head_hash"),
-            "actor_did": cfg.actor_did,
-            "scope_count": len(scopes),
-            "agent_count": len(agents),
-            "profile_id": (identity or {}).get("tenant_id", "tenant_xibalba_core"),
-            "memories": int(m_cnt),
-            "sessions": len(sessions),
-            "entities": int(e_cnt),
-            "relations": int(r_cnt),
-        })
+        t_key = identity["tenant_id"] if identity else None
+        now_m = time.monotonic()
+        cached_st = _status_cache.get(t_key)
+        if cached_st is not None and (now_m - cached_st[0]) < 15.0:
+            return JSONResponse(cached_st[1])
+        try:
+            alive = await asyncio.wait_for(cortex.client.ping(), timeout=0.6)
+        except Exception:
+            alive = False
+
+        def _load_status() -> dict[str, Any]:
+            chain = _cached_verify_chain()
+            scopes = cortex.list_scopes()
+            agents = cortex.list_agents()
+            sessions = cortex.get_session_distribution()
+            if identity:
+                m_cnt = cortex.store.count_memories(
+                    lifecycle_status="active",
+                    tenant_id=identity["tenant_id"],
+                    include_legacy=_legacy_visible(identity),
+                )
+            else:
+                m_cnt = cortex.store.count_memories(lifecycle_status="active")
+            e_cnt = cortex.store.count_entities()
+            r_cnt = cortex.store.count_relations()
+            return {
+                "status": "online",
+                "supermemory_local_alive": alive,
+                "supermemory_url": cfg.supermemory_url,
+                "chain_valid": chain.get("valid", False),
+                "event_count": chain.get("event_count", 0),
+                "head_hash": chain.get("head_hash"),
+                "actor_did": cfg.actor_did,
+                "scope_count": len(scopes),
+                "agent_count": len(agents),
+                "profile_id": (identity or {}).get("tenant_id", "tenant_xibalba_core"),
+                "memories": int(m_cnt),
+                "sessions": len(sessions),
+                "entities": int(e_cnt),
+                "relations": int(r_cnt),
+            }
+
+        payload = await asyncio.to_thread(_load_status)
+        _status_cache[t_key] = (time.monotonic(), payload)
+        return JSONResponse(payload)
 
     async def api_scopes(request: Request) -> JSONResponse:
         if request.method == "GET":
@@ -2477,13 +2558,17 @@ def create_app(
         from super_cortex.data_science import extract_graph_components
         scope = request.query_params.get("scope", "all")
         metric = request.query_params.get("metric", "pagerank").lower()
-        nodes, edges = extract_graph_components(cortex.store, scope=scope)
-        if metric == "betweenness":
-            scores = compute_betweenness_centrality(nodes, edges)
-        elif metric == "degree":
-            scores = compute_degree_centrality(nodes, edges)
-        else:
-            scores = compute_pagerank(nodes, edges)
+
+        def _compute():
+            nodes, edges = extract_graph_components(cortex.store, scope=scope)
+            if metric == "betweenness":
+                return compute_betweenness_centrality(nodes, edges)
+            elif metric == "degree":
+                return compute_degree_centrality(nodes, edges)
+            else:
+                return compute_pagerank(nodes, edges)
+
+        scores = await asyncio.to_thread(_compute)
         return JSONResponse({"metric": metric, "scores": scores, "count": len(scores)})
 
     async def api_analytics_spectral(request: Request) -> JSONResponse:
@@ -2491,8 +2576,12 @@ def create_app(
         from super_cortex.analytics import compute_spectral_properties
         from super_cortex.data_science import extract_graph_components
         scope = request.query_params.get("scope", "all")
-        nodes, edges = extract_graph_components(cortex.store, scope=scope)
-        res = compute_spectral_properties(nodes, edges)
+
+        def _compute():
+            nodes, edges = extract_graph_components(cortex.store, scope=scope)
+            return compute_spectral_properties(nodes, edges)
+
+        res = await asyncio.to_thread(_compute)
         return JSONResponse(res)
 
     async def api_export_trajectories(request: Request) -> Response:
@@ -3817,18 +3906,51 @@ em {{ color: #94a3b8; }}
         return JSONResponse({"error": "Memory not found"}, status_code=404)
 
     async def api_settings(request: Request) -> JSONResponse:
+        settings_file = cfg.db_path.parent / "cortex_settings.json"
+        defaults: dict[str, Any] = {
+            "supermemory_url": cfg.supermemory_url,
+            "supermemory_api_key_configured": bool(cfg.supermemory_api_key),
+            "db_path": str(cfg.db_path),
+            "default_namespace": cfg.default_namespace,
+            "actor_did": cfg.actor_did,
+            "embedding_dimension": 768,
+            "embedding_model": "Xenova/bge-base-en-v1.5",
+        }
+        saved: dict[str, Any] = {}
+        if settings_file.exists():
+            try:
+                raw = json.loads(settings_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    saved = raw
+            except Exception as exc:
+                logger.warning("Failed to parse cortex_settings.json: %s", exc)
         if request.method == "GET":
-            return JSONResponse({
-                "supermemory_url": cfg.supermemory_url,
-                "supermemory_api_key_configured": bool(cfg.supermemory_api_key),
-                "db_path": str(cfg.db_path),
-                "default_namespace": cfg.default_namespace,
-                "actor_did": cfg.actor_did,
-                "embedding_dimension": 768,
-                "embedding_model": "Xenova/bge-base-en-v1.5",
-            })
+            return JSONResponse({**defaults, **saved})
         body = await request.json()
-        return JSONResponse({"status": "updated", "settings": body})
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "JSON object required"}, status_code=400)
+        allowed = {
+            "supermemory_url",
+            "default_namespace",
+            "actor_did",
+            "embedding_dimension",
+            "embedding_model",
+            "telemetry_enabled",
+            "auto_extract_sop",
+            "auto_classify_para",
+            "retention_days",
+        }
+        merged = dict(saved)
+        for k, v in body.items():
+            if k in allowed:
+                merged[k] = v
+        try:
+            settings_file.parent.mkdir(parents=True, exist_ok=True)
+            settings_file.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logger.error("Failed to persist cortex_settings.json: %s", exc)
+            return JSONResponse({"error": "Failed to persist settings"}, status_code=500)
+        return JSONResponse({"status": "updated", "settings": {**defaults, **merged}})
 
     async def api_context_inject(request: Request) -> JSONResponse:
         """Assembles deterministic prompt-ready context (invariants, rules, SOP triples, scope bounds) in < 15ms."""
@@ -4569,13 +4691,14 @@ em {{ color: #94a3b8; }}
         raw_tok = _extract_session_token(request)
         if raw_tok:
             managed.revoke_session(raw_tok)
+        samesite, secure = _cookie_samesite_and_secure(m_cfg.public_url)
         response = JSONResponse({"ok": True})
         response.delete_cookie(
             SESSION_COOKIE_NAME,
             path="/",
-            secure=m_cfg.public_url.startswith("https:"),
+            secure=secure,
             httponly=True,
-            samesite="lax",
+            samesite=samesite,
         )
         return response
 
@@ -4588,6 +4711,7 @@ em {{ color: #94a3b8; }}
             pub_acc = managed._public_account(account)
             return JSONResponse({
                 "authenticated": True,
+                "require_auth": bool(m_cfg.require_auth),
                 "account": pub_acc,
                 "tenant_id": tenant["id"],
                 "entitlement": entitlement,
@@ -4599,6 +4723,7 @@ em {{ color: #94a3b8; }}
         except PermissionError:
             return JSONResponse({
                 "authenticated": False,
+                "require_auth": bool(m_cfg.require_auth),
                 "account": None,
                 "billing_configured": m_cfg.billing_ready,
             })
@@ -4627,11 +4752,30 @@ em {{ color: #94a3b8; }}
             return JSONResponse({"error": str(exc)}, status_code=401)
 
     async def api_managed_oauth_providers(request: Request) -> JSONResponse:
-        provs = managed.configured_oauth_providers()
-        ids = {p["id"] for p in provs}
+        raw_provs = managed.configured_oauth_providers()
+        provs: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for p in raw_provs:
+            pid = str(p.get("id") or "").strip().lower()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            provs.append({
+                **p,
+                "id": pid,
+                "authorize_url": p.get("authorize_url") or f"/api/managed/oauth/{pid}/authorize",
+            })
+        if auth0_verifier.configured and "auth0" not in seen_ids:
+            provs.append({
+                "id": "auth0",
+                "name": "Email (Auth0)",
+                "broker": "auth0",
+                "authorize_url": "/api/managed/oauth/auth0/authorize",
+            })
+            seen_ids.add("auth0")
         return JSONResponse({
-            "google": "google" in ids or auth0_verifier.configured,
-            "github": "github" in ids or auth0_verifier.configured,
+            "google": "google" in seen_ids or auth0_verifier.configured,
+            "github": "github" in seen_ids or auth0_verifier.configured,
             "auth0": auth0_verifier.configured,
             "providers": provs,
         })
@@ -4945,12 +5089,17 @@ em {{ color: #94a3b8; }}
         _attach_session_cookie(resp, result["session"]["token"])
         return resp
 
-    def _post_login_redirect(redirect_to: str) -> str:
-        from urllib.parse import urlparse
+    def _append_query_flag(target_url: str, key: str, value: str) -> str:
+        from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-        if urlparse(redirect_to).path in {"", "/"} and "#" not in redirect_to:
-            return redirect_to.rstrip("/") + "/#console"
-        return redirect_to
+        parsed = urlparse(target_url)
+        q_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != key]
+        q_pairs.append((key, value))
+        return urlunparse(parsed._replace(query=urlencode(q_pairs)))
+
+    def _post_login_redirect(redirect_to: str) -> str:
+        target = redirect_to or f"{managed.config.public_url.rstrip('/')}/auth"
+        return _append_query_flag(target, "auth0", "complete")
 
     async def api_oauth_authorize(request: Request) -> JSONResponse | RedirectResponse:
         # "auth0" (alias "email") selects Universal Login with no connection
@@ -5137,17 +5286,40 @@ em {{ color: #94a3b8; }}
 
     async def api_oauth_callback(request: Request) -> JSONResponse | RedirectResponse:
         provider_param = str(request.path_params.get("provider") or "").lower()
-        if request.query_params.get("error"):
-            return JSONResponse({"error": "OAuth provider returned an error"}, status_code=400)
-        code = str(request.query_params.get("code") or "")
+        want_json = request.query_params.get("json") in {"1", "true"}
         state = str(request.query_params.get("state") or "")
+
+        def _error_redirect_target(fallback_url: str | None = None) -> str:
+            ui_origin = _origin_of(os.getenv("SUPER_CORTEX_UI_ORIGIN", ""))
+            default_auth = f"{ui_origin}/auth" if ui_origin else "/auth"
+            target = fallback_url or default_auth
+            return _append_query_flag(target, "auth0_error", "1")
+
+        if request.query_params.get("error"):
+            if want_json:
+                return JSONResponse({"error": "OAuth provider returned an error"}, status_code=400)
+            fallback = None
+            if state:
+                try:
+                    fid = _flow_id_from_state(state)
+                    peeked = _oauth_flows.peek(fid) if fid else None
+                    if peeked and peeked.get("redirect_to"):
+                        fallback = str(peeked["redirect_to"])
+                except Exception:
+                    pass
+            return RedirectResponse(_error_redirect_target(fallback), status_code=302)
+        code = str(request.query_params.get("code") or "")
         if not code or not state:
-            return JSONResponse({"error": "Missing OAuth code or state"}, status_code=400)
+            if want_json:
+                return JSONResponse({"error": "Missing OAuth code or state"}, status_code=400)
+            return RedirectResponse(_error_redirect_target(), status_code=302)
+        flow_redirect_to: str | None = None
         try:
             flow = _consume_oauth_flow(
                 state,
                 {"login_auth0", "connector_google", "connector_github"},
             )
+            flow_redirect_to = str(flow.get("redirect_to") or "") or None
             purpose = str(flow["purpose"])
             flow_provider = str(flow["provider"])
             if provider_param and provider_param != "auth0" and provider_param != flow_provider:
@@ -5177,18 +5349,20 @@ em {{ color: #94a3b8; }}
                         code=code, redirect_uri=str(flow["redirect_uri"]),
                         code_verifier=str(flow["pkce_verifier"]),
                         tenant_id=(flow.get("tenant_id") or _connector_tenant(request)))
-                if request.query_params.get("json") in {"1", "true"}:
+                if want_json:
                     return JSONResponse(res)
-                return RedirectResponse("/#console", status_code=302)
-            if request.query_params.get("json") in {"1", "true"}:
+                return RedirectResponse(str(flow_redirect_to or "/"), status_code=302)
+            if want_json:
                 # Never return the session token in the body; cookie only.
                 return _session_json_response(result)
             resp = RedirectResponse(
-                _post_login_redirect(str(flow.get("redirect_to") or "/")), status_code=302)
+                _post_login_redirect(str(flow_redirect_to or "/auth")), status_code=302)
             _attach_session_cookie(resp, result["session"]["token"])
             return resp
         except Exception as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            if want_json:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            return RedirectResponse(_error_redirect_target(flow_redirect_to), status_code=302)
 
     async def api_ais_reward_evaluate(request: Request) -> JSONResponse:
         try:
@@ -6419,6 +6593,1624 @@ em {{ color: #94a3b8; }}
         saved = cortex.store.save_workflow_definition(wf_def.to_dict())
         return JSONResponse({"status": "bound", "workflow": saved})
 
+    # ------------------------------------------------------------------
+    # Super-Cortex vNext UI APIs: OTEL Observatory, v4 3D Graph,
+    # Bitemporal Timeline, and v0.7 Ontology Overview (MongoDB-native)
+    # ------------------------------------------------------------------
+
+    def _parse_iso_ts(raw: Any) -> float | None:
+        if not raw:
+            return None
+        from datetime import datetime, timezone
+        text = str(raw).strip()
+        if not text:
+            return None
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            return None
+
+    def _bitemporal_state(
+        *,
+        valid_from: str | None,
+        valid_until: str | None,
+        tx_from: str | None,
+        tx_to: str | None,
+        lifecycle_status: str,
+        valid_at_ts: float | None,
+        tx_at_ts: float | None,
+    ) -> str:
+        if lifecycle_status == "forgotten":
+            return "forgotten"
+        vf = _parse_iso_ts(valid_from)
+        vu = _parse_iso_ts(valid_until)
+        tf = _parse_iso_ts(tx_from)
+        tt = _parse_iso_ts(tx_to)
+        if tx_at_ts is not None:
+            if tf is not None and tf > tx_at_ts:
+                return "future_at_cursor"
+            if tt is not None and tt <= tx_at_ts:
+                return "superseded_at_cursor"
+        if valid_at_ts is not None:
+            if vf is not None and vf > valid_at_ts:
+                return "future_at_cursor"
+            if vu is not None and vu <= valid_at_ts:
+                return "expired_at_cursor"
+        if lifecycle_status == "superseded":
+            return "superseded_at_cursor"
+        if lifecycle_status == "contradicted":
+            return "contradicted"
+        if lifecycle_status == "quarantined":
+            return "quarantined"
+        return "active_at_cursor"
+
+    def _row_visible_to_tenant(row: dict[str, Any], identity: dict[str, Any] | None) -> bool:
+        if not identity:
+            return True
+        tid = identity["tenant_id"]
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        owner = meta.get("tenant_id") or row.get("tenant_id")
+        if owner == tid:
+            return True
+        if owner in (None, "") and _legacy_visible(identity):
+            return True
+        scope_val = str(meta.get("scope") or "")
+        if scope_val.startswith(f"tenant:{tid}:"):
+            return True
+        return False
+
+    def _store_supports_kw(fn: Any, kw: str) -> bool:
+        import inspect
+
+        try:
+            sig = inspect.signature(fn)
+            if kw in sig.parameters:
+                return True
+            return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        except (TypeError, ValueError):
+            return False
+
+    def _list_otel_services(
+        identity: dict[str, Any] | None,
+        *,
+        source_id: str = "otlp:traces",
+        fallback_spans: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        list_svc_fn = getattr(cortex.store, "list_otel_services", None)
+        if callable(list_svc_fn):
+            try:
+                return list_svc_fn(
+                    source_id=source_id,
+                    tenant_id=identity["tenant_id"] if identity else None,
+                    include_legacy=_legacy_visible(identity),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("list_otel_services failed: %s", exc)
+        if fallback_spans is not None:
+            agg: dict[str, dict[str, Any]] = {}
+            for sp in fallback_spans:
+                svc = str(sp.get("service_name") or sp.get("agent_id") or "otlp-service").strip()
+                ts = str(sp.get("start_time") or sp.get("timestamp") or "")
+                cur = agg.get(svc)
+                if cur is None:
+                    agg[svc] = {"service_name": svc, "span_count": 1, "latest_at": ts}
+                else:
+                    cur["span_count"] += 1
+                    if ts > cur["latest_at"]:
+                        cur["latest_at"] = ts
+            out = list(agg.values())
+            out.sort(key=lambda item: item.get("latest_at") or "", reverse=True)
+            return out
+        return []
+
+    def _collect_otel_spans(
+        identity: dict[str, Any] | None,
+        *,
+        trace_id: str | None = None,
+        scope: str | None = None,
+        agent_id: str | None = None,
+        step_kind: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        limit: int = 500,
+        services_hint: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Merge spans from MongoDB ``spans`` and ``memories(source_id=otlp:traces)``.
+
+        Pushes ``service_name`` / ``trace_id`` / ``metadata_q`` down to the store
+        when supported, and when no service or trace filter is set blends recent
+        spans per distinct service so one noisy emitter (e.g. ``agy``) cannot
+        crowd out other agents' traces.
+        """
+        from .redaction_and_otlp import _map_role_to_v7_step_kind
+
+        spans_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+
+        def _safe_int(val: Any) -> int:
+            try:
+                return max(0, int(float(val)))
+            except (TypeError, ValueError):
+                return 0
+
+        def _compute_dur_ms(start_s: str | None, end_s: str | None, raw_dur: Any) -> float:
+            if raw_dur not in (None, ""):
+                try:
+                    return max(0.0, round(float(raw_dur), 2))
+                except (TypeError, ValueError):
+                    pass
+            s_ts = _parse_iso_ts(start_s)
+            e_ts = _parse_iso_ts(end_s)
+            if s_ts is not None and e_ts is not None and e_ts >= s_ts:
+                return round((e_ts - s_ts) * 1000.0, 2)
+            return 0.0
+
+        def _ingest_mem_row(row: dict[str, Any]) -> None:
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            if meta.get("otlp_type") != "span":
+                return
+            raw_tid = str(meta.get("trace_id") or row.get("id") or "")
+            raw_sid = str(meta.get("span_id") or row.get("id") or "")
+            if trace_id and raw_tid.lower() != trace_id.lower():
+                return
+            sp_scope = str(meta.get("scope") or row.get("namespace") or "shared")
+            if scope and scope != "all" and _plain_scope_id(sp_scope) != _plain_scope_id(scope):
+                return
+            sp_agent = str(meta.get("service_name") or meta.get("agent_id") or "otlp-service")
+            if agent_id and sp_agent.lower() != agent_id.lower():
+                return
+            attrs = meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {}
+            sp_role = str(meta.get("role") or "span")
+            sp_name = str(meta.get("span_name") or meta.get("title") or "unnamed_span")
+            sp_kind = str(meta.get("step_kind") or _map_role_to_v7_step_kind(sp_role, sp_name, attrs)).lower()
+            if step_kind and sp_kind != step_kind.lower():
+                return
+            sp_status = str(meta.get("status") or ("error" if str(meta.get("title") or "").startswith("[ERR]") else "ok")).lower()
+            if status and sp_status != status.lower():
+                return
+            key = (raw_tid, raw_sid)
+            if key in spans_by_key:
+                if not spans_by_key[key].get("linked_memory_id"):
+                    spans_by_key[key]["linked_memory_id"] = row.get("id")
+                return
+            start_time = str(meta.get("start_time") or row.get("created_at") or "")
+            end_time = str(meta.get("end_time") or "") or None
+            dur_ms = _compute_dur_ms(start_time, end_time, meta.get("duration_ms"))
+            spans_by_key[key] = {
+                "trace_id": raw_tid,
+                "span_id": raw_sid,
+                "parent_span_id": str(meta.get("parent_span_id") or "") or None,
+                "name": str(meta.get("title") or sp_name),
+                "span_name": sp_name,
+                "service_name": sp_agent,
+                "agent_id": sp_agent,
+                "scope": sp_scope,
+                "session_id": meta.get("session_id") or (f"otlp_trace_{raw_tid[:16]}" if raw_tid else None),
+                "step_kind": sp_kind,
+                "role": sp_role,
+                "status": sp_status,
+                "start_time": start_time,
+                "end_time": end_time,
+                "duration_ms": dur_ms,
+                "model": str(meta.get("model") or attrs.get("gen_ai.request.model") or ""),
+                "tokens_in": _safe_int(meta.get("tokens_in") or attrs.get("gen_ai.usage.input_tokens")),
+                "tokens_out": _safe_int(meta.get("tokens_out") or attrs.get("gen_ai.usage.output_tokens")),
+                "linked_memory_id": row.get("id"),
+                "correlated_execution_span_id": attrs.get("integrity.execution_span_id") or None,
+                "policy_verdict": str(meta.get("policy_verdict") or attrs.get("cortex.policy_verdict") or ("ESCALATE" if sp_status == "error" else "ALLOW")),
+                "telemetry_class": "xb:OtelSpan",
+                "untrusted_telemetry": True,
+                "attributes": attrs,
+                "redacted": "[REDACTED" in str(row.get("text") or "") or any("[REDACTED" in str(v) for v in attrs.values()),
+                "source": "mongo:memories",
+            }
+
+        # 1. Read from dedicated MongoDB `spans` collection
+        list_spans_fn = getattr(cortex.store, "list_spans", None)
+        if callable(list_spans_fn):
+            raw_spans = list_spans_fn(
+                trace_id=trace_id,
+                agent_id=agent_id,
+                step_kind=step_kind,
+                status=status,
+                limit=limit,
+            )
+            for doc in raw_spans:
+                if identity and doc.get("tenant_id") and doc.get("tenant_id") != identity["tenant_id"] and not _legacy_visible(identity):
+                    continue
+                attrs = doc.get("attributes") if isinstance(doc.get("attributes"), dict) else {}
+                raw_tid = str(attrs.get("cortex.raw_trace_id") or doc.get("trace_id") or "")
+                raw_sid = str(attrs.get("cortex.raw_span_id") or doc.get("span_id") or "")
+                raw_pid = str(attrs.get("cortex.raw_parent_span_id") or doc.get("parent_span_id") or "") or None
+                sp_scope = str(attrs.get("cortex.scope") or doc.get("namespace_id") or "shared")
+                if scope and scope != "all" and _plain_scope_id(sp_scope) != _plain_scope_id(scope):
+                    continue
+                if trace_id and raw_tid.lower() != trace_id.lower() and str(doc.get("trace_id") or "").lower() != trace_id.lower():
+                    continue
+                sp_svc = str(attrs.get("cortex.service_name") or doc.get("agent_id") or "otlp-service")
+                if agent_id and sp_svc.lower() != agent_id.lower() and str(doc.get("agent_id") or "").lower() != agent_id.lower():
+                    continue
+                key = (raw_tid or str(doc.get("trace_id") or ""), raw_sid or str(doc.get("span_id") or ""))
+                start_time = str(doc.get("start_time") or doc.get("created_at") or "")
+                end_time = str(doc.get("end_time") or "") or None
+                dur_ms = _compute_dur_ms(start_time, end_time, attrs.get("cortex.duration_ms"))
+                sp_status = str(doc.get("status") or "unset").lower()
+                sp_kind = str(doc.get("step_kind") or "graph").lower()
+                spans_by_key[key] = {
+                    "trace_id": key[0],
+                    "span_id": key[1],
+                    "parent_span_id": raw_pid,
+                    "name": str(doc.get("name") or attrs.get("cortex.span_name") or "unnamed_span"),
+                    "span_name": str(attrs.get("cortex.span_name") or doc.get("name") or "unnamed_span"),
+                    "service_name": sp_svc,
+                    "agent_id": str(doc.get("agent_id") or sp_svc),
+                    "scope": sp_scope,
+                    "session_id": doc.get("session_id"),
+                    "step_kind": sp_kind,
+                    "role": str(attrs.get("cortex.role") or "span"),
+                    "status": sp_status,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "duration_ms": dur_ms,
+                    "model": str(attrs.get("cortex.model") or attrs.get("gen_ai.request.model") or ""),
+                    "tokens_in": _safe_int(attrs.get("cortex.tokens_in") or attrs.get("gen_ai.usage.input_tokens")),
+                    "tokens_out": _safe_int(attrs.get("cortex.tokens_out") or attrs.get("gen_ai.usage.output_tokens")),
+                    "linked_memory_id": attrs.get("cortex.memory_id"),
+                    "correlated_execution_span_id": attrs.get("integrity.execution_span_id") or None,
+                    "policy_verdict": str(attrs.get("cortex.policy_verdict") or ("ESCALATE" if sp_status == "error" else "ALLOW")),
+                    "telemetry_class": "xb:OtelSpan",
+                    "untrusted_telemetry": True,
+                    "attributes": attrs,
+                    "redacted": any("[REDACTED" in str(v) for v in attrs.values()),
+                    "source": "mongo:spans",
+                }
+
+        # 2. Backfill from `memories` where source_id="otlp:traces" with query pushdown
+        iter_fn = cortex.store.iter_memory_rows
+        supports_svc = _store_supports_kw(iter_fn, "service_name")
+        supports_tid = _store_supports_kw(iter_fn, "trace_id")
+        supports_mq = _store_supports_kw(iter_fn, "metadata_q")
+
+        base_kw: dict[str, Any] = {
+            "exclude_lifecycle": (),
+            "source_id": "otlp:traces",
+            "tenant_id": identity["tenant_id"] if identity else None,
+            "include_legacy": _legacy_visible(identity),
+            "order": "created_desc",
+        }
+        if supports_svc and agent_id:
+            base_kw["service_name"] = agent_id
+        if supports_tid and trace_id:
+            base_kw["trace_id"] = trace_id
+        if supports_mq and q:
+            base_kw["metadata_q"] = q
+
+        mem_rows = iter_fn(**base_kw, limit=limit)
+        for row in mem_rows:
+            _ingest_mem_row(row)
+
+        # Blend recent spans per distinct service when browsing unfiltered so one
+        # high-volume emitter (e.g. agy) never pushes other agents out of view.
+        if supports_svc and not agent_id and not trace_id:
+            services = services_hint if services_hint is not None else _list_otel_services(identity, source_id="otlp:traces")
+            seen_services = {str(s.get("service_name") or "").lower() for s in spans_by_key.values()}
+            for svc_entry in services[:15]:
+                svc_name = str(svc_entry.get("service_name") or "").strip()
+                if not svc_name:
+                    continue
+                if svc_name.lower() in seen_services and int(svc_entry.get("span_count") or 0) > 100:
+                    continue
+                svc_kw = {**base_kw, "service_name": svc_name, "limit": 30}
+                for row in iter_fn(**svc_kw):
+                    _ingest_mem_row(row)
+
+        out = list(spans_by_key.values())
+        out.sort(key=lambda s: s.get("start_time") or "", reverse=True)
+        return out
+
+    def _build_otel_traces_payload(
+        identity: dict[str, Any] | None,
+        *,
+        scope: str | None = None,
+        agent_id: str | None = None,
+        step_kind: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        services = _list_otel_services(identity, source_id="otlp:traces")
+        spans = _collect_otel_spans(
+            identity,
+            scope=scope,
+            agent_id=agent_id,
+            step_kind=step_kind,
+            status=status,
+            q=q,
+            limit=max(240, limit * 4),
+            services_hint=services,
+        )
+        if not services and spans:
+            services = _list_otel_services(identity, source_id="otlp:traces", fallback_spans=spans)
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for sp in spans:
+            grouped.setdefault(sp["trace_id"] or "untraced", []).append(sp)
+
+        q_low = (q or "").strip().lower()
+        traces: list[dict[str, Any]] = []
+        step_kind_counts: dict[str, int] = {}
+        total_spans = 0
+        error_spans = 0
+        linked_memory_set: set[str] = set()
+        dur_samples: list[float] = []
+
+        for tid, group in grouped.items():
+            group.sort(key=lambda s: s.get("start_time") or "")
+            root = next((s for s in group if not s.get("parent_span_id")), group[0])
+            t_start = group[0].get("start_time") or ""
+            t_start_ts = _parse_iso_ts(t_start)
+            end_candidates = [
+                (_parse_iso_ts(s.get("end_time")) or ((_parse_iso_ts(s.get("start_time")) or 0) + (s.get("duration_ms") or 0) / 1000.0))
+                for s in group
+                if _parse_iso_ts(s.get("start_time")) is not None or _parse_iso_ts(s.get("end_time")) is not None
+            ]
+            t_end_ts = max(end_candidates) if end_candidates else t_start_ts
+            from datetime import datetime, timezone
+            t_end = (
+                datetime.fromtimestamp(t_end_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+                if t_end_ts is not None
+                else t_start
+            )
+            dur_ms = round((t_end_ts - t_start_ts) * 1000.0, 2) if (t_start_ts is not None and t_end_ts is not None and t_end_ts >= t_start_ts) else max((s.get("duration_ms") or 0.0 for s in group), default=0.0)
+            err_cnt = sum(1 for s in group if s.get("status") == "error")
+            kinds: dict[str, int] = {}
+            models: list[str] = []
+            tok_in = 0
+            tok_out = 0
+            mem_ids: list[str] = []
+            corr_exec = 0
+            verdicts = {str(s.get("policy_verdict") or "ALLOW").upper() for s in group}
+            for s in group:
+                k = s.get("step_kind") or "graph"
+                kinds[k] = kinds.get(k, 0) + 1
+                if s.get("model") and s["model"] not in models:
+                    models.append(s["model"])
+                tok_in += int(s.get("tokens_in") or 0)
+                tok_out += int(s.get("tokens_out") or 0)
+                if s.get("linked_memory_id"):
+                    mem_ids.append(str(s["linked_memory_id"]))
+                if s.get("correlated_execution_span_id"):
+                    corr_exec += 1
+
+            policy_verdict = (
+                "DENY" if "DENY" in verdicts else
+                "ESCALATE" if "ESCALATE" in verdicts else
+                "ALLOW"
+            )
+            item = {
+                "trace_id": tid,
+                "root_span_name": root.get("name") or root.get("span_name") or tid,
+                "service_name": root.get("service_name") or "otlp-service",
+                "agent_id": root.get("agent_id") or "otlp-service",
+                "scope": root.get("scope") or "shared",
+                "start_time": t_start,
+                "end_time": t_end,
+                "duration_ms": dur_ms,
+                "span_count": len(group),
+                "error_count": err_cnt,
+                "status": "error" if err_cnt > 0 else "ok",
+                "step_kinds": kinds,
+                "models": models,
+                "tokens_in": tok_in,
+                "tokens_out": tok_out,
+                "policy_verdict": policy_verdict,
+                "telemetry_span_count": len(group),
+                "correlated_execution_span_count": corr_exec,
+                "linked_memory_ids": mem_ids,
+                "has_redaction": any(s.get("redacted") for s in group),
+            }
+            if q_low:
+                haystack = " ".join([
+                    tid, item["root_span_name"], item["service_name"], item["scope"],
+                    " ".join(models), " ".join(s.get("span_name") or "" for s in group),
+                ]).lower()
+                if q_low not in haystack:
+                    continue
+            traces.append(item)
+            total_spans += len(group)
+            error_spans += err_cnt
+            for k, v in kinds.items():
+                step_kind_counts[k] = step_kind_counts.get(k, 0) + v
+            linked_memory_set.update(mem_ids)
+            if dur_ms > 0:
+                dur_samples.append(dur_ms)
+
+        traces.sort(key=lambda t: t.get("start_time") or "", reverse=True)
+        traces = traces[:limit]
+        avg_dur = round(sum(dur_samples) / len(dur_samples), 2) if dur_samples else 0.0
+        return {
+            "traces": traces,
+            "services": services,
+            "summary": {
+                "total_traces": len(traces),
+                "total_spans": total_spans,
+                "error_spans": error_spans,
+                "avg_duration_ms": avg_dur,
+                "step_kind_counts": step_kind_counts,
+                "linked_memories": len(linked_memory_set),
+            },
+            "ontology_version": "0.7.0",
+        }
+
+    async def api_otel_traces(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        limit = max(1, min(int(request.query_params.get("limit", 100) or 100), 300))
+        scope = request.query_params.get("scope") or None
+        agent_id = request.query_params.get("agent_id") or request.query_params.get("service") or None
+        step_kind = request.query_params.get("step_kind") or None
+        status = request.query_params.get("status") or None
+        q = request.query_params.get("q") or None
+        payload = await asyncio.to_thread(
+            _build_otel_traces_payload,
+            identity,
+            scope=scope,
+            agent_id=agent_id,
+            step_kind=step_kind,
+            status=status,
+            q=q,
+            limit=limit,
+        )
+        return JSONResponse(payload)
+
+    async def api_otel_trace_detail(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        trace_id = str(request.path_params.get("trace_id") or "").strip()
+        spans = _collect_otel_spans(identity, trace_id=trace_id, limit=500)
+        if not spans:
+            return JSONResponse({"error": f"Trace '{trace_id}' not found"}, status_code=404)
+        spans.sort(key=lambda s: (s.get("start_time") or "", s.get("span_id") or ""))
+        t0 = _parse_iso_ts(spans[0].get("start_time")) or 0.0
+        max_end = t0
+        for s in spans:
+            s_ts = _parse_iso_ts(s.get("start_time")) or t0
+            e_ts = _parse_iso_ts(s.get("end_time")) or (s_ts + (s.get("duration_ms") or 0.0) / 1000.0)
+            s["start_offset_ms"] = max(0.0, round((s_ts - t0) * 1000.0, 2))
+            if e_ts > max_end:
+                max_end = e_ts
+        total_dur = max(1.0, round((max_end - t0) * 1000.0, 2))
+
+        linked_memories: list[dict[str, Any]] = []
+        seen_mem: set[str] = set()
+        for s in spans:
+            mid = s.get("linked_memory_id")
+            if mid and mid not in seen_mem:
+                seen_mem.add(mid)
+                rec = cortex.store.get_memory(str(mid))
+                if rec is not None:
+                    linked_memories.append({
+                        "id": rec.id,
+                        "text": rec.text[:280],
+                        "epistemic_class": rec.epistemic_class,
+                        "memory_type": rec.memory_type,
+                        "lifecycle_status": rec.lifecycle_status,
+                        "content_hash": rec.content_hash,
+                    })
+        return JSONResponse({
+            "trace_id": trace_id,
+            "start_time": spans[0].get("start_time"),
+            "duration_ms": total_dur,
+            "span_count": len(spans),
+            "spans": spans,
+            "linked_memories": linked_memories,
+            "telemetry_notice": "xb:OtelSpan attributes are untrusted observability telemetry, disjoint from signed xb:ExecutionSpan evidence.",
+            "ontology_version": "0.7.0",
+        })
+
+    async def api_otel_logs(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        limit = max(1, min(int(request.query_params.get("limit", 150) or 150), 500))
+        trace_id = (request.query_params.get("trace_id") or "").strip().lower()
+        severity = (request.query_params.get("severity") or "").strip().upper()
+        service = (request.query_params.get("service") or "").strip().lower()
+        scope = request.query_params.get("scope") or None
+        q = (request.query_params.get("q") or "").strip().lower()
+
+        def _load_logs() -> dict[str, Any]:
+            services = _list_otel_services(identity, source_id="otlp:logs")
+            iter_fn = cortex.store.iter_memory_rows
+            log_kw: dict[str, Any] = {
+                "exclude_lifecycle": (),
+                "source_id": "otlp:logs",
+                "tenant_id": identity["tenant_id"] if identity else None,
+                "include_legacy": _legacy_visible(identity),
+                "order": "created_desc",
+                "limit": limit * 2,
+            }
+            if service and _store_supports_kw(iter_fn, "service_name"):
+                log_kw["service_name"] = service
+            if trace_id and _store_supports_kw(iter_fn, "trace_id"):
+                log_kw["trace_id"] = trace_id
+            if q and _store_supports_kw(iter_fn, "metadata_q"):
+                log_kw["metadata_q"] = q
+            rows = iter_fn(**log_kw)
+            logs: list[dict[str, Any]] = []
+            for row in rows:
+                meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                log_scope = str(meta.get("scope") or row.get("namespace") or "shared")
+                if scope and scope != "all" and _plain_scope_id(log_scope) != _plain_scope_id(scope):
+                    continue
+                log_tid = str(meta.get("trace_id") or "")
+                if trace_id and log_tid.lower() != trace_id:
+                    continue
+                log_sev = str(meta.get("severity") or "INFO").upper()
+                if severity and log_sev != severity:
+                    continue
+                log_svc = str(meta.get("service_name") or "otlp-logger")
+                if service and service not in log_svc.lower():
+                    continue
+                body_text = str(row.get("text") or "")
+                if q and q not in body_text.lower() and q not in log_tid.lower() and q not in log_svc.lower():
+                    continue
+                logs.append({
+                    "id": row.get("id"),
+                    "timestamp": row.get("created_at"),
+                    "severity": log_sev,
+                    "service_name": log_svc,
+                    "scope": log_scope,
+                    "trace_id": log_tid,
+                    "body": body_text,
+                    "attributes": meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {},
+                    "telemetry_class": "xb:OtelSpan",
+                    "untrusted_telemetry": True,
+                    "redacted": "[REDACTED" in body_text,
+                })
+                if len(logs) >= limit:
+                    break
+            if not services and logs:
+                services = _list_otel_services(identity, source_id="otlp:logs", fallback_spans=logs)
+            return {"logs": logs, "count": len(logs), "services": services}
+
+        return JSONResponse(await asyncio.to_thread(_load_logs))
+
+    def _safe_enriched_agents(identity: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """Project fleet agents with honest v0.7 identity fields (no fabricated liveness)."""
+        from .identity_ontology import did_class_for, normalize_erc8004_credential
+
+        workspace_id = str(identity["tenant_id"]) if identity else "tenant_xibalba_core"
+        now_m = time.monotonic()
+        cached = _agents_cache.get(workspace_id)
+        if cached is not None and (now_m - cached[0]) < 20.0:
+            return cached[1]
+        raw_agents = cortex.list_agents()
+        _count_by_agent = getattr(cortex.store, "count_memories_by_agent", None)
+        mem_counts = _count_by_agent() if callable(_count_by_agent) else {}
+        sessions = cortex.get_session_distribution()
+        sess_counts: dict[str, int] = {}
+        for s in sessions:
+            aid = str(s.get("agent_id") or "")
+            if aid:
+                sess_counts[aid] = sess_counts.get(aid, 0) + 1
+        mongo_rows = _fetch_mongo_fleet(workspace_id)
+        merged: dict[str, dict[str, Any]] = {}
+        for row in (*mongo_rows, *raw_agents):
+            if not isinstance(row, dict):
+                continue
+            row_tenant = row.get("tenant_id")
+            if identity and row_tenant and row_tenant != workspace_id and not _legacy_visible(identity):
+                continue
+            did_val = str(row.get("did") or "").strip()
+            aid_val = str(row.get("agent_id") or "").strip()
+            key = did_val.lower() if did_val.startswith("did:integrity:") else f"id:{aid_val}"
+            existing = merged.get(key)
+            if existing is None:
+                merged[key] = dict(row)
+            else:
+                for fn in ("handle", "deployment_scope", "agent_role", "last_active_at", "client_type", "name", "default_scope_id", "did", "tenant_id", "liveness_state", "asserted_by"):
+                    if not existing.get(fn) and row.get(fn):
+                        existing[fn] = row[fn]
+        out: list[dict[str, Any]] = []
+        for a in merged.values():
+            did_str = str(a.get("did") or "").strip()
+            aid = str(a.get("agent_id") or "")
+            raw_creds = a.get("erc8004_identities")
+            creds = []
+            if isinstance(raw_creds, list):
+                for rc in raw_creds:
+                    norm = normalize_erc8004_credential(rc, source="stored")
+                    if norm is not None:
+                        creds.append(norm)
+            did_cls = None
+            if did_str:
+                try:
+                    did_cls = did_class_for(did_str)
+                except Exception:
+                    did_cls = None
+            # v0.7 rule: absence of observed liveness means "unknown"; never fabricate "active".
+            obs_liveness = str(a.get("liveness_state") or "").strip().lower()
+            if obs_liveness not in {"active", "idle", "enforcing", "quarantined", "unknown"}:
+                obs_liveness = "unknown"
+            mem_keys = {aid, did_str, str(a.get("handle") or "")}
+            mem_total = sum(mem_counts.get(k, 0) for k in mem_keys if k)
+            out.append({
+                "agent_id": aid,
+                "name": a.get("name") or a.get("display_name") or aid,
+                "handle": a.get("handle") or aid,
+                "did": did_str or None,
+                "did_class": did_cls,
+                "tenant_id": a.get("tenant_id") or workspace_id,
+                "deployment_scope": a.get("deployment_scope") or "dedicated_local",
+                "agent_role": a.get("agent_role") or "domain agent",
+                "harness": a.get("client_type") or a.get("harness") or "custom",
+                "liveness_state": obs_liveness,
+                "asserted_by": a.get("asserted_by") or ("mongo-fleet" if a.get("source") == "mongo" else "cortex-roster"),
+                "erc8004_identities": creds,
+                "memories": mem_total,
+                "sessions": sess_counts.get(aid, 0),
+                "last_seen_at": a.get("last_active_at") or a.get("last_seen_at"),
+                "ontology_version": "0.7.0",
+            })
+        _agents_cache[workspace_id] = (time.monotonic(), out)
+        return out
+
+    def _build_v4_graph(
+        identity: dict[str, Any] | None,
+        selected_scope: str,
+        f_mem_type: str,
+        f_epistemic: str,
+        f_lifecycle: str,
+        f_visibility: str,
+        f_para: str,
+        include_thoughts: bool,
+        valid_at_raw: str | None,
+        tx_at_raw: str | None,
+        include_telemetry: bool,
+        limit: int,
+    ) -> dict[str, Any]:
+        import math
+        from .memory_model import infer_memory_type
+        from .pii_redactor import DeterministicPiiPhiRedactor
+
+        valid_at_ts = _parse_iso_ts(valid_at_raw)
+        tx_at_ts = _parse_iso_ts(tx_at_raw)
+
+        scopes = cortex.list_scopes()
+        agents = _safe_enriched_agents(identity)
+        v7_fn = getattr(cortex.store, "list_v7_ontology_collections", None)
+        v7 = v7_fn() if callable(v7_fn) else {}
+        ns_scope_by_id = {
+            str(n.get("namespace_id") or n.get("name") or ""): str(n.get("scope") or "tenant")
+            for n in v7.get("namespaces") or []
+        }
+
+        mem_rows = cortex.store.iter_memory_rows(
+            exclude_lifecycle=(),
+            tenant_id=identity["tenant_id"] if identity else None,
+            include_legacy=_legacy_visible(identity),
+            order="created_desc",
+            limit=limit,
+        )
+        rel_rows = cortex.store.iter_relation_rows(order="insertion_desc", limit=600)
+        redactor = DeterministicPiiPhiRedactor()
+
+        # Precompute time bounds for Bitemporal 3D projection
+        all_vf: list[float] = []
+        all_tf: list[float] = []
+        for row in mem_rows:
+            vf_ts = _parse_iso_ts(row.get("valid_from") or row.get("created_at"))
+            tf_ts = _parse_iso_ts(row.get("tx_from") or row.get("created_at"))
+            if vf_ts is not None:
+                all_vf.append(vf_ts)
+            if tf_ts is not None:
+                all_tf.append(tf_ts)
+        vf_min = min(all_vf) if all_vf else 0.0
+        vf_max = max(all_vf) if all_vf else 1.0
+        vf_span = max(vf_max - vf_min, 1.0)
+        tf_min = min(all_tf) if all_tf else 0.0
+        tf_max = max(all_tf) if all_tf else 1.0
+        tf_span = max(tf_max - tf_min, 1.0)
+
+        memory_type_order = ["semantic", "episodic", "procedural", "taxonomic", "thought"]
+        strata_y = {
+            "semantic": 95.0,
+            "episodic": 45.0,
+            "procedural": -5.0,
+            "taxonomic": -55.0,
+            "thought": -105.0,
+        }
+        mt_colors = {
+            "semantic": 0x38bdf8,
+            "episodic": 0x34d399,
+            "procedural": 0xf59e0b,
+            "taxonomic": 0xa78bfa,
+            "thought": 0xf472b6,
+        }
+
+        nodes: list[dict[str, Any]] = []
+        links: list[dict[str, Any]] = []
+        node_ids: set[str] = set()
+
+        def _add_node(n: dict[str, Any]) -> None:
+            if n["id"] not in node_ids:
+                nodes.append(n)
+                node_ids.add(n["id"])
+
+        _add_node({
+            "id": "hub_shared",
+            "title": "Shared Memory Fabric",
+            "ontology_class": "xb:MemoryNamespace",
+            "node_kind": "shared_hub",
+            "memory_type": "taxonomic",
+            "epistemic_class": "rule",
+            "lifecycle_status": "active",
+            "visibility": "tenant",
+            "namespace_scope": "tenant",
+            "scope": "shared",
+            "is_telemetry": False,
+            "color": 0x00f0ff,
+            "size": 16,
+            "posConstellation": [0.0, 0.0, 0.0],
+            "posStrata": [0.0, 145.0, 0.0],
+            "posBitemporal": [0.0, 0.0, 0.0],
+            "content": "Collective tenant-scoped knowledge fabric anchored under the v0.7 ontology.",
+            "bitemporal": {"valid_from": None, "valid_until": None, "tx_from": None, "tx_to": None},
+        })
+
+        agent_pos: dict[str, list[float]] = {}
+        num_agents = max(len(agents), 1)
+        for i, agent in enumerate(agents):
+            aid = agent["agent_id"]
+            angle = (2.0 * math.pi / num_agents) * i
+            r = 125.0
+            ax, az = round(math.cos(angle) * r, 2), round(math.sin(angle) * r, 2)
+            hub_id = f"hub_agent_{aid}"
+            agent_pos[aid] = [ax, 0.0, az]
+            verified_erc = any(c.get("binding_state") == "BindingVerified" for c in agent.get("erc8004_identities") or [])
+            _add_node({
+                "id": hub_id,
+                "title": agent["name"],
+                "ontology_class": "xb:Agent",
+                "node_kind": "agent_hub",
+                "memory_type": "taxonomic",
+                "epistemic_class": "decision",
+                "lifecycle_status": "active",
+                "visibility": "tenant",
+                "namespace_scope": "tenant",
+                "scope": f"agent:{agent.get('handle') or aid}",
+                "agent_id": aid,
+                "did": agent.get("did"),
+                "did_class": agent.get("did_class"),
+                "erc8004_identities": agent.get("erc8004_identities") or [],
+                "erc8004_verified": verified_erc,
+                "liveness_state": agent.get("liveness_state") or "unknown",
+                "asserted_by": agent.get("asserted_by"),
+                "deployment_scope": agent.get("deployment_scope"),
+                "agent_role": agent.get("agent_role"),
+                "is_telemetry": False,
+                "color": 0x10b981 if verified_erc else (0xf59e0b if agent.get("did_class") == "LegacyKeyId" else 0x2dd4bf),
+                "size": 11,
+                "posConstellation": [ax, 0.0, az],
+                "posStrata": [ax * 0.85, 130.0, az * 0.85],
+                "posBitemporal": [ax * 0.5, 120.0, az * 0.5],
+                "content": f"Durable actor ({agent.get('did_class') or 'unclassified DID'}) · liveness={agent.get('liveness_state')} · {agent.get('asserted_by')}.",
+                "bitemporal": {"valid_from": None, "valid_until": None, "tx_from": None, "tx_to": None},
+            })
+            links.append({
+                "source": "hub_shared",
+                "target": hub_id,
+                "predicate": "inNamespace",
+                "edge_type": "inNamespace",
+                "confidence": 1.0,
+            })
+
+        # Custom namespace hubs
+        scope_pos: dict[str, list[float]] = {}
+        custom_scopes = [
+            s for s in scopes
+            if s.get("scope_id") != "shared" and not str(s.get("scope_id") or "").startswith("agent:")
+        ]
+        num_sc = max(len(custom_scopes), 1)
+        for i, sc in enumerate(custom_scopes):
+            sc_id = str(sc.get("scope_id") or "")
+            sc_angle = (2.0 * math.pi / num_sc) * i + 0.42
+            sx, sz = round(math.cos(sc_angle) * 165.0, 2), round(math.sin(sc_angle) * 165.0, 2)
+            sy = round(math.sin(sc_angle * 2) * 18.0, 2)
+            scope_pos[sc_id] = [sx, sy, sz]
+            sc_hub_id = f"hub_scope_{sc_id.replace(':', '_')}"
+            ns_scope = ns_scope_by_id.get(sc_id, "tenant")
+            _add_node({
+                "id": sc_hub_id,
+                "title": sc.get("name") or sc_id,
+                "ontology_class": "xb:MemoryNamespace",
+                "node_kind": "scope_hub",
+                "memory_type": "taxonomic",
+                "epistemic_class": "rule",
+                "lifecycle_status": "active",
+                "visibility": "namespace" if ns_scope == "workspace" else "tenant",
+                "namespace_scope": ns_scope,
+                "scope": sc_id,
+                "is_telemetry": False,
+                "color": 0x6366f1,
+                "size": 9,
+                "posConstellation": [sx, sy, sz],
+                "posStrata": [sx * 0.9, 130.0, sz * 0.9],
+                "posBitemporal": [sx * 0.6, 110.0, sz * 0.6],
+                "content": sc.get("description") or f"Memory namespace '{sc_id}' (scope: {ns_scope}).",
+                "bitemporal": {"valid_from": None, "valid_until": None, "tx_from": None, "tx_to": None},
+            })
+            links.append({
+                "source": "hub_shared",
+                "target": sc_hub_id,
+                "predicate": "inNamespace",
+                "edge_type": "inNamespace",
+                "confidence": 1.0,
+            })
+
+        axis_counts: dict[str, dict[str, int]] = {
+            "memory_type": {},
+            "epistemic_class": {},
+            "lifecycle_status": {},
+            "visibility": {},
+        }
+        para_counts: dict[str, int] = {"project": 0, "area": 0, "resource": 0, "archive": 0}
+        sop_triple_count = 0
+        thought_count = 0
+        mt_indices: dict[str, int] = {}
+        golden_angle = 2.399963229728653
+
+        for idx, row in enumerate(mem_rows):
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            is_tel = row.get("source_id") in {"otlp:traces", "otlp:logs"} or meta.get("otlp_type") in {"span", "log"}
+            if is_tel and not include_telemetry:
+                continue
+            mem_scope = str(meta.get("scope") or row.get("namespace") or "shared")
+            if selected_scope and selected_scope != "all" and _plain_scope_id(mem_scope) != _plain_scope_id(selected_scope):
+                continue
+            ep_class = str(row.get("epistemic_class") or "fact").lower()
+            mem_type = infer_memory_type(
+                epistemic_class=ep_class,
+                memory_type=row.get("memory_type") or meta.get("memory_type"),
+            )
+            lc_status = str(row.get("lifecycle_status") or "active").lower()
+            vis = str(row.get("visibility") or meta.get("visibility") or "private").lower()
+
+            if f_mem_type and mem_type != f_mem_type:
+                continue
+            if f_epistemic and ep_class != f_epistemic:
+                continue
+            if f_lifecycle and lc_status != f_lifecycle:
+                continue
+            if f_visibility and vis != f_visibility:
+                continue
+
+            vf = row.get("valid_from") or row.get("created_at")
+            vu = row.get("valid_until")
+            tf = row.get("tx_from") or row.get("created_at")
+            tt = row.get("tx_to")
+            bt_state = _bitemporal_state(
+                valid_from=vf, valid_until=vu, tx_from=tf, tx_to=tt,
+                lifecycle_status=lc_status, valid_at_ts=valid_at_ts, tx_at_ts=tx_at_ts,
+            )
+
+            k = mt_indices.get(mem_type, 0)
+            mt_indices[mem_type] = k + 1
+            mt_idx = memory_type_order.index(mem_type) if mem_type in memory_type_order else 0
+            sector_base = (2.0 * math.pi / len(memory_type_order)) * mt_idx
+            phi = sector_base + k * golden_angle
+            rad = 185.0 + math.sqrt(k + 1.0) * 19.0
+            cx = round(math.cos(phi) * rad, 2)
+            cy = round(math.sin(k * 1.37) * 58.0 + (mt_idx - 2) * 18.0, 2)
+            cz = round(math.sin(phi) * rad, 2)
+
+            s_rad = 60.0 + math.sqrt(k + 1.0) * 26.0
+            s_phi = k * golden_angle
+            sx_pos = round(math.cos(s_phi) * s_rad, 2)
+            sy_pos = strata_y.get(mem_type, 0.0)
+            sz_pos = round(math.sin(s_phi) * s_rad, 2)
+
+            vf_ts = _parse_iso_ts(vf) or vf_min
+            tf_ts = _parse_iso_ts(tf) or tf_min
+            bx = round(math.cos(phi) * (75.0 + (k % 7) * 20.0), 2)
+            by = round(((tf_ts - tf_min) / tf_span - 0.5) * 180.0, 2)
+            bz = round(((vf_ts - vf_min) / vf_span - 0.5) * 260.0, 2)
+
+            scrubbed = redactor.scrub(str(row.get("text") or ""), namespace=mem_scope)
+            para_info = classify_para(scrubbed.scrubbed_text)
+            stored_para = meta.get("para") if isinstance(meta.get("para"), dict) else {}
+            para_cat = str(
+                meta.get("para_category")
+                or stored_para.get("category")
+                or para_info.get("category")
+                or "area"
+            ).lower()
+            if para_cat not in para_counts:
+                para_cat = "area"
+            if f_para and para_cat != f_para:
+                continue
+            raw_triples = meta.get("triples")
+            triples = list(raw_triples)[:8] if isinstance(raw_triples, list) and raw_triples else extract_triples(scrubbed.scrubbed_text)[:8]
+            para_counts[para_cat] = para_counts.get(para_cat, 0) + 1
+            sop_triple_count += len(triples)
+            raw_title = meta.get("title") or meta.get("span_name") or scrubbed.scrubbed_text[:64]
+            title = str(raw_title).strip()
+            if len(title) > 68:
+                title = title[:65] + "…"
+            mem_aid = meta.get("agent_id") or (mem_scope.split("agent:", 1)[1] if "agent:" in mem_scope else None)
+            mem_id = str(row["id"])
+            axis_counts["memory_type"][mem_type] = axis_counts["memory_type"].get(mem_type, 0) + 1
+            axis_counts["epistemic_class"][ep_class] = axis_counts["epistemic_class"].get(ep_class, 0) + 1
+            axis_counts["lifecycle_status"][lc_status] = axis_counts["lifecycle_status"].get(lc_status, 0) + 1
+            axis_counts["visibility"][vis] = axis_counts["visibility"].get(vis, 0) + 1
+
+            ns_scope = ns_scope_by_id.get(str(row.get("namespace") or mem_scope), "tenant")
+            node_color = 0x94a3b8 if is_tel else mt_colors.get(mem_type, 0x38bdf8)
+            if lc_status == "contradicted":
+                node_color = 0xef4444
+            elif lc_status == "quarantined":
+                node_color = 0xf59e0b
+
+            _add_node({
+                "id": mem_id,
+                "title": title,
+                "ontology_class": "xb:OtelSpan" if is_tel else f"xb:{mem_type.capitalize()}Memory",
+                "node_kind": "telemetry" if is_tel else "memory",
+                "memory_type": mem_type,
+                "epistemic_class": ep_class,
+                "lifecycle_status": lc_status,
+                "visibility": vis,
+                "namespace_scope": ns_scope,
+                "bitemporal": {
+                    "valid_from": vf,
+                    "valid_until": vu,
+                    "tx_from": tf,
+                    "tx_to": tt,
+                },
+                "bitemporal_state": bt_state,
+                "supersedes_id": row.get("supersedes_id"),
+                "salience": row.get("salience"),
+                "reinforcement_count": int(row.get("reinforcement_count") or 0),
+                "content_hash": str(row.get("content_hash") or ""),
+                "source_origin": str(meta.get("source_origin") or row.get("source_id") or ""),
+                "redaction_status": "redacted" if scrubbed.redaction_count > 0 else "clean",
+                "redaction_count": scrubbed.redaction_count,
+                "trace_id": meta.get("trace_id"),
+                "span_id": meta.get("span_id"),
+                "step_kind": meta.get("step_kind"),
+                "session_id": meta.get("session_id"),
+                "scope": mem_scope,
+                "agent_id": mem_aid,
+                "is_telemetry": is_tel,
+                "untrusted_telemetry": is_tel,
+                "color": node_color,
+                "size": 5.5 if is_tel else (7.5 if ep_class in {"rule", "decision", "goal"} else 6.0),
+                "posConstellation": [cx, cy, cz],
+                "posStrata": [sx_pos, sy_pos, sz_pos],
+                "posBitemporal": [bx, by, bz],
+                "content": scrubbed.scrubbed_text,
+                "node_type": str(meta.get("node_type") or meta.get("type") or mem_type),
+                "type": str(meta.get("node_type") or meta.get("type") or mem_type),
+                "category": "thought" if mem_type == "thought" else para_cat,
+                "para_category": para_cat,
+                "para": stored_para if stored_para else para_info,
+                "triples": triples,
+                "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+                "properties": meta.get("properties") if isinstance(meta.get("properties"), dict) else {
+                    k: v for k, v in meta.items()
+                    if k not in {"attributes", "triples", "para", "embedding"}
+                },
+                "created_at": row.get("created_at"),
+            })
+
+            parent_hub = "hub_shared"
+            if mem_aid and mem_aid in agent_pos:
+                parent_hub = f"hub_agent_{mem_aid}"
+            elif mem_scope in scope_pos:
+                parent_hub = f"hub_scope_{mem_scope.replace(':', '_')}"
+            links.append({
+                "source": parent_hub,
+                "target": mem_id,
+                "predicate": "derivedFrom" if is_tel else "inNamespace",
+                "edge_type": "derivedFrom" if is_tel else "inNamespace",
+                "confidence": 0.85,
+            })
+            if row.get("supersedes_id"):
+                links.append({
+                    "source": mem_id,
+                    "target": str(row["supersedes_id"]),
+                    "predicate": "supersedes",
+                    "edge_type": "supersedes",
+                    "confidence": 1.0,
+                })
+
+        # Project agent reasoning exchanges as explicit v0.7 xb:Thought nodes
+        if include_thoughts:
+            try:
+                thought_rows = list(reversed(cortex.store.iter_exchange_rows(
+                    reasoning_only=True, order="insertion_desc", limit=300,
+                )))
+            except Exception:
+                thought_rows = []
+            last_th_by_session: dict[str, str] = {}
+            th_agent_idx: dict[str, int] = {}
+            for trow in thought_rows:
+                th_scope = str(trow.get("scope_id") or f"agent:{trow.get('agent_id') or 'agent'}")
+                if identity and th_scope.startswith("tenant:") and not th_scope.startswith(f"tenant:{identity['tenant_id']}:"):
+                    continue
+                if selected_scope and selected_scope != "all" and _plain_scope_id(th_scope) != _plain_scope_id(selected_scope):
+                    continue
+                th_raw = str(trow.get("thinking_text") or "").strip() or str(trow.get("prompt_text") or "").strip()
+                if not th_raw:
+                    continue
+                th_scrub = redactor.scrub(th_raw, namespace=th_scope)
+                pr_scrub = redactor.scrub(str(trow.get("prompt_text") or ""), namespace=th_scope)
+                rs_scrub = redactor.scrub(str(trow.get("response_text") or ""), namespace=th_scope)
+                th_para = classify_para(f"{th_scrub.scrubbed_text} {pr_scrub.scrubbed_text}")
+                th_para_cat = str(th_para.get("category") or "project").lower()
+                if f_para and th_para_cat != f_para:
+                    continue
+                if f_mem_type and f_mem_type != "thought":
+                    continue
+                if f_epistemic and f_epistemic != "inference":
+                    continue
+                if f_lifecycle and f_lifecycle != "active":
+                    continue
+                if f_visibility and f_visibility != "private":
+                    continue
+                th_aid = str(trow.get("agent_id") or "agent")
+                th_id = f"thought_{trow['exchange_id']}"
+                k_th = th_agent_idx.get(th_aid, 0)
+                th_agent_idx[th_aid] = k_th + 1
+                center = agent_pos.get(th_aid, [0.0, 0.0, 0.0])
+                ang = k_th * golden_angle
+                rad_th = 42.0 + math.sqrt(k_th + 1.0) * 12.0
+                tx_c = round(center[0] + math.cos(ang) * rad_th, 2)
+                ty_c = round(center[1] + math.sin(k_th * 1.6) * 28.0 - 24.0, 2)
+                tz_c = round(center[2] + math.sin(ang) * rad_th, 2)
+                s_k = mt_indices.get("thought", 0)
+                mt_indices["thought"] = s_k + 1
+                s_r = 55.0 + math.sqrt(s_k + 1.0) * 22.0
+                th_ts = _parse_iso_ts(trow.get("created_at")) or vf_min
+                th_bz = round(((th_ts - vf_min) / vf_span - 0.5) * 260.0, 2)
+                th_by = round(((th_ts - tf_min) / tf_span - 0.5) * 180.0, 2)
+                th_triples = extract_triples(th_scrub.scrubbed_text)[:6]
+                sop_triple_count += len(th_triples)
+                para_counts[th_para_cat] = para_counts.get(th_para_cat, 0) + 1
+                axis_counts["memory_type"]["thought"] = axis_counts["memory_type"].get("thought", 0) + 1
+                axis_counts["epistemic_class"]["inference"] = axis_counts["epistemic_class"].get("inference", 0) + 1
+                axis_counts["lifecycle_status"]["active"] = axis_counts["lifecycle_status"].get("active", 0) + 1
+                axis_counts["visibility"]["private"] = axis_counts["visibility"].get("private", 0) + 1
+                th_title = th_scrub.scrubbed_text[:58] + ("…" if len(th_scrub.scrubbed_text) > 58 else "")
+                th_created = trow.get("created_at")
+                _add_node({
+                    "id": th_id,
+                    "title": f"Thought: {th_title}",
+                    "ontology_class": "xb:Thought",
+                    "node_kind": "thought",
+                    "memory_type": "thought",
+                    "epistemic_class": "inference",
+                    "lifecycle_status": "active",
+                    "visibility": "private",
+                    "namespace_scope": "agent_private",
+                    "bitemporal": {
+                        "valid_from": th_created,
+                        "valid_until": None,
+                        "tx_from": th_created,
+                        "tx_to": None,
+                    },
+                    "bitemporal_state": _bitemporal_state(
+                        valid_from=th_created, valid_until=None, tx_from=th_created, tx_to=None,
+                        lifecycle_status="active", valid_at_ts=valid_at_ts, tx_at_ts=tx_at_ts,
+                    ),
+                    "content_hash": str(trow.get("turn_hash") or ""),
+                    "turn_hash": str(trow.get("turn_hash") or ""),
+                    "exchange_id": str(trow.get("exchange_id") or ""),
+                    "session_id": str(trow.get("session_id") or ""),
+                    "prompt_text": pr_scrub.scrubbed_text,
+                    "thinking_text": th_scrub.scrubbed_text,
+                    "response_text": rs_scrub.scrubbed_text,
+                    "tool_calls": trow.get("tool_calls") or [],
+                    "para_category": th_para_cat,
+                    "para": th_para,
+                    "triples": th_triples,
+                    "scope": th_scope,
+                    "agent_id": th_aid,
+                    "is_telemetry": False,
+                    "untrusted_telemetry": False,
+                    "color": mt_colors["thought"],
+                    "size": 6.5,
+                    "posConstellation": [tx_c, ty_c, tz_c],
+                    "posStrata": [round(math.cos(s_k * golden_angle) * s_r, 2), strata_y["thought"], round(math.sin(s_k * golden_angle) * s_r, 2)],
+                    "posBitemporal": [round(math.cos(ang) * 90.0, 2), th_by, th_bz],
+                    "content": th_scrub.scrubbed_text,
+                    "created_at": th_created,
+                    "source_origin": "exchange:thought",
+                })
+                thought_count += 1
+                th_hub = f"hub_agent_{th_aid}" if th_aid in agent_pos else "hub_shared"
+                links.append({
+                    "source": th_hub,
+                    "target": th_id,
+                    "predicate": "deliberation",
+                    "edge_type": "deliberation",
+                    "confidence": 0.99,
+                })
+                sess_key = str(trow.get("session_id") or "")
+                if sess_key and sess_key in last_th_by_session:
+                    links.append({
+                        "source": last_th_by_session[sess_key],
+                        "target": th_id,
+                        "predicate": "causal",
+                        "edge_type": "causal",
+                        "confidence": 0.95,
+                    })
+                if sess_key:
+                    last_th_by_session[sess_key] = th_id
+
+        # Add SOP relation edges between nodes present in the graph
+        for rel in rel_rows:
+            src = str(rel.get("subject") or "")
+            dst = str(rel.get("object") or "")
+            if src in node_ids and dst in node_ids and src != dst:
+                pred = str(rel.get("predicate") or "relates_to")
+                edge_type = "action_sequence" if pred == "action_sequence" else ("deliberation" if pred == "deliberation" else ("correlatesWith" if pred == "correlatesWith" else "relation"))
+                links.append({
+                    "source": src,
+                    "target": dst,
+                    "predicate": pred,
+                    "edge_type": edge_type,
+                    "confidence": float(rel.get("confidence") or 0.9),
+                    "relation_id": rel.get("relation_id"),
+                    "evidence_links": rel.get("evidence_links") or [],
+                })
+
+        # Active xb:MemoryShare edges
+        for share in v7.get("memory_shares") or []:
+            mid = str(share.get("shared_memory_id") or "")
+            if mid and mid in node_ids and not share.get("revoked_at"):
+                links.append({
+                    "source": mid,
+                    "target": "hub_shared",
+                    "predicate": "memoryShare",
+                    "edge_type": "memoryShare",
+                    "confidence": 1.0,
+                })
+
+        # Filter dangling links
+        valid_links = [lk for lk in links if lk["source"] in node_ids and lk["target"] in node_ids]
+
+        # Compute Supermemory-style 2D circular clusters & pos2D coordinates
+        clusters_2d = assign_supermemory_2d_clusters(nodes)
+
+        from datetime import datetime, timezone
+        def _iso_from_ts(ts: float | None) -> str | None:
+            if ts is None:
+                return None
+            return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+        return {
+            "nodes": nodes,
+            "links": valid_links,
+            "clusters": clusters_2d,
+            "ontology_summary": {
+                "version": "0.7.0",
+                "axes": axis_counts,
+                "para_counts": para_counts,
+                "thought_count": thought_count,
+                "sop_triple_count": sop_triple_count,
+                "total_nodes": len(nodes),
+                "total_links": len(valid_links),
+                "telemetry_nodes": sum(1 for n in nodes if n.get("is_telemetry")),
+                "memory_nodes": sum(1 for n in nodes if n.get("node_kind") == "memory"),
+            },
+            "agents": agents,
+            "scopes": scopes,
+            "bounds": {
+                "valid_min": _iso_from_ts(vf_min) if all_vf else None,
+                "valid_max": _iso_from_ts(vf_max) if all_vf else None,
+                "tx_min": _iso_from_ts(tf_min) if all_tf else None,
+                "tx_max": _iso_from_ts(tf_max) if all_tf else None,
+            },
+        }
+
+    async def api_v4_graph(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        selected_scope = request.query_params.get("scope", "all")
+        f_mem_type = (request.query_params.get("memory_type") or "").strip().lower()
+        f_epistemic = (request.query_params.get("epistemic_class") or "").strip().lower()
+        f_lifecycle = (request.query_params.get("lifecycle_status") or "").strip().lower()
+        f_visibility = (request.query_params.get("visibility") or "").strip().lower()
+        f_para = (request.query_params.get("para") or "").strip().lower()
+        include_thoughts = str(request.query_params.get("include_thoughts", "true")).lower() not in {"0", "false", "no"}
+        valid_at_raw = request.query_params.get("valid_at") or None
+        tx_at_raw = request.query_params.get("tx_at") or None
+        include_telemetry = str(request.query_params.get("include_telemetry", "true")).lower() not in {"0", "false", "no"}
+        limit = max(1, min(int(request.query_params.get("limit", 300) or 300), 1000))
+        cache_key = (
+            identity["tenant_id"] if identity else None,
+            selected_scope,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            f_visibility,
+            f_para,
+            include_thoughts,
+            valid_at_raw,
+            tx_at_raw,
+            include_telemetry,
+            limit,
+        )
+        now_m = time.monotonic()
+        cached_g = _graph_v4_cache.get(cache_key)
+        if cached_g is not None and (now_m - cached_g[0]) < 8.0:
+            return JSONResponse(cached_g[1])
+        payload = await asyncio.to_thread(
+            _build_v4_graph,
+            identity,
+            selected_scope,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            f_visibility,
+            f_para,
+            include_thoughts,
+            valid_at_raw,
+            tx_at_raw,
+            include_telemetry,
+            limit,
+        )
+        if len(_graph_v4_cache) >= 24:
+            _graph_v4_cache.clear()
+        _graph_v4_cache[cache_key] = (time.monotonic(), payload)
+        return JSONResponse(payload)
+
+    def _build_timeline_feed(
+        identity: dict[str, Any] | None,
+        scope: str | None,
+        valid_at_raw: str | None,
+        tx_at_raw: str | None,
+        f_mem_type: str,
+        f_epistemic: str,
+        f_lifecycle: str,
+        limit: int,
+    ) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        from .memory_model import infer_memory_type
+
+        valid_at_ts = _parse_iso_ts(valid_at_raw)
+        tx_at_ts = _parse_iso_ts(tx_at_raw)
+
+        mem_rows = cortex.store.iter_memory_rows(
+            exclude_lifecycle=(),
+            tenant_id=identity["tenant_id"] if identity else None,
+            include_legacy=_legacy_visible(identity),
+            order="created_desc",
+            limit=limit,
+        )
+        memories: list[dict[str, Any]] = []
+        all_ts: list[float] = []
+        for row in mem_rows:
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            mem_scope = str(meta.get("scope") or row.get("namespace") or "shared")
+            if scope and scope != "all" and _plain_scope_id(mem_scope) != _plain_scope_id(scope):
+                continue
+            ep = str(row.get("epistemic_class") or "fact").lower()
+            mt = infer_memory_type(epistemic_class=ep, memory_type=row.get("memory_type") or meta.get("memory_type"))
+            lc = str(row.get("lifecycle_status") or "active").lower()
+            if f_mem_type and mt != f_mem_type:
+                continue
+            if f_epistemic and ep != f_epistemic:
+                continue
+            if f_lifecycle and lc != f_lifecycle:
+                continue
+            vf = row.get("valid_from") or row.get("created_at")
+            vu = row.get("valid_until")
+            tf = row.get("tx_from") or row.get("created_at")
+            tt = row.get("tx_to")
+            ts_val = _parse_iso_ts(vf or row.get("created_at"))
+            if ts_val is not None:
+                all_ts.append(ts_val)
+            memories.append({
+                "id": row["id"],
+                "title": str(meta.get("title") or row.get("text") or "")[:90],
+                "text": str(row.get("text") or "")[:360],
+                "memory_type": mt,
+                "epistemic_class": ep,
+                "lifecycle_status": lc,
+                "visibility": str(row.get("visibility") or "private").lower(),
+                "para_category": str(meta.get("para_category") or classify_para(str(row.get("text") or "")).get("category") or "area").lower(),
+                "scope": mem_scope,
+                "agent_id": meta.get("agent_id"),
+                "content_hash": row.get("content_hash"),
+                "supersedes_id": row.get("supersedes_id"),
+                "trace_id": meta.get("trace_id"),
+                "source_origin": meta.get("source_origin") or row.get("source_id"),
+                "is_telemetry": row.get("source_id") in {"otlp:traces", "otlp:logs"},
+                "bitemporal": {"valid_from": vf, "valid_until": vu, "tx_from": tf, "tx_to": tt},
+                "bitemporal_state": _bitemporal_state(
+                    valid_from=vf, valid_until=vu, tx_from=tf, tx_to=tt,
+                    lifecycle_status=lc, valid_at_ts=valid_at_ts, tx_at_ts=tx_at_ts,
+                ),
+                "created_at": row.get("created_at"),
+            })
+
+        sessions = cortex.get_session_distribution()
+        if scope and scope != "all":
+            plain = _plain_scope_id(scope).lower()
+            sessions = [
+                s for s in sessions
+                if _plain_scope_id(s.get("scope_id") or "").lower() == plain
+                or str(s.get("agent_id") or "").lower() == plain.replace("agent:", "")
+            ]
+        for s in sessions:
+            s_ts = _parse_iso_ts(s.get("last_at") or s.get("started_at") or s.get("first_at"))
+            if s_ts is not None:
+                all_ts.append(s_ts)
+
+        ledger_events = cortex.store.list_recent_events(limit=120)
+        for ev in ledger_events:
+            e_ts = _parse_iso_ts(ev.get("timestamp"))
+            if e_ts is not None:
+                all_ts.append(e_ts)
+
+        chain = _cached_verify_chain()
+        strata = _build_v2_strata_snapshot(tenant_id=identity["tenant_id"] if identity else None)
+        otel_payload = _build_otel_traces_payload(identity, scope=scope, limit=60)
+        otel_traces = otel_payload["traces"]
+        for t in otel_traces:
+            t_ts = _parse_iso_ts(t.get("start_time"))
+            if t_ts is not None:
+                all_ts.append(t_ts)
+
+        # Build 32 synchronized density buckets for the Temporal Command Deck
+        bucket_count = 32
+        min_ts = min(all_ts) if all_ts else time.time() - 3600
+        max_ts = max(all_ts) if all_ts else time.time()
+        span = max(max_ts - min_ts, 60.0)
+        buckets = [
+            {
+                "index": i,
+                "start": datetime.fromtimestamp(min_ts + (span * i / bucket_count), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "memories": 0,
+                "sessions": 0,
+                "events": 0,
+                "traces": 0,
+            }
+            for i in range(bucket_count)
+        ]
+
+        def _inc(ts_raw: Any, key: str) -> None:
+            v = _parse_iso_ts(ts_raw)
+            if v is None:
+                return
+            bi = min(bucket_count - 1, max(0, int(((v - min_ts) / span) * bucket_count)))
+            buckets[bi][key] += 1
+
+        for m in memories:
+            _inc(m["bitemporal"].get("valid_from") or m.get("created_at"), "memories")
+        for s in sessions:
+            _inc(s.get("last_at") or s.get("started_at") or s.get("first_at"), "sessions")
+        for ev in ledger_events:
+            _inc(ev.get("timestamp"), "events")
+        for t in otel_traces:
+            _inc(t.get("start_time"), "traces")
+
+        # Collect agent reasoning exchanges (xb:Thought) for Timeline & Ontology views
+        thoughts: list[dict[str, Any]] = []
+        try:
+            th_rows = cortex.store.iter_exchange_rows(
+                reasoning_only=True, order="insertion_desc", limit=150,
+            )
+        except Exception:
+            th_rows = []
+        for trow in th_rows:
+            th_scope = str(trow.get("scope_id") or f"agent:{trow.get('agent_id') or 'agent'}")
+            if identity and th_scope.startswith("tenant:") and not th_scope.startswith(f"tenant:{identity['tenant_id']}:"):
+                continue
+            if scope and scope != "all" and _plain_scope_id(th_scope) != _plain_scope_id(scope):
+                continue
+            th_text = str(trow.get("thinking_text") or "").strip() or str(trow.get("prompt_text") or "").strip()
+            if not th_text:
+                continue
+            th_ts = _parse_iso_ts(trow.get("created_at"))
+            if th_ts is not None:
+                all_ts.append(th_ts)
+            thoughts.append({
+                "exchange_id": str(trow.get("exchange_id") or ""),
+                "session_id": str(trow.get("session_id") or ""),
+                "agent_id": str(trow.get("agent_id") or "agent"),
+                "scope": th_scope,
+                "prompt_text": str(trow.get("prompt_text") or "")[:400],
+                "thinking_text": th_text[:1000],
+                "response_text": str(trow.get("response_text") or "")[:400],
+                "tool_calls": trow.get("tool_calls") or [],
+                "turn_hash": str(trow.get("turn_hash") or ""),
+                "para_category": str(classify_para(th_text).get("category") or "project").lower(),
+                "created_at": trow.get("created_at"),
+                "ontology_class": "xb:Thought",
+                "memory_type": "thought",
+                "epistemic_class": "inference",
+                "visibility": "private",
+            })
+
+        return {
+            "memories": memories,
+            "thoughts": thoughts,
+            "sessions": sessions,
+            "ledger_events": ledger_events,
+            "chain": {
+                "valid": bool(chain.get("valid", False)),
+                "event_count": int(chain.get("event_count", len(ledger_events))),
+                "head_hash": chain.get("head_hash"),
+            },
+            "strata": strata,
+            "otel_traces": otel_traces,
+            "density_buckets": buckets,
+            "bounds": {
+                "min_ts": datetime.fromtimestamp(min_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "max_ts": datetime.fromtimestamp(max_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+            "ontology_version": "0.7.0",
+        }
+
+    async def api_timeline_feed(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        scope = request.query_params.get("scope") or None
+        valid_at_raw = request.query_params.get("valid_at") or None
+        tx_at_raw = request.query_params.get("tx_at") or None
+        f_mem_type = (request.query_params.get("memory_type") or "").strip().lower()
+        f_epistemic = (request.query_params.get("epistemic_class") or "").strip().lower()
+        f_lifecycle = (request.query_params.get("lifecycle_status") or "").strip().lower()
+        limit = max(1, min(int(request.query_params.get("limit", 250) or 250), 600))
+        payload = await asyncio.to_thread(
+            _build_timeline_feed,
+            identity,
+            scope,
+            valid_at_raw,
+            tx_at_raw,
+            f_mem_type,
+            f_epistemic,
+            f_lifecycle,
+            limit,
+        )
+        return JSONResponse(payload)
+
+    def _build_ontology_overview(identity: dict[str, Any] | None) -> dict[str, Any]:
+        from .memory_model import infer_memory_type
+        mem_rows = cortex.store.iter_memory_rows(
+            exclude_lifecycle=(),
+            tenant_id=identity["tenant_id"] if identity else None,
+            include_legacy=_legacy_visible(identity),
+            order="created_desc",
+            limit=2000,
+        )
+        axes: dict[str, dict[str, int]] = {
+            "memory_type": {"semantic": 0, "episodic": 0, "procedural": 0, "taxonomic": 0, "thought": 0},
+            "epistemic_class": {"fact": 0, "inference": 0, "assumption": 0, "belief": 0, "goal": 0, "observation": 0, "rule": 0, "decision": 0},
+            "lifecycle_status": {"active": 0, "superseded": 0, "contradicted": 0, "quarantined": 0, "forgotten": 0},
+            "visibility": {"private": 0, "namespace": 0, "tenant": 0, "shared": 0, "public": 0},
+        }
+        para_counts: dict[str, int] = {"project": 0, "area": 0, "resource": 0, "archive": 0}
+        tel_count = 0
+        mem_count = 0
+        for row in mem_rows:
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            is_tel = row.get("source_id") in {"otlp:traces", "otlp:logs"} or meta.get("otlp_type") in {"span", "log"}
+            if is_tel:
+                tel_count += 1
+            else:
+                mem_count += 1
+            ep = str(row.get("epistemic_class") or "fact").lower()
+            mt = infer_memory_type(epistemic_class=ep, memory_type=row.get("memory_type") or meta.get("memory_type"))
+            lc = str(row.get("lifecycle_status") or "active").lower()
+            vis = str(row.get("visibility") or meta.get("visibility") or "private").lower()
+            pc = str(meta.get("para_category") or classify_para(str(row.get("text") or "")).get("category") or "area").lower()
+            if pc in para_counts:
+                para_counts[pc] += 1
+            axes["memory_type"][mt] = axes["memory_type"].get(mt, 0) + 1
+            axes["epistemic_class"][ep] = axes["epistemic_class"].get(ep, 0) + 1
+            axes["lifecycle_status"][lc] = axes["lifecycle_status"].get(lc, 0) + 1
+            axes["visibility"][vis] = axes["visibility"].get(vis, 0) + 1
+
+        agents = _safe_enriched_agents(identity)
+        did_class_counts: dict[str, int] = {"SubjectId": 0, "LegacyKeyId": 0, "unclassified": 0}
+        erc_state_counts: dict[str, int] = {"BindingVerified": 0, "BindingPending": 0, "BindingRevoked": 0}
+        deploy_counts: dict[str, int] = {}
+        liveness_counts: dict[str, int] = {}
+        for a in agents:
+            dc = a.get("did_class") or "unclassified"
+            did_class_counts[dc] = did_class_counts.get(dc, 0) + 1
+            ds = str(a.get("deployment_scope") or "unknown")
+            deploy_counts[ds] = deploy_counts.get(ds, 0) + 1
+            ls = str(a.get("liveness_state") or "unknown")
+            liveness_counts[ls] = liveness_counts.get(ls, 0) + 1
+            for c in a.get("erc8004_identities") or []:
+                bs = str(c.get("binding_state") or "BindingPending")
+                erc_state_counts[bs] = erc_state_counts.get(bs, 0) + 1
+
+        v7_fn = getattr(cortex.store, "list_v7_ontology_collections", None)
+        v7 = v7_fn() if callable(v7_fn) else {}
+        chain = _cached_verify_chain()
+        span_list_fn = getattr(cortex.store, "list_spans", None)
+        raw_spans = span_list_fn(limit=2000) if callable(span_list_fn) else []
+        try:
+            thought_rows_ov = cortex.store.iter_exchange_rows(reasoning_only=True, limit=2000)
+            thought_count_ov = sum(
+                1 for tr in thought_rows_ov
+                if not identity or not str(tr.get("scope_id") or "").startswith("tenant:")
+                or str(tr.get("scope_id") or "").startswith(f"tenant:{identity['tenant_id']}:")
+            )
+        except Exception:
+            thought_count_ov = 0
+        axes["memory_type"]["thought"] = max(axes["memory_type"].get("thought", 0), thought_count_ov)
+        sop_rel_count = int(cortex.store.count_relations())
+        active_prov = cortex.store.get_active_provider()
+        active_provider_summary = (
+            {
+                "id": active_prov.id,
+                "name": active_prov.name,
+                "provider_type": active_prov.provider_type,
+                "default_model": active_prov.default_model,
+                "has_key": bool(active_prov.api_key),
+            }
+            if active_prov is not None
+            else None
+        )
+
+        return {
+            "version": "0.7.0",
+            "axes": axes,
+            "para_counts": para_counts,
+            "thought_count": thought_count_ov,
+            "sop_relation_count": sop_rel_count,
+            "active_provider": active_provider_summary,
+            "containment": {
+                "namespaces": [
+                    {
+                        "namespace_id": n.get("namespace_id") or n.get("name"),
+                        "name": n.get("name") or n.get("namespace_id"),
+                        "scope": n.get("scope") or "tenant",
+                        "bound_agent_id": n.get("bound_agent_id"),
+                        "workspace_id": n.get("workspace_id"),
+                    }
+                    for n in v7.get("namespaces") or []
+                ],
+                "memory_shares": [
+                    {
+                        "shared_memory_id": s.get("shared_memory_id"),
+                        "namespace_id": s.get("namespace_id"),
+                        "recipient_id": s.get("recipient_id"),
+                        "recipient_kind": s.get("recipient_kind"),
+                        "purpose": s.get("purpose"),
+                        "expires_at": s.get("expires_at"),
+                        "revoked_at": s.get("revoked_at"),
+                    }
+                    for s in v7.get("memory_shares") or []
+                ],
+                "publication_records": v7.get("publication_records") or [],
+            },
+            "identity": {
+                "agent_count": len(agents),
+                "did_class_counts": did_class_counts,
+                "erc8004_binding_states": erc_state_counts,
+                "deployment_scope_counts": deploy_counts,
+                "liveness_state_counts": liveness_counts,
+                "authority_grant_count": len(v7.get("authority_grants") or []),
+                "identity_record_count": len(v7.get("agent_identities") or []),
+                "agents": agents,
+            },
+            "evidence_vs_telemetry": {
+                "memory_records": mem_count,
+                "untrusted_otel_memories": tel_count,
+                "otel_spans_collection": len(raw_spans),
+                "signed_ledger_events": int(chain.get("event_count", 0)),
+                "chain_valid": bool(chain.get("valid", False)),
+            },
+        }
+
+    async def api_ontology_overview(request: Request) -> JSONResponse:
+        identity = _identity(request)
+        return JSONResponse(await asyncio.to_thread(_build_ontology_overview, identity))
+
     # Hosted agent protocols: Streamable HTTP MCP subset + A2A, behind the
     # same hosted default-deny auth/tenant isolation as REST/OTLP.
     agent_protocols = AgentProtocolHandlers(
@@ -6555,7 +8347,6 @@ em {{ color: #94a3b8; }}
         Route("/api/connectors/google-workspace/oauth-exchange", api_connectors_google_oauth_exchange, methods=["POST"]),
         Route("/api/connectors/google-workspace/oauth-url", api_connectors_google_oauth_url, methods=["GET"]),
         Route("/api/connectors/google-workspace/oauth-callback", api_oauth_callback, methods=["GET"]),
-        Route("/auth", api_oauth_callback, methods=["GET"]),
         Route("/api/connectors/google-workspace", api_connectors_google_workspace, methods=["POST"]),
         Route("/api/connectors/pdf/preview", api_connectors_pdf_preview, methods=["GET"]),
         Route("/api/connectors/file/preview", api_connectors_file_preview, methods=["GET"]),
@@ -6675,16 +8466,76 @@ em {{ color: #94a3b8; }}
         Route("/api/workflows/definitions", api_workflows_save_definition, methods=["POST"]),
         Route("/api/workflows/definitions/{workflow_id}", api_workflows_delete_definition, methods=["DELETE"]),
         Route("/api/workflows/definitions/{workflow_id}/bind", api_workflows_bind_definition, methods=["POST"]),
+        # Super-Cortex vNext parallel UI APIs (MongoDB-native + v0.7 ontology)
+        Route("/api/otel/traces", api_otel_traces, methods=["GET"]),
+        Route("/api/otel/traces/{trace_id}", api_otel_trace_detail, methods=["GET"]),
+        Route("/api/otel/logs", api_otel_logs, methods=["GET"]),
+        Route("/api/v4/graph", api_v4_graph, methods=["GET"]),
+        Route("/api/timeline/feed", api_timeline_feed, methods=["GET"]),
+        Route("/api/ontology/overview", api_ontology_overview, methods=["GET"]),
     ]
 
-    # Mount static viewer directory (viewer/index.html is the canonical single-source studio)
-    resolved_dist = Path(viewer_dist) if viewer_dist else (Path(__file__).resolve().parent.parent.parent / "viewer")
-    if not (resolved_dist.exists() and (resolved_dist / "index.html").exists()):
-        fallback_viewer = Path(__file__).resolve().parent.parent.parent / "viewer" / "dist"
-        if fallback_viewer.exists() and (fallback_viewer / "index.html").exists():
-            resolved_dist = fallback_viewer
-    if resolved_dist.exists() and (resolved_dist / "index.html").exists():
-        routes.append(Mount("/", StaticFiles(directory=str(resolved_dist), html=True), name="viewer"))
+    # Mount Super-Cortex Observatory UI (cortex-ui/dist) as primary UI at /
+    # (legacy single-file viewer is archived under archive/legacy-viewer/).
+    _repo_root = Path(__file__).resolve().parent.parent.parent
+    _next_candidates: list[Path] = []
+    if next_ui_dist:
+        _next_candidates.append(Path(next_ui_dist))
+    for _env_key in ("SUPER_CORTEX_UI_DIR", "SUPER_CORTEX_NEXT_UI_DIST"):
+        _env_val = os.getenv(_env_key)
+        if _env_val:
+            _next_candidates.append(Path(_env_val))
+    if viewer_dist:
+        _vd_path = Path(viewer_dist)
+        if (_vd_path / "assets").is_dir():
+            _next_candidates.append(_vd_path)
+    _next_candidates.extend([
+        _repo_root / "cortex-ui" / "dist",
+        Path("/app/cortex-ui-dist"),
+    ])
+    resolved_next_dist = next(
+        (p.resolve() for p in _next_candidates if p.exists() and (p / "index.html").exists()),
+        None,
+    )
+    if resolved_next_dist is not None:
+        async def api_ui_index(request: Request) -> Response:
+            return FileResponse(str(resolved_next_dist / "index.html"))
+
+        async def api_auth_entry(request: Request) -> Response:
+            # Handle legacy OAuth callback hits on /auth?code=...&state=... or /auth?error=...
+            qp = request.query_params
+            if (qp.get("code") and qp.get("state")) or qp.get("error"):
+                return await api_oauth_callback(request)
+            return FileResponse(str(resolved_next_dist / "index.html"))
+
+        async def api_ui_spa(request: Request) -> Response:
+            rel = str(request.path_params.get("path") or "").lstrip("/")
+            if rel.startswith(("api/", "v1/", "cortex-api/", "ws/")):
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            if rel:
+                candidate = (resolved_next_dist / rel).resolve()
+                if candidate.is_relative_to(resolved_next_dist) and candidate.is_file():
+                    return FileResponse(str(candidate))
+            return FileResponse(str(resolved_next_dist / "index.html"))
+
+        assets_dir = resolved_next_dist / "assets"
+        if assets_dir.is_dir():
+            routes.append(Mount("/assets", StaticFiles(directory=str(assets_dir)), name="cortex-ui-root-assets"))
+            routes.append(Mount("/next/assets", StaticFiles(directory=str(assets_dir)), name="cortex-ui-next-assets"))
+        # Backward-compatible /next routes so existing bookmarks/tabs keep working seamlessly
+        routes.append(Route("/auth", api_auth_entry, methods=["GET"]))
+        routes.append(Route("/next", api_ui_index, methods=["GET"]))
+        routes.append(Route("/next/{path:path}", api_ui_spa, methods=["GET"]))
+        routes.append(Route("/", api_ui_index, methods=["GET"]))
+        routes.append(Route("/{path:path}", api_ui_spa, methods=["GET"]))
+    elif viewer_dist:
+        routes.append(Route("/auth", api_oauth_callback, methods=["GET"]))
+        # Explicit opt-in fallback to archived legacy viewer only when passed via --viewer-dist
+        resolved_dist = Path(viewer_dist)
+        if resolved_dist.exists() and (resolved_dist / "index.html").exists():
+            routes.append(Mount("/", StaticFiles(directory=str(resolved_dist), html=True), name="archived-viewer"))
+    else:
+        routes.append(Route("/auth", api_oauth_callback, methods=["GET"]))
 
     # -------------------------------------------------------------------------
     # Hosted default-deny auth middleware
@@ -6918,8 +8769,9 @@ em {{ color: #94a3b8; }}
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins(),
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Api-Key",
+        allow_headers=["Authorization", "Content-Type", "X-Api-Key", "X-CSRF-Token",
                        "Mcp-Session-Id", "MCP-Protocol-Version", "Accept"],
         expose_headers=["Mcp-Session-Id"],
     )
@@ -6932,12 +8784,13 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Run the Super-Cortex Managed & Studio HTTP Server")
     parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=10000)
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "10000")))
     parser.add_argument("--viewer-dist", default=None)
+    parser.add_argument("--next-ui-dist", default=None)
     args = parser.parse_args()
 
     uvicorn.run(
-        create_app(viewer_dist=args.viewer_dist),
+        create_app(viewer_dist=args.viewer_dist, next_ui_dist=args.next_ui_dist),
         host=args.host,
         port=args.port,
         workers=1,
