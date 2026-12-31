@@ -40,16 +40,26 @@ export class AuthRequiredError extends Error {
   }
 }
 
+// In-memory session token fallback for cross-site deployments where browsers
+// reject third-party SameSite=None cookies (e.g. *.onrender.com hosts are
+// separate sites under the PSL). Never persisted to web storage.
+let memorySessionToken: string | null = null;
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const authHeader: Record<string, string> = memorySessionToken
+    ? { Authorization: `Bearer ${memorySessionToken}` }
+    : {};
   const res = await fetch(apiUrl(url), {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      ...authHeader,
       ...(init?.headers ?? {}),
     },
     ...init,
   });
   if (res.status === 401) {
+    memorySessionToken = null;
     throw new AuthRequiredError();
   }
   if (!res.ok) {
@@ -71,6 +81,12 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
 }
 
 export const api = {
+  acceptSessionToken: (token: string | null) => {
+    memorySessionToken = token && token.trim() ? token.trim() : null;
+  },
+  clearSessionToken: () => {
+    memorySessionToken = null;
+  },
   me: () => req<MeResponse>("/api/managed/me"),
   oauthProviders: () => req<OAuthProvidersResponse>("/api/managed/oauth/providers"),
   // Auth0 Universal Login (authorization-code + PKCE, backend-mediated; parity with integrity-console).
@@ -89,7 +105,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
-  logout: () => req<Record<string, unknown>>("/api/managed/logout", { method: "POST" }),
+  logout: async () => {
+    memorySessionToken = null;
+    return req<Record<string, unknown>>("/api/managed/logout", { method: "POST" });
+  },
   status: () => req<StatusResponse>("/api/status"),
   scopes: () =>
     req<{ scopes: Array<{ scope_id: string; name: string; scope_type?: string }> }>("/api/scopes"),

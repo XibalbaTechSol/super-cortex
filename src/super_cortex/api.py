@@ -5355,9 +5355,18 @@ em {{ color: #94a3b8; }}
             if want_json:
                 # Never return the session token in the body; cookie only.
                 return _session_json_response(result)
+            import urllib.parse
+
+            session_token = result["session"]["token"]
+            target_url = _post_login_redirect(str(flow_redirect_to or "/auth"))
+            # Fragment token fallback for cross-site cookie rejection (e.g.
+            # super-cortex-ui.onrender.com -> cortex-managed-pilot-ljhy.onrender.com
+            # are separate sites under the PSL). Fragments are never sent to servers.
             resp = RedirectResponse(
-                _post_login_redirect(str(flow_redirect_to or "/auth")), status_code=302)
-            _attach_session_cookie(resp, result["session"]["token"])
+                f"{target_url}#token={urllib.parse.quote(session_token, safe='')}",
+                status_code=302,
+            )
+            _attach_session_cookie(resp, session_token)
             return resp
         except Exception as exc:
             if want_json:

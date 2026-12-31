@@ -24,13 +24,20 @@ export function AuthGate({ onAuthenticated, onCancel }: Props) {
   useEffect(() => {
     // Auth0 callback completion (mirrors integrity-console/console/src/pages/AuthPage.tsx):
     // backend sets the HttpOnly session cookie server-side and redirects back with ?auth0=complete.
+    // On cross-site deployments (*.onrender.com PSL boundary), the backend also returns the
+    // session token in the URL fragment; store it in memory only and strip it from the URL.
     const params = new URLSearchParams(window.location.search);
+    const fragmentToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
     const hasComplete = params.get("auth0") === "complete";
     const hasError = Boolean(params.get("auth0_error") || params.get("oauth_error") || params.get("error"));
     const code = params.get("code");
     const state = params.get("state");
 
-    if (!hasComplete && !hasError && !(code && state)) return;
+    if (!hasComplete && !hasError && !(code && state) && !fragmentToken) return;
+
+    if (fragmentToken) {
+      api.acceptSessionToken(fragmentToken);
+    }
 
     window.history.replaceState(null, "", window.location.pathname || "/");
 
