@@ -215,7 +215,9 @@ export function App() {
     };
   }, []);
 
-  const { connected, events } = useRealtimeEvents(liveEnabled && !authRequired, (ev) => {
+  const { connected, events } = useRealtimeEvents(
+    liveEnabled && !authRequired && !showAuthScreen && status !== null,
+    (ev) => {
     if (["memory_created", "memory_deleted", "otlp_telemetry", "thought_recorded", "relations_updated"].includes(ev.type)) {
       if (sseTimerRef.current !== null) window.clearTimeout(sseTimerRef.current);
       sseTimerRef.current = window.setTimeout(() => {

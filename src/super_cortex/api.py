@@ -31,8 +31,6 @@ from .agent0_bridge import (
 )
 from .ais_reward import (
     TrajectoryStepInput,
-    build_dpo_preference_pair,
-    compute_grpo_advantages,
     evaluate_trajectory_rewards,
     multiplicative_reward,
 )
@@ -58,17 +56,14 @@ from .hierarchical_graphrag import (
     query_hierarchical_graphrag,
 )
 from .truth_maintenance import (
-    build_dependency_dag,
     propagate_invalidation,
     verify_belief_justification,
 )
 from .zkp import (
     create_zkp_invariant_proof,
-    generate_zkp_commitment,
     verify_zkp_invariant_proof,
 )
 from .inference import (
-    call_llm,
     run_graph_rag_query,
     scrub_error_text,
     run_graph_synthesis,
@@ -83,7 +78,7 @@ from .managed import (
     SESSION_TTL_HOURS,
 )
 from .memory import SuperCortex
-from .models import ProviderRecord, ProviderType
+from .models import ProviderRecord
 from xibalba_auth0 import Auth0Error, Auth0Verifier
 from .oauth_and_storage import (
     OAuthFlowStore,
@@ -93,7 +88,7 @@ from .oauth_and_storage import (
 )
 from .plans import PLANS
 from .secrets_at_rest import SecretKeyMissing, is_operator_identity
-from .redaction_and_otlp import ingest_otlp_logs, ingest_otlp_traces, redact_secrets
+from .redaction_and_otlp import ingest_otlp_logs, ingest_otlp_traces
 from .ssrf_guard import (
     SSRFError,
     allowlist_from_env,
@@ -535,7 +530,7 @@ def create_app(
         oracle_url = (
             os.environ.get("INTEGRITY_ORACLE_URL")
             or os.environ.get("ORACLE_URL")
-            or "https://integrity-oracle.onrender.com"
+            or "https://integrity-oracle-7klo.onrender.com"
         ).rstrip("/")
         now = _t.monotonic()
         result: dict[str, dict[str, Any] | None] = {}
@@ -706,14 +701,14 @@ def create_app(
                     "agent_name": a.get("name"),
                     "device_name": a.get("client_type"),
                     "did_class": did_class_for(did_str) if did_str else None,
-                    "ontology_version": "0.7.0",
+                    "ontology_version": "0.8.0",
                     "erc8004_identities": erc8004_list,
                     "erc8004": primary_erc8004,
                 })
             return JSONResponse({
                 "agents": enriched,
                 "tenant_id": workspace_id,
-                "ontology_version": "0.7.0",
+                "ontology_version": "0.8.0",
                 "oracle_reachable": bool(oracle_erc8004) or not dids_to_lookup,
                 "primary_profile_id": workspace_id,
             })
@@ -756,7 +751,7 @@ def create_app(
             if validated_erc:
                 res["erc8004_identities"] = validated_erc
                 res["erc8004"] = validated_erc[0]
-            res["ontology_version"] = "0.7.0"
+            res["ontology_version"] = "0.8.0"
             res["did_class"] = did_class_for(did) if did else None
             await broadcast_event("agent_registered", res)
             return JSONResponse(res)
@@ -1585,7 +1580,7 @@ def create_app(
                 "pos2D": [round(ex, 1), round(ez, 1), 0],
                 "confidence": 0.98,
                 "hash": f"0xENT_{hashlib.sha256(ent.encode()).hexdigest()[:8].upper()}",
-                "content": f"Knowledge Graph Entity in Subject-Object-Predicate relational network.",
+                "content": "Knowledge Graph Entity in Subject-Object-Predicate relational network.",
                 "scope": "shared",
             })
             existing_node_ids.add(ent)
@@ -1670,9 +1665,9 @@ def create_app(
         # 2. Power-Iteration PageRank, Graph Degree & Meaningful Size/Color Encoding
         ranks = compute_pagerank(nodes, links)
         deg_map: dict[str, int] = {}
-        for l in links:
-            s_id = l.get("source")
-            t_id = l.get("target")
+        for item in links:
+            s_id = item.get("source")
+            t_id = item.get("target")
             if isinstance(s_id, str):
                 deg_map[s_id] = deg_map.get(s_id, 0) + 1
             if isinstance(t_id, str):
@@ -2423,11 +2418,11 @@ def create_app(
         body = await request.json()
         links = body.get("links", [])
         created_count = 0
-        for l in links:
-            sub = l.get("subject", "").strip()
-            pred = l.get("predicate", "").strip()
-            obj = l.get("object", "").strip()
-            conf = float(l.get("confidence", 0.95))
+        for item in links:
+            sub = item.get("subject", "").strip()
+            pred = item.get("predicate", "").strip()
+            obj = item.get("object", "").strip()
+            conf = float(item.get("confidence", 0.95))
             if sub and pred and obj:
                 cortex.store.add_entity(sub, evidence_links=["ai_discovery"])
                 cortex.store.add_entity(obj, evidence_links=["ai_discovery"])
@@ -3959,9 +3954,9 @@ em {{ color: #94a3b8; }}
 
     async def api_context_inject(request: Request) -> JSONResponse:
         """Assembles deterministic prompt-ready context (invariants, rules, SOP triples, scope bounds) in < 15ms."""
-        query = request.query_params.get("q", "")
+        request.query_params.get("q", "")
         scope = request.query_params.get("scope", "shared")
-        max_tokens = int(request.query_params.get("max_tokens", 1500))
+        int(request.query_params.get("max_tokens", 1500))
 
         t0 = time.perf_counter()
         rules = cortex.list_memories(epistemic_class="rule", limit=10)
@@ -5903,8 +5898,8 @@ em {{ color: #94a3b8; }}
             }
         elif "pid" in lowered or "quant" in lowered or "health" in lowered:
             reply_text = (
-                f"PID Quant Controller telemetry nominal: Kp=1.85, Ki=0.22, Kd=0.08. "
-                f"Drawdown ceiling: 0.00%. Volatility filter: stable regime."
+                "PID Quant Controller telemetry nominal: Kp=1.85, Ki=0.22, Kd=0.08. "
+                "Drawdown ceiling: 0.00%. Volatility filter: stable regime."
             )
             reply_data = {
                 "status": "healthy",
@@ -8232,6 +8227,7 @@ em {{ color: #94a3b8; }}
 
     routes = [
         Route("/healthz", api_healthz, methods=["GET"]),
+        Route("/health", api_healthz, methods=["GET"]),
         Route("/mcp", agent_protocols.handle_mcp, methods=["GET", "POST", "DELETE"]),
         Route("/a2a", agent_protocols.handle_a2a, methods=["GET", "POST"]),
         Route("/.well-known/agent-card.json", agent_protocols.handle_agent_card, methods=["GET"]),
@@ -8552,7 +8548,7 @@ em {{ color: #94a3b8; }}
     # (Authorization: Bearer sc_live_... or x-api-key, hashed at rest,
     # scoped), or an Auth0 JWT.
     _PUBLIC_EXACT: set[tuple[str, str]] = {
-        ("GET", "/healthz"),
+        ("GET", "/healthz"), ("GET", "/health"),
         ("GET", "/api/managed/plans"), ("GET", "/api/plans"),
         ("POST", "/api/contact"),
         ("POST", "/api/managed/logout"), ("POST", "/api/auth/logout"),

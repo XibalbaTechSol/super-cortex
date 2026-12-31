@@ -16,7 +16,7 @@ from super_cortex.ais_reward import (
 from super_cortex.api import create_app
 from super_cortex.config import SuperCortexConfig
 from super_cortex.legacy_migration import migrate_legacy_cortex_databases
-from super_cortex.managed import ManagedConfig, ManagedControl
+from super_cortex.managed import ManagedConfig
 from super_cortex.memory import SuperCortex
 from super_cortex.oauth_and_storage import (
     GitHubOAuthProvider,

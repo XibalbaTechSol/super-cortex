@@ -10,13 +10,9 @@ from .config import SuperCortexConfig
 from .redaction_and_otlp import redact_secrets
 from .models import (
     AgentRecord,
-    EntityRecord,
     EpistemicClass,
-    EventRecord,
-    ExchangeRecord,
     LifecycleStatus,
     MemoryRecord,
-    RelationRecord,
     ScopeRecord,
     ScopeType,
     utc_now_iso,
@@ -676,7 +672,7 @@ class SuperCortex:
 
         When the caller asserts an Integrity identity (``did`` and/or
         ``tenant_id``), the registration payload is projected through
-        xibalba-ontology v0.7 and must satisfy the ``agent-registration``
+        xibalba-ontology v0.8 and must satisfy the ``agent-registration``
         shape before anything is written. Legacy registrations without an
         asserted identity keep working unchanged.
         """

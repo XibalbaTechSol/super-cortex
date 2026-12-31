@@ -6,10 +6,10 @@ import json
 import time
 import pytest
 
-from super_cortex.managed import LimitExceeded, ManagedConfig, ManagedControl
+from super_cortex.managed import ManagedConfig, ManagedControl
 from super_cortex.plans import PLANS
 from support_mongo import make_store
-from super_cortex.stripe_gateway import BillingUnavailable, StripeConfig, StripeGateway
+from super_cortex.stripe_gateway import StripeConfig, StripeGateway
 
 
 class FakeStripeGateway(StripeGateway):

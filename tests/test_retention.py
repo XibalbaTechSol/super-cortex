@@ -3,12 +3,11 @@ version, research keeps only memories. Synthetic text only (public repo)."""
 
 from __future__ import annotations
 
-import sqlite3
 
 import pytest
 from starlette.testclient import TestClient
 
-from super_cortex.engine import EngineStore, HashingEmbedder
+from super_cortex.engine import HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.dreaming import DreamStats, apply_proposals
 from super_cortex.engine.policy import build_policy
@@ -135,7 +134,7 @@ def test_research_drops_raw_content_once_memories_exist(store):
     store.mark_dreamed(NS, ["a"])
     doc = store.get_document(NS, "a")
     assert doc["content"] == "" and doc["rawDropped"]
-    assert contents(store) == [] and store.chunks([f"a#0"]) == {}
+    assert contents(store) == [] and store.chunks(["a#0"]) == {}
     memory = store.get_memories([memory_id])[memory_id]
     assert memory["isLatest"] and memory["sources"][0]["quote"] == "allergic to peanuts"
 

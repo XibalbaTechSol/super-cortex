@@ -16,7 +16,7 @@ from super_cortex.governance import (
 )
 from super_cortex.mongo.store import MongoStore
 from super_cortex.mongo.tenancy import TenantContext
-from support_mongo import make_ledger, make_store
+from support_mongo import make_ledger
 
 
 def test_promotion_gates_enforce_thresholds_and_human_signoff(tmp_path: Path) -> None:
@@ -67,7 +67,7 @@ def test_promotion_gates_enforce_thresholds_and_human_signoff(tmp_path: Path) ->
 
 
 def test_legal_hold_blocks_tombstone_then_erasure_preserves_audit_chain(tmp_path: Path) -> None:
-    db_path = tmp_path / "erasure.db"
+    tmp_path / "erasure.db"
     ledger = make_ledger()
     gov = CortexGovernanceEngine(ledger)
     ns = "hipaa_vault"
@@ -166,7 +166,7 @@ def test_compliance_bundle_and_cli_verify_replay(tmp_path: Path, monkeypatch) ->
 
 
 def test_compliance_bundle_counts_tombstoned_facts(tmp_path: Path) -> None:
-    db_path = tmp_path / "cli_v2.db"
+    tmp_path / "cli_v2.db"
     ledger = make_ledger()
     store = MongoStore(ledger._db, TenantContext(tenant_id="default", namespace_ids=frozenset({"shared"})), namespace_id="shared")
     gov = CortexGovernanceEngine(ledger)

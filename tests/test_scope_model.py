@@ -1,4 +1,4 @@
-"""Scope, identity and containment rules (ontology v0.6 model)."""
+"""Scope, identity and containment rules (unified ontology scope model)."""
 
 from __future__ import annotations
 

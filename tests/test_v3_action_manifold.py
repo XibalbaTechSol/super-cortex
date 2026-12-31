@@ -100,4 +100,4 @@ def test_action_manifold_endpoint_and_sixth_lens(tmp_path: Path) -> None:
     d2 = r2.json()
     assert d2["lens"] == "action_manifold"
     assert d2["node_count"] == 4
-    assert any(l["id"] == "action_manifold" for l in d2["available_lenses"])
+    assert any(item["id"] == "action_manifold" for item in d2["available_lenses"])

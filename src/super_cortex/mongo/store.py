@@ -31,8 +31,6 @@ from typing import Any
 
 from pymongo.errors import DuplicateKeyError
 
-logger = logging.getLogger(__name__)
-
 from ..merkle import (
     GENESIS_HASH,
     compute_merkle_proof,
@@ -67,6 +65,8 @@ from ..session_views import chronological_actions, empty_rebuild
 from ..session_views import rebuild_session as rebuild_session_view
 from .provenance import ProvenanceRepository, canonical_json
 from .tenancy import TenantContext
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 VISIBILITY_DEFAULT = "private"

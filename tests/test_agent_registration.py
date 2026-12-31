@@ -142,7 +142,7 @@ def test_api_agents_merges_shield_fleet_and_hides_undid_placeholders(tmp_path, m
 
     shield_payload = {
         "tenant_id": TENANT,
-        "ontology_version": "0.7.0",
+        "ontology_version": "0.8.0",
         "agents": [
             {
                 "agent_id": SUBJECT_DID,
@@ -194,11 +194,11 @@ def test_api_agents_merges_shield_fleet_and_hides_undid_placeholders(tmp_path, m
 
     data = client.get("/api/agents").json()
     assert data["tenant_id"] == TENANT
-    assert data["ontology_version"] == "0.7.0"
+    assert data["ontology_version"] == "0.8.0"
     assert len(data["agents"]) == 1
     agent = data["agents"][0]
     assert agent["did"] == SUBJECT_DID
     assert agent["handle"] == "xibalba.hermes"
-    assert agent["did_class"] == "SubjectId"
+    assert agent["did_class"] == "DidClassSubject"
     assert agent["erc8004"]["token_id"] == "11427"
     assert agent["erc8004"]["binding_state"] == "BindingVerified"

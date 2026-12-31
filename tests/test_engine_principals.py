@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from starlette.testclient import TestClient
 
-from super_cortex.engine import EngineStore, HashingEmbedder
+from super_cortex.engine import HashingEmbedder
 from super_cortex.engine.app import create_app
 from super_cortex.engine.principals import (
     NAMESPACE_RE,
@@ -286,8 +286,8 @@ def test_the_registry_reloads_when_the_file_changes(tmp_path):
     write_principals(path, [{"id": "op", "role": "operator", "token_sha256": token_digest("one"),
                              "namespaces": ["*"]}])
     registry = PrincipalRegistry(path)
-    assert registry.authenticate(f"Bearer one") is not None
-    assert registry.authenticate(f"Bearer two") is None
+    assert registry.authenticate("Bearer one") is not None
+    assert registry.authenticate("Bearer two") is None
     write_principals(path, [{"id": "op", "role": "operator", "token_sha256": token_digest("two"),
                              "namespaces": ["*"]}])
     assert registry.authenticate("Bearer one") is None

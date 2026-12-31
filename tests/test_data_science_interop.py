@@ -3,7 +3,6 @@ Tests for Data Science & Quantitative Modeling Interoperability Engine.
 Verifies GraphML XML, NetworkX node-link, CSV dataframes, and PyG tensor exports.
 """
 
-import json
 import xml.etree.ElementTree as ET
 import pytest
 from starlette.testclient import TestClient
@@ -85,10 +84,10 @@ def test_export_networkx_json(ds_cortex):
     assert len(data["links"]) >= 3
 
     # Verify links have source, target, predicate, confidence
-    for l in data["links"]:
-        assert "source" in l
-        assert "target" in l
-        assert "predicate" in l
+    for item in data["links"]:
+        assert "source" in item
+        assert "target" in item
+        assert "predicate" in item
 
 
 def test_export_graphml_xml(ds_cortex):

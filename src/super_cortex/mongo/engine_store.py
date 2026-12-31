@@ -229,65 +229,99 @@ class _PorterStemmer:
             return
         ch = self.b[self.k - 1]
         if ch == "a":
-            if self.ends("ational"): self.r("ate")
-            elif self.ends("tional"): self.r("tion")
+            if self.ends("ational"):
+                                     self.r("ate")
+            elif self.ends("tional"):
+                                      self.r("tion")
         elif ch == "c":
-            if self.ends("enci"): self.r("ence")
-            elif self.ends("anci"): self.r("ance")
+            if self.ends("enci"):
+                                  self.r("ence")
+            elif self.ends("anci"):
+                                    self.r("ance")
         elif ch == "e":
-            if self.ends("izer"): self.r("ize")
+            if self.ends("izer"):
+                                  self.r("ize")
         elif ch == "l":
-            if self.ends("bli"): self.r("ble")
-            elif self.ends("alli"): self.r("al")
-            elif self.ends("entli"): self.r("ent")
-            elif self.ends("eli"): self.r("e")
-            elif self.ends("ousli"): self.r("ous")
+            if self.ends("bli"):
+                                 self.r("ble")
+            elif self.ends("alli"):
+                                    self.r("al")
+            elif self.ends("entli"):
+                                     self.r("ent")
+            elif self.ends("eli"):
+                                   self.r("e")
+            elif self.ends("ousli"):
+                                     self.r("ous")
         elif ch == "o":
-            if self.ends("ization"): self.r("ize")
-            elif self.ends("ation"): self.r("ate")
-            elif self.ends("ator"): self.r("ate")
+            if self.ends("ization"):
+                                     self.r("ize")
+            elif self.ends("ation"):
+                                     self.r("ate")
+            elif self.ends("ator"):
+                                    self.r("ate")
         elif ch == "s":
-            if self.ends("alism"): self.r("al")
-            elif self.ends("iveness"): self.r("ive")
-            elif self.ends("fulness"): self.r("ful")
-            elif self.ends("ousness"): self.r("ous")
+            if self.ends("alism"):
+                                   self.r("al")
+            elif self.ends("iveness"):
+                                       self.r("ive")
+            elif self.ends("fulness"):
+                                       self.r("ful")
+            elif self.ends("ousness"):
+                                       self.r("ous")
         elif ch == "t":
-            if self.ends("aliti"): self.r("al")
-            elif self.ends("iviti"): self.r("ive")
-            elif self.ends("biliti"): self.r("ble")
+            if self.ends("aliti"):
+                                   self.r("al")
+            elif self.ends("iviti"):
+                                     self.r("ive")
+            elif self.ends("biliti"):
+                                      self.r("ble")
         elif ch == "g":
-            if self.ends("logi"): self.r("log")
+            if self.ends("logi"):
+                                  self.r("log")
 
     def step3(self) -> None:
         ch = self.b[self.k]
         if ch == "e":
-            if self.ends("icate"): self.r("ic")
-            elif self.ends("ative"): self.r("")
-            elif self.ends("alize"): self.r("al")
+            if self.ends("icate"):
+                                   self.r("ic")
+            elif self.ends("ative"):
+                                     self.r("")
+            elif self.ends("alize"):
+                                     self.r("al")
         elif ch == "i":
-            if self.ends("iciti"): self.r("ic")
+            if self.ends("iciti"):
+                                   self.r("ic")
         elif ch == "l":
-            if self.ends("ical"): self.r("ic")
-            elif self.ends("ful"): self.r("")
+            if self.ends("ical"):
+                                  self.r("ic")
+            elif self.ends("ful"):
+                                   self.r("")
         elif ch == "s":
-            if self.ends("ness"): self.r("")
+            if self.ends("ness"):
+                                  self.r("")
 
     def step4(self) -> None:
         if self.k <= self.k0 + 1:
             return
         ch = self.b[self.k - 1]
         if ch == "a":
-            if not self.ends("al"): return
+            if not self.ends("al"):
+                                    return
         elif ch == "c":
-            if not (self.ends("ance") or self.ends("ence")): return
+            if not (self.ends("ance") or self.ends("ence")):
+                                                             return
         elif ch == "e":
-            if not self.ends("er"): return
+            if not self.ends("er"):
+                                    return
         elif ch == "i":
-            if not self.ends("ic"): return
+            if not self.ends("ic"):
+                                    return
         elif ch == "l":
-            if not (self.ends("able") or self.ends("ible")): return
+            if not (self.ends("able") or self.ends("ible")):
+                                                             return
         elif ch == "n":
-            if not (self.ends("ant") or self.ends("ement") or self.ends("ment") or self.ends("ent")): return
+            if not (self.ends("ant") or self.ends("ement") or self.ends("ment") or self.ends("ent")):
+                                                                                                      return
         elif ch == "o":
             if self.ends("ion") and self.b[self.j] in "st":
                 pass
@@ -296,15 +330,20 @@ class _PorterStemmer:
             else:
                 return
         elif ch == "s":
-            if not self.ends("ism"): return
+            if not self.ends("ism"):
+                                     return
         elif ch == "t":
-            if not (self.ends("ate") or self.ends("iti")): return
+            if not (self.ends("ate") or self.ends("iti")):
+                                                           return
         elif ch == "u":
-            if not self.ends("ous"): return
+            if not self.ends("ous"):
+                                     return
         elif ch == "v":
-            if not self.ends("ive"): return
+            if not self.ends("ive"):
+                                     return
         elif ch == "z":
-            if not self.ends("ize"): return
+            if not self.ends("ize"):
+                                     return
         else:
             return
         if self.m() > 1:

@@ -9,7 +9,7 @@ from support_mongo import make_ledger, make_vector_index
 
 
 def test_immediate_read_after_write_visibility_zero_sealing(tmp_path: Path) -> None:
-    db_path = tmp_path / "raw_tail.db"
+    tmp_path / "raw_tail.db"
     vec_idx = make_vector_index(tail_capacity=64)
     vec_idx.upsert_vector("shared", "fact_001", [1.0, 0.0, 0.0, 0.0], vector_version=1, auto_seal=False)
 
@@ -20,7 +20,7 @@ def test_immediate_read_after_write_visibility_zero_sealing(tmp_path: Path) -> N
 
 
 def test_anti_leakage_churn_stress_zero_stale_hits(tmp_path: Path) -> None:
-    db_path = tmp_path / "churn.db"
+    tmp_path / "churn.db"
     vec_idx = make_vector_index(tail_capacity=10)
     rng = random.Random(42)
     ns = "stress"
@@ -74,7 +74,7 @@ def test_anti_leakage_churn_stress_zero_stale_hits(tmp_path: Path) -> None:
 
 
 def test_truth_before_popularity_excludes_superseded_high_mfu_fact(tmp_path: Path) -> None:
-    db_path = tmp_path / "truth_first.db"
+    tmp_path / "truth_first.db"
     ledger = make_ledger()
     vec_idx = make_vector_index(tail_capacity=32)
     engine = SymbolicMemoryEngine(ledger, vec_idx)

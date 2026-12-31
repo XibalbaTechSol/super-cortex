@@ -13930,7 +13930,7 @@
           ? scope.memory_count
           : (agent && typeof agent.memories === 'number' ? agent.memories : null);
         const passport = agent && (agent.erc8004 || (Array.isArray(agent.erc8004_identities) ? agent.erc8004_identities[0] : null));
-        const didClass = agent && agent.did_class ? agent.did_class : (did && did.startsWith('did:integrity:agent:') ? 'SubjectId' : (did ? 'LegacyKeyId' : ''));
+        const didClass = agent && agent.did_class ? agent.did_class : (did && did.startsWith('did:integrity:agent:') ? 'DidClassSubject' : (did ? 'DidClassKey' : ''));
         const subtitleParts = [];
         if (did) subtitleParts.push(`${did.substring(0, 22)}${did.length > 22 ? '…' : ''}`);
         if (didClass) subtitleParts.push(didClass);
@@ -16993,9 +16993,9 @@
       agents.forEach(a => {
         const tr = document.createElement('tr');
         tr.className = "hover:bg-surface-container-low/50 transition-colors";
-        const didClass = a.did_class || (a.did && String(a.did).startsWith('did:integrity:agent:') ? 'SubjectId' : (a.did ? 'LegacyKeyId' : ''));
+        const didClass = a.did_class || (a.did && String(a.did).startsWith('did:integrity:agent:') ? 'DidClassSubject' : (a.did ? 'DidClassKey' : ''));
         const didClassBadge = didClass
-          ? `<span class="text-[8px] px-1 py-0.5 border ${didClass === 'SubjectId' ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10'}">${escapeHtml(didClass)}</span>`
+          ? `<span class="text-[8px] px-1 py-0.5 border ${didClass === 'DidClassSubject' ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' : 'text-amber-300 border-amber-500/40 bg-amber-500/10'}">${escapeHtml(didClass)}</span>`
           : '';
         const creds = Array.isArray(a.erc8004_identities) && a.erc8004_identities.length
           ? a.erc8004_identities
@@ -20801,10 +20801,10 @@ ${staticFacts.length > 0 ? `## Static Knowledge Core:\n${staticFacts.map(f => `-
           "https://www.w3.org/ns/did/v1",
           "https://ontology.xibalba.solutions/context/integrity.jsonld"
         ],
-        "ontologyVersion": "0.7.0",
+        "ontologyVersion": "0.8.0",
         "type": "xb:Erc8004Identity",
         "hasSubject": did || "<did:integrity:agent:...>",
-        "didClass": did.startsWith('did:integrity:agent:') ? 'xb:SubjectId' : (did ? 'xb:LegacyKeyId' : '<unset>'),
+        "didClass": did.startsWith('did:integrity:agent:') ? 'xb:DidClassSubject' : (did ? 'xb:DidClassKey' : '<unset>'),
         "name": name || "<display name>",
         "erc8004Registry": registry,
         "chainId": chainId,

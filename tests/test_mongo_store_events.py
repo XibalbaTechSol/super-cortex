@@ -27,7 +27,7 @@ def _ctx(*namespaces: str) -> TenantContext:
     return TenantContext(tenant_id="t1", namespace_ids=frozenset(namespaces or {"ns1"}))
 
 
-def _sqlite_store(tmp_path) -> ProvenanceStore:
+def _sqlite_store(tmp_path) -> MongoStore:
     return MongoStore(_db(), _ctx())
 
 

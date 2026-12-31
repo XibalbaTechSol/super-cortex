@@ -6,27 +6,13 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
-import tempfile
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from .secrets_at_rest import (
-    SNAPSHOT_KEY_ENV,
-    SecretDecryptionError,
-    SecretKeyMissing,
-    decrypt_bytes,
-    encrypt_bytes,
-    is_encrypted_text,
-    parse_key_material,
-    resolve_key,
-    write_private_bytes,
-)
 
 log = logging.getLogger(__name__)
 

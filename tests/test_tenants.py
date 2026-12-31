@@ -1,10 +1,9 @@
-import pytest
 from super_cortex.models import TenantPlan, TenantRecord
 from support_mongo import make_store
 
 
 def test_tenant_lifecycle(tmp_path):
-    db_file = tmp_path / "test_tenants.db"
+    tmp_path / "test_tenants.db"
     store = make_store()
 
     # 1. Verify default seeded tenants

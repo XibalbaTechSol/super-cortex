@@ -1,4 +1,3 @@
-import pytest
 from starlette.testclient import TestClient
 
 from super_cortex.api import create_app

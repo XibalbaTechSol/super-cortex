@@ -25,4 +25,5 @@ ENV SUPER_CORTEX_NEXT_UI_DIST=/app/cortex-ui-dist
 USER cortex
 EXPOSE 8420
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import os, urllib.request; port = os.getenv('PORT', '8420'); urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=3)"
+VOLUME ["/data/super-cortex"]
 CMD ["sh", "-c", "python -m super_cortex.api --host 0.0.0.0 --port ${PORT:-8420} --next-ui-dist /app/cortex-ui-dist"]

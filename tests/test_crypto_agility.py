@@ -11,7 +11,6 @@ from super_cortex.crypto_agility import (
     HYBRID_SUITE_ID,
     SUITES,
     compute_did_fingerprint,
-    crypto_agility_catalog,
     decode_multibase_pubkey,
     encode_multibase_pubkey,
     generate_test_keypair,

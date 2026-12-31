@@ -207,8 +207,13 @@ def test_v2_rest_endpoints_http_423_and_websocket_deltas(tmp_path: Path) -> None
 
 
 def test_viewer_html_has_zero_external_cdn_tags() -> None:
-    viewer_html = (Path(__file__).resolve().parent.parent / "cortex-ui" / "dist" / "index.html").read_text(encoding="utf-8")
-    external_scripts = re.findall(r'<script\b[^>]*\bsrc=["\']https?://[^"\']+["\']', viewer_html, flags=re.IGNORECASE)
-    external_links = re.findall(r'<link\b[^>]*\bhref=["\']https?://[^"\']+["\']', viewer_html, flags=re.IGNORECASE)
-    assert external_scripts == [], f"External CDN <script> tags found: {external_scripts}"
-    assert external_links == [], f"External CDN <link> tags found: {external_links}"
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [repo_root / "archive" / "legacy-viewer" / "index.html"]
+    built_html = repo_root / "cortex-ui" / "dist" / "index.html"
+    candidates.append(built_html if built_html.exists() else (repo_root / "cortex-ui" / "index.html"))
+    for path in candidates:
+        viewer_html = path.read_text(encoding="utf-8")
+        external_scripts = re.findall(r'<script\b[^>]*\bsrc=["\']https?://[^"\']+["\']', viewer_html, flags=re.IGNORECASE)
+        external_links = re.findall(r'<link\b[^>]*\bhref=["\']https?://[^"\']+["\']', viewer_html, flags=re.IGNORECASE)
+        assert external_scripts == [], f"External CDN <script> tags found in {path}: {external_scripts}"
+        assert external_links == [], f"External CDN <link> tags found in {path}: {external_links}"

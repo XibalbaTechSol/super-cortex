@@ -34,7 +34,6 @@ def test_send_contact_email_via_resend_when_key_present(monkeypatch):
     """Free-plan Render has no SMTP egress; Resend HTTPS is the primary path."""
     import io
     import json as _json
-    import urllib.request as _urlreq
 
     monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
     monkeypatch.setenv("CONTACT_INBOX", "inbox@example.com")

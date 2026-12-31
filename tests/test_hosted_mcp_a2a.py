@@ -81,7 +81,8 @@ def test_mcp_a2a_unauthenticated_401_and_card_public(tmp_path, monkeypatch):
     assert body["url"].endswith("/a2a")
     assert {s["id"] for s in body["skills"]} == {"memory", "thought", "otel"}
     assert body["integrity"]["did"].startswith("did:integrity:")
-    import re; assert not re.search(r"sc_live_[A-Za-z0-9_-]{16,}", card.text)
+    import re
+    assert not re.search(r"sc_live_[A-Za-z0-9_-]{16,}", card.text)
 
 
 def test_mcp_initialize_list_remember_recall_receipt(tmp_path, monkeypatch):
