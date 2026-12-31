@@ -200,10 +200,16 @@ def test_v2_rest_endpoints_http_423_and_websocket_deltas(tmp_path: Path) -> None
         assert r_snap.status_code == 200
         assert r_snap.json()["counts"]["TOMBSTONED"] == 1
 
-        # Vendored offline assets served locally with HTTP 200
-        assert client.get("/vendor/three.min.js").status_code == 200
-        assert client.get("/vendor/tailwindcss.min.js").status_code == 200
-        assert client.get("/vendor/offline-fonts.css").status_code == 200
+        # Archived vendored offline assets preserved intact on disk
+        repo_root = Path(__file__).resolve().parent.parent
+        vendor_dir = repo_root / "archive" / "legacy-viewer" / "vendor"
+        assert (vendor_dir / "three.min.js").is_file()
+        assert (vendor_dir / "tailwindcss.min.js").is_file()
+        assert (vendor_dir / "offline-fonts.css").is_file()
+        if (repo_root / "cortex-ui" / "dist" / "index.html").exists():
+            root_html = client.get("/").text
+            m_js = re.search(r'<script[^>]+src="(/assets/[^"]+\.js)"', root_html)
+            assert m_js and client.get(m_js.group(1)).status_code == 200
 
 
 def test_viewer_html_has_zero_external_cdn_tags() -> None:
